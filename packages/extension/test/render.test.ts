@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSpecifier, Rewriter, type SiteFile } from '../src/render.js';
+import { dataUrl, resolveSpecifier, Rewriter, type SiteFile } from '../src/render.js';
 
 const file = (path: string, type: string, text = ''): SiteFile => ({ path, type, bytes: new TextEncoder().encode(text) });
 const files = new Map([file('/a.png', 'image/png'), file('/b c.png', 'image/png'), file('/app.js', 'text/javascript', "import './lib/x y.js';"), file('/lib/x y.js', 'text/javascript')].map((f) => [f.path, f]));
@@ -15,6 +15,15 @@ describe('rewriting a page', () => {
     expect(parts[1]).toBe('data:image/png;base64,AA,BB 2x');
     expect(parts[2]).toMatch(/^blob:\S+ 3x$/);
     expect(r.srcset('/a.png,', 'https://alice.dash/')).toMatch(/^blob:\S+$/);
+  });
+
+  it('splits srcset at ASCII whitespace only, as HTML does', () => {
+    expect(rewriter().srcset('/hero\u00a0wide.png 1x', 'https://alice.dash/')).toBe('/hero\u00a0wide.png 1x');
+  });
+
+  it('writes data URLs with no whitespace in their type, so srcset keeps them whole', () => {
+    expect(dataUrl('image/svg+xml; charset=utf-8', new Uint8Array([60]))).toBe('data:image/svg+xml;charset=utf-8;base64,PA==');
+    expect(dataUrl('image/png', new Uint8Array([60]))).toBe('data:image/png;base64,PA==');
   });
 
   it('maps module URLs as module specifiers are written: percent-encoded', () => {

@@ -31,7 +31,10 @@ export class ChainKeeper {
   }
 
   private async current(): Promise<ChainSnapshot | undefined> {
-    this.snapshot ??= await stored(this.network);
+    if (!this.snapshot) {
+      const read = await stored(this.network);
+      this.snapshot ??= read;
+    }
     return this.snapshot;
   }
 

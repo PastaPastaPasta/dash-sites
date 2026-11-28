@@ -1,10 +1,10 @@
 // Reads a site's files for the background worker. Kept apart from the worker so it can be tested without a browser.
-import { readFile, type ChunkSource, type Manifest, type Outside, type Resolution } from '@dash-sites/core';
+import { matchesFile, readFile, WRONG_BYTES, type ChunkSource, type Manifest, type ManifestFile, type Outside, type PlaceFetcher, type Resolution } from '@dash-sites/core';
 import type { SiteFile } from './render.js';
 
 export const MAX_SITE_BYTES = 64 << 20;
 /** Per place a file kept outside Platform lists, plus its size at a slow but working speed, before the site is shown without it. */
-const PER_PLACE_MS = 20_000;
+export const PER_PLACE_MS = 20_000;
 const SLOW_BYTES_PER_MS = 128;
 const IPFS_TRIES = 3;
 
@@ -104,6 +104,23 @@ export function mergeRetry<T extends { files: SiteFile[]; skipped: string[] }>(s
     files: [...site.files, ...loaded.files],
     skipped: [...site.skipped.filter((path) => !retried.includes(path)), ...loaded.skipped],
     changed: loaded.files.length > 0,
+  };
+}
+
+/** Fetches an `ipfs://` place through each gateway in turn, moving on from one that serves other bytes than `file`. */
+export function ipfsThrough(gateways: string[], https: PlaceFetcher, file: ManifestFile): PlaceFetcher {
+  return async (uri, size) => {
+    const problems: string[] = [];
+    for (const gateway of gateways) {
+      try {
+        const bytes = await https(uri.replace(/^ipfs:\/\//, gateway), size);
+        if (await matchesFile(bytes, file)) return bytes;
+        problems.push(`${new URL(gateway).host}: ${WRONG_BYTES}`);
+      } catch (error) {
+        problems.push(`${new URL(gateway).host}: ${String((error as Error)?.message ?? error)}`);
+      }
+    }
+    throw new Error(problems.join('; '));
   };
 }
 

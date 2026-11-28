@@ -102,19 +102,23 @@ export async function putSite(site: CachedSite): Promise<void> {
   }
 }
 
-/** Records a new proof that the stored site is still current, without rewriting its files. */
-export async function touchSite(key: string, resolution: Meta['resolution'], at: number): Promise<void> {
-  await open().then(
+/** Records a new proof that the stored site is still current, without rewriting its files. False when the site is no longer stored. */
+export async function touchSite(key: string, resolution: Meta['resolution'], at: number): Promise<boolean> {
+  return open().then(
     (database) =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<boolean>((resolve, reject) => {
         const transaction = database.transaction(META, 'readwrite');
         const store = transaction.objectStore(META);
         const request = store.get(key);
+        let wrote = false;
         request.onsuccess = () => {
           const meta = request.result as Meta | undefined;
-          if (meta) store.put({ ...meta, resolution, checkedAt: at, usedAt: at });
+          if (meta) {
+            store.put({ ...meta, resolution, checkedAt: at, usedAt: at });
+            wrote = true;
+          }
         };
-        transaction.oncomplete = () => resolve();
+        transaction.oncomplete = () => resolve(wrote);
         transaction.onerror = () => reject(transaction.error ?? new Error('site cache transaction failed'));
         transaction.onabort = () => reject(transaction.error ?? new Error('site cache transaction aborted'));
       }),

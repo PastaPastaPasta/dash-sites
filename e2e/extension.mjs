@@ -197,7 +197,7 @@ try {
     }
   }
 
-  const named = [...hosts.keys()].filter((host) => !IP.test(host) && !/(^|\.)google\.com$/.test(host) && ![...outsideHosts].some((outside) => host === outside || host.endsWith(`.${outside}`)));
+  const named = [...hosts.keys()].filter((host) => !IP.test(host) && ![...outsideHosts].some((outside) => host === outside || host.endsWith(`.${outside}`)));
   check(named.length === 0, `hosts reached by name, besides those of files kept outside Platform: ${named.join(', ') || 'none'} (${[...hosts.keys()].filter((h) => IP.test(h)).length} nodes by IP)`);
 } finally {
   await context.close();

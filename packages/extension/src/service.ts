@@ -1,11 +1,11 @@
 // Runs in the background worker: one chain proof, one SDK and one read of each site for every tab.
-import { httpsFetcher, loadManifest, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlaceFetcher, type PlatformReader, type Resolution } from '@dash-sites/core';
+import { cdnSource, httpsFetcher, loadManifest, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
 import { EvoReader } from '@dash-sites/core/evo';
 import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
 import { ChainKeeper } from './chain.js';
 import { respondingNodes } from './nodes.js';
 import type { OpenResult } from './protocol.js';
-import { loadFiles, mergeRetry, outsidePaths, planCheck, RETRY_OUTSIDE_MS } from './files.js';
+import { ipfsThrough, loadFiles, mergeRetry, outsidePaths, PER_PLACE_MS, planCheck, RETRY_OUTSIDE_MS } from './files.js';
 
 declare global {
   var dashSitesSdk: WebAssembly.Module | undefined;
@@ -15,20 +15,12 @@ const NODES = 16;
 
 /** Public IPFS gateways for `ipfs://` places. They are relied on to answer: every file is checked against its SHA-256. */
 const IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://dweb.link/ipfs/'];
-const https = httpsFetcher();
-const ipfs: PlaceFetcher = async (uri, size) => {
-  const problems: string[] = [];
-  for (const gateway of IPFS_GATEWAYS) {
-    try {
-      return await https(uri.replace(/^ipfs:\/\//, gateway), size);
-    } catch (error) {
-      problems.push(`${new URL(gateway).host}: ${String((error as Error)?.message ?? error)}`);
-    }
-  }
-  throw new Error(problems.join('; '));
-};
+const https = httpsFetcher({ idleMs: PER_PLACE_MS });
 /** Files a site keeps outside Platform load from where it keeps them, as a browser would load them, and must match the manifest. */
-const outside: Outside = { elsewhere: (path, file) => readElsewhere(path, file, { https, ipfs }) };
+const outside: Outside = {
+  external: cdnSource(undefined, { headersMs: PER_PLACE_MS, idleMs: PER_PLACE_MS }),
+  elsewhere: (path, file) => readElsewhere(path, file, { https, ipfs: ipfsThrough(IPFS_GATEWAYS, https, file) }),
+};
 
 type Progress = (message: string) => void;
 
@@ -124,10 +116,8 @@ class NetworkService {
     const now = Date.now();
     const cached = await getMeta(key);
     const plan = planCheck(cached, resolution, now);
-    if (plan === 'current') {
-      if (!this.disposed) await touchSite(key, resolution, now);
-      return { kind: 'site', key, changed: false };
-    }
+    // A copy evicted since `getMeta` is read again rather than reported as current.
+    if (plan === 'current' && (this.disposed || (await touchSite(key, resolution, now)))) return { kind: 'site', key, changed: false };
     const source = siteChunks(reader, resolution);
     if (plan === 'retry-outside') {
       const changed = await this.retryOutside(key, resolution, label, source, now, progress);
@@ -136,7 +126,7 @@ class NetworkService {
     const manifest = await loadManifest(resolution.content, source);
     const loaded = await loadFiles(manifest, Object.keys(manifest.files), source, { label, outside, progress });
     if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
-    const retryAt = loaded.missingOutside ? now + RETRY_OUTSIDE_MS : undefined;
+    const retryAt = loaded.missingOutside ? Date.now() + RETRY_OUTSIDE_MS : undefined;
     await putSite({ key, network: this.network, resolution, manifest, files: loaded.files, skipped: loaded.skipped, retryAt, checkedAt: now, usedAt: now });
     return { kind: 'site', key, changed: Boolean(cached) };
   }
@@ -157,7 +147,7 @@ class NetworkService {
     const loaded = await loadFiles(site.manifest, retry, source, { label, outside, progress, loadedBytes });
     if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
     const { files, skipped, changed } = mergeRetry(site, retry, loaded);
-    const retryAt = loaded.missingOutside ? now + RETRY_OUTSIDE_MS : undefined;
+    const retryAt = loaded.missingOutside ? Date.now() + RETRY_OUTSIDE_MS : undefined;
     await putSite({ ...site, resolution, files, skipped, retryAt, checkedAt: now, usedAt: now });
     return changed;
   }

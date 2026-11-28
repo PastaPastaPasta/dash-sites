@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Manifest, Resolution } from '@dash-sites/core';
-import { loadFiles, mergeRetry, outsideBudgetMs, outsidePaths, planCheck } from '../src/files.js';
+import { ipfsThrough, loadFiles, mergeRetry, outsideBudgetMs, outsidePaths, planCheck } from '../src/files.js';
 
 const entry = (extra: Record<string, unknown> = {}) => ({ type: 'text/plain', size: 3, sha256: '00', parts: [], ...extra });
 const manifest = {
@@ -67,6 +67,24 @@ describe('loading a site', () => {
 
   it('asks again only for files kept outside Platform', () => {
     expect(outsidePaths(manifest, ['/big.mp4', '/new.bin', '/vendor/sdk.js', '/gone'])).toEqual(['/big.mp4', '/vendor/sdk.js']);
+  });
+});
+
+describe('IPFS gateways', () => {
+  it('moves on from a gateway that serves other bytes, and from one that fails', async () => {
+    const good = new Uint8Array([104, 105]);
+    const file = { size: 2, sha256: '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4' } as Parameters<typeof ipfsThrough>[2];
+    const asked: string[] = [];
+    const https = vi.fn(async (uri: string) => {
+      asked.push(new URL(uri).host);
+      if (uri.startsWith('https://a.example/')) return new TextEncoder().encode('no');
+      if (uri.startsWith('https://b.example/')) throw new Error('it answered 429');
+      return good;
+    });
+    const fetch = ipfsThrough(['https://a.example/ipfs/', 'https://b.example/ipfs/', 'https://c.example/ipfs/'], https, file);
+    expect(await fetch('ipfs://bafy/x', 2)).toBe(good);
+    expect(asked).toEqual(['a.example', 'b.example', 'c.example']);
+    expect(https).toHaveBeenLastCalledWith('https://c.example/ipfs/bafy/x', 2);
   });
 });
 

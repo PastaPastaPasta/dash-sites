@@ -172,10 +172,10 @@ export class Rewriter {
     const out: string[] = [];
     let at = 0;
     while (at < value.length) {
-      while (at < value.length && /[\s,]/.test(value.charAt(at))) at++;
+      while (at < value.length && /[\t\n\f\r ,]/.test(value.charAt(at))) at++;
       if (at >= value.length) break;
       let end = at;
-      while (end < value.length && !/\s/.test(value.charAt(end))) end++;
+      while (end < value.length && !/[\t\n\f\r ]/.test(value.charAt(end))) end++;
       let ref = value.slice(at, end);
       let descriptor = '';
       if (ref.endsWith(',')) {
@@ -320,5 +320,5 @@ export class Rewriter {
 export function dataUrl(type: string, bytes: Uint8Array): string {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${type};base64,${btoa(binary)}`;
+  return `data:${type.replace(/\s+/g, '')};base64,${btoa(binary)}`;
 }

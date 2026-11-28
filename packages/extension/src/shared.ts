@@ -96,7 +96,7 @@ export function redirectRules(base: string, settings: Settings, sandbox: boolean
     priority: 2,
     action: { type: 'block' },
     condition: {
-      regexFilter: `^https?://[a-zA-Z0-9-]+\\.dash\\.?(?::[0-9]+)?(?:[/?#].*)?$`,
+      regexFilter: `^https?://(?:[a-zA-Z0-9-]+\\.)+dash\\.?(?::[0-9]+)?(?:[/?#].*)?$`,
       // Without the sandbox (Firefox) no rule sends a nested .dash frame anywhere, so it is blocked too.
       excludedResourceTypes: sandbox ? ['main_frame', 'sub_frame'] : ['main_frame'],
       isUrlFilterCaseSensitive: false,

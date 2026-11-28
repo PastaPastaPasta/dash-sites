@@ -128,6 +128,7 @@ class Viewer {
   /** The page the sandbox gets each time it says it is ready, including after the site reloads its frame. */
   private shown?: PageMessage;
   private generation = 0;
+  private described = 0;
 
   constructor(private readonly settings: Settings) {}
 
@@ -168,9 +169,13 @@ class Viewer {
       this.fail(`${label}.dash is stored outside Dash Platform`, `Its owner published it at ${result.content}. This extension only opens sites stored on Dash Platform.`);
       return undefined;
     }
-    const fresh = await getSite(result.key);
-    if (!fresh) throw new Error('The extension read the site but could not keep it. Try again.');
+    let fresh = await getSite(result.key);
+    if (!fresh && generation === this.generation) {
+      const again = await open(label, this.settings.network, () => undefined);
+      if (again.kind === 'site') fresh = await getSite(again.key);
+    }
     if (generation !== this.generation) return undefined;
+    if (!fresh) throw new Error('The extension read the site but could not keep it. Try again.');
     this.site = this.loaded(fresh, false);
     this.describe(fresh.resolution, fresh.checkedAt);
     return this.site;
@@ -185,20 +190,25 @@ class Viewer {
       if (this.site && sameName(this.site.label, label) && this.site.cached) badge(this.site.skipped.length ? 'partial' : 'ok', `Verified ${ago(this.site.checkedAt)} · could not check for updates`);
       return;
     }
-    if (!this.site || !sameName(this.site.label, label) || !this.target || !sameName(this.target.label, label)) return;
+    const shown = this.site;
+    const current = (): boolean => this.site === shown && Boolean(shown && sameName(shown.label, label) && this.target && sameName(this.target.label, label));
+    if (!shown || !current()) return;
     if (result.kind === 'site' && !result.changed) {
       const fresh = await getSite(result.key);
-      this.site.cached = false;
-      if (fresh) {
-        this.site.checkedAt = fresh.checkedAt;
-        this.describe(fresh.resolution, fresh.checkedAt);
+      if (!current()) return;
+      if (!fresh || fresh.resolution.site.content === shown.resolution.site.content) {
+        shown.cached = false;
+        if (fresh) {
+          shown.checkedAt = fresh.checkedAt;
+          this.describe(fresh.resolution, fresh.checkedAt);
+        }
+        this.verified(shown);
+        return;
       }
-      this.verified(this.site);
-      return;
     }
     // A newer revision, or no site any more: show what Dash Platform proves now.
     this.site = undefined;
-    void this.show(this.target);
+    if (this.target) void this.show(this.target);
   }
 
   private verified(site: LoadedSite): void {
@@ -218,10 +228,11 @@ class Viewer {
     if (checkedAt) rows.push(['Checked', ago(checkedAt), new Date(checkedAt).toLocaleString()]);
     rows.push(['Network', this.settings.network]);
     facts(rows);
+    const request = ++this.described;
     const key = chainKey(this.settings.network);
     void chrome.storage.local.get(key).then((stored) => {
       const snapshot = stored[key] as ChainSnapshot | undefined;
-      if (!snapshot) return;
+      if (!snapshot || request !== this.described) return;
       const network = rows.pop() as [string, string];
       facts([...rows, ['Quorum keys', `Core block ${snapshot.listHeight}`, snapshot.listBlockHash], ['Nodes', `${snapshot.nodes.length} from the masternode list`], network]);
     });

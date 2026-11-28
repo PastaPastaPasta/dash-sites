@@ -60,7 +60,9 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   - The chain is stored 12 blocks below the verified tip. If nodes' headers do
     not follow the stored chain (it was on a branch the network left), the sync
     starts again from the checkpoint, and drops the quorum keys and nodes the
-    stranded chain proved. A network failure does not trigger this.
+    stranded chain proved. A network failure does not trigger this. A quorum
+    key proven above the stored chain is kept by the next sync only if its
+    block is still in the chain that sync verified.
 - **Masternode list and quorums.** `Core/subscribeToMasternodeList` returns
   Core's `protx diff` from genesis to the tip, as CBOR. The list is accepted
   only if:
@@ -80,8 +82,9 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   out. Lists are then asked from one seed and from nodes picked at random, not
   by speed, plus a spare. The round ends once two lists check out and the
   seed's has arrived (or 5 s after that, if the seed is slow); slower requests
-  are cancelled. Each list must be proven against a block of the verified
-  chain, and a quorum key (or a node) is used only if **every** proven list
+  are cancelled. A seed whose list request fails is replaced by another seed,
+  from this round or the next; if no seed is left, the sync fails. Each list
+  must be proven against a block of the verified chain, and a quorum key (or a node) is used only if **every** proven list
   holds it. A node that mines one block of its own, with a forged quorum in its
   coinbase, therefore cannot get that quorum used unless it also controls every
   other list, the seed's included. Quorums proven by earlier syncs are kept as
@@ -223,8 +226,11 @@ does. Search catching can be turned off in the settings.
   - The details panel says scripts are off.
 - **Storage.** A site gets in-memory `localStorage` and `sessionStorage` (an
   opaque origin has none), so nothing persists across page loads. Cookies,
-  IndexedDB and service workers are not available. The extension stores only
-  settings and the proven chain snapshot. Nothing is sent anywhere else.
+  IndexedDB and service workers are not available. The extension stores its
+  settings and the proven chain snapshot in `chrome.storage.local`, and the
+  sites it checked (record, manifest and files) in its own IndexedDB, keeping
+  the 40 most recently used. "Forget the verified chain" in the settings
+  removes the snapshot and the stored sites. Nothing is sent anywhere else.
 - **Address bar.** It shows `chrome-extension://…/site.html#alice.dash/path`.
   The viewer's own bar shows `alice.dash/path`.
 
@@ -234,8 +240,10 @@ does. Search catching can be turned off in the settings.
   extension checks proof of work, difficulty and every Merkle root. It does not
   check ChainLock signatures or the quorum commitments' BLS signatures. To
   commit a fake quorum key, an attacker must control every node whose list the
-  extension uses, including a bundled seed (unless the seed does not answer
-  within 5 s), and mine a block at full mainnet difficulty with the forged
+  extension uses, including a bundled seed (unless no seed sends its tip
+  within 2.5 s, the seed sends no list within 5 s of two others checking out,
+  or its list fails its proofs or is for a block older than the headers the
+  sync kept), and mine a block at full mainnet difficulty with the forged
   quorum in its coinbase. Fixing this fully takes
   ChainLock checks against quorums proven earlier, or Core's DIP 175 quorum
   proofs (`getquorumproofchain`) served by DAPI. The bundled verifier already

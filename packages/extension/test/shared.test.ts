@@ -71,6 +71,8 @@ describe('redirect rules', () => {
     expect(pattern.test('https://alice.dash/logo.png')).toBe(true);
     expect(pattern.test('http://Alice.dash.:8080/?x')).toBe(true);
     expect(pattern.test('https://alice.dash.site/logo.png')).toBe(false);
+    expect(pattern.test('https://assets.alice.dash/logo.png')).toBe(true);
+    expect(pattern.test('https://a.b.alice.dash./x')).toBe(true);
   });
 
   it('fall back for listed engines only when the rules cannot act there', () => {
