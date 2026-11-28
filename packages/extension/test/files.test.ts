@@ -44,7 +44,9 @@ describe('loading a site', () => {
       },
     } as unknown as Manifest;
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const loaded = await loadFiles(sized, ['/film.mp4', '/index.html'], async () => new Map(), { ...options, read: ok });
+    const read = vi.fn(ok);
+    const loaded = await loadFiles(sized, ['/film.mp4', '/index.html'], async () => new Map(), { ...options, read });
+    expect(read.mock.calls.map(([, path]) => path)).toEqual(['/index.html']);
     expect(loaded.files.map((f) => f.path)).toEqual(['/index.html']);
     expect(loaded.skipped).toEqual(['/film.mp4']);
     expect(loaded.missingOutside).toBe(false);

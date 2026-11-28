@@ -70,19 +70,20 @@ export async function loadFiles(manifest: Manifest, paths: string[], source: Chu
       if (!isOutside(entry)) {
         files.push({ path, type: entry.type, bytes: (await read(manifest, path, source, options.outside)).bytes });
       } else {
-        try {
-          const { bytes } = await withBudget(read(manifest, path, source, options.outside), options.budgetMs ?? outsideBudgetMs(entry));
-          if (total + entry.size > MAX_SITE_BYTES) {
-            console.warn(`Dash Sites: ${options.label}.dash${path} was left out: the site would be larger than ${MAX_SITE_BYTES >> 20} MB`);
-            skipped.push(path);
-          } else {
-            total += entry.size;
-            files.push({ path, type: entry.type, bytes });
-          }
-        } catch (error) {
-          console.warn(`Dash Sites: ${options.label}.dash${path} was not loaded`, error);
+        // Room is reserved before the download, so a file that cannot fit is never fetched.
+        if (total + entry.size > MAX_SITE_BYTES) {
+          console.warn(`Dash Sites: ${options.label}.dash${path} was left out: the site would be larger than ${MAX_SITE_BYTES >> 20} MB`);
           skipped.push(path);
-          missingOutside = true;
+        } else {
+          total += entry.size;
+          try {
+            files.push({ path, type: entry.type, bytes: (await withBudget(read(manifest, path, source, options.outside), options.budgetMs ?? outsideBudgetMs(entry))).bytes });
+          } catch (error) {
+            console.warn(`Dash Sites: ${options.label}.dash${path} was not loaded`, error);
+            total -= entry.size;
+            skipped.push(path);
+            missingOutside = true;
+          }
         }
       }
       options.progress(`Checking files against their published hashes: ${++done} of ${paths.length}`);

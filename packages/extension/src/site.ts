@@ -196,7 +196,7 @@ class Viewer {
     if (result.kind === 'site' && !result.changed) {
       const fresh = await getSite(result.key);
       if (!current()) return;
-      if (!fresh || (fresh.resolution.site.content === shown.resolution.site.content && fresh.skipped.length === shown.skipped.length)) {
+      if (!fresh || (fresh.resolution.site.content === shown.resolution.site.content && [...fresh.skipped].sort().join('\n') === [...shown.skipped].sort().join('\n'))) {
         shown.cached = false;
         if (fresh) {
           shown.checkedAt = fresh.checkedAt;
@@ -267,7 +267,7 @@ class Viewer {
     const file = decision.kind === 'file' ? site.files.get(decision.path) : undefined;
     if (!file) {
       const missing = decision.kind === 'file' && site.skipped.includes(decision.path);
-      const body = missing ? 'This file could not be loaded: it is kept outside Dash Platform and no place it lists served it, or it is stored in a form this version cannot read.' : 'This site has no page at this address.';
+      const body = missing ? 'This file was not loaded: it is kept outside Dash Platform and no place it lists served it, it would make the site larger than this extension opens, or it is stored in a form this version cannot read.' : 'This site has no page at this address.';
       return { html: `<!doctype html><title>Not found</title><style>body{font:16px system-ui;margin:4rem auto;max-width:36rem;padding:0 1rem}</style><h1>Not found</h1><p>${body}</p>`, status: 404 };
     }
     if (/^text\/html/.test(file.type)) return { html: new TextDecoder().decode(file.bytes), status: decision.kind === 'file' ? decision.status : 200 };
@@ -278,7 +278,7 @@ class Viewer {
 
   async show(target: Target, retry = false): Promise<void> {
     const generation = ++this.generation;
-    if (this.site && !sameName(this.site.label, target.label)) {
+    if (this.target && !sameName(this.target.label, target.label)) {
       this.site = undefined;
       this.frame = undefined;
       this.described++;
