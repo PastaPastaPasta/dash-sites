@@ -53,7 +53,7 @@ export const displayAddress = (target: Target): string => `${target.label}.dash$
 /** Where the extension keeps a network's chain snapshot. */
 export const chainKey = (network: Network): string => `chain:${network}`;
 
-export const RULE_IDS = { direct: 1, frame: 2, subresources: 3, searchBase: 100 } as const;
+export const RULE_IDS = { direct: 1, frame: 2, subresources: 3, nested: 4, searchBase: 100 } as const;
 
 const LABEL = '([a-zA-Z0-9-]+)';
 /** `http(s)://<label>.dash[.][:port][/path?query]` and nothing longer: `alice.dash.site` is not a `.dash` address. */
@@ -99,6 +99,17 @@ export function redirectRules(base: string, settings: Settings, sandbox: boolean
       regexFilter: `^https?://(?:[a-zA-Z0-9-]+\\.)+dash\\.?(?::[0-9]+)?(?:[/?#].*)?$`,
       // Without the sandbox (Firefox) no rule sends a nested .dash frame anywhere, so it is blocked too.
       excludedResourceTypes: sandbox ? ['main_frame', 'sub_frame'] : ['main_frame'],
+      isUrlFilterCaseSensitive: false,
+    },
+  } as Rule);
+  // A name with more labels (`docs.alice.dash`) is no Dash name the viewer opens: its pages and frames go nowhere, not to DNS.
+  rules.push({
+    id: RULE_IDS.nested,
+    priority: 2,
+    action: { type: 'block' },
+    condition: {
+      regexFilter: `^https?://[a-zA-Z0-9-]+\\.(?:[a-zA-Z0-9-]+\\.)+dash\\.?(?::[0-9]+)?(?:[/?#].*)?$`,
+      resourceTypes: ['main_frame', 'sub_frame'],
       isUrlFilterCaseSensitive: false,
     },
   } as Rule);

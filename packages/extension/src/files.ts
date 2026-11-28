@@ -51,7 +51,12 @@ export async function loadFiles(manifest: Manifest, paths: string[], source: Chu
   const files: SiteFile[] = [];
   const skipped: string[] = [];
   let missingOutside = false;
-  let total = options.loadedBytes ?? 0;
+  // Files from Platform are the site: their bytes are counted first, and files kept outside only get what is left.
+  let total = paths.reduce((sum, path) => {
+    const entry = manifest.files[path];
+    return entry && !entry.unread && !isOutside(entry) ? sum + entry.size : sum;
+  }, options.loadedBytes ?? 0);
+  if (total > MAX_SITE_BYTES) throw new Error(`${options.label}.dash is larger than this extension opens (${MAX_SITE_BYTES >> 20} MB)`);
   let done = 0;
   const queue = [...paths];
   let failed = false;
@@ -62,16 +67,20 @@ export async function loadFiles(manifest: Manifest, paths: string[], source: Chu
         skipped.push(path);
         continue;
       }
-      total += entry.size;
-      if (total > MAX_SITE_BYTES) throw new Error(`${options.label}.dash is larger than this extension opens (${MAX_SITE_BYTES >> 20} MB)`);
       if (!isOutside(entry)) {
         files.push({ path, type: entry.type, bytes: (await read(manifest, path, source, options.outside)).bytes });
       } else {
         try {
-          files.push({ path, type: entry.type, bytes: (await withBudget(read(manifest, path, source, options.outside), options.budgetMs ?? outsideBudgetMs(entry))).bytes });
+          const { bytes } = await withBudget(read(manifest, path, source, options.outside), options.budgetMs ?? outsideBudgetMs(entry));
+          if (total + entry.size > MAX_SITE_BYTES) {
+            console.warn(`Dash Sites: ${options.label}.dash${path} was left out: the site would be larger than ${MAX_SITE_BYTES >> 20} MB`);
+            skipped.push(path);
+          } else {
+            total += entry.size;
+            files.push({ path, type: entry.type, bytes });
+          }
         } catch (error) {
           console.warn(`Dash Sites: ${options.label}.dash${path} was not loaded`, error);
-          total -= entry.size;
           skipped.push(path);
           missingOutside = true;
         }

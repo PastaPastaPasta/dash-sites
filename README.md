@@ -210,8 +210,10 @@ One portable agent skill, [skills/dash-sites](skills/dash-sites/SKILL.md), takes
 3. Type `forg3.dash` in the address bar, or `dash`, a space and a name.
 
 The extension reads the site straight from Dash Platform nodes and verifies it,
-starting from the Dash chain itself; it needs no gateway or DNS. Mainnet by
-default; testnet in its settings.
+starting from the Dash chain itself; reading from Platform needs no gateway or
+DNS. Files a site keeps outside Platform (npm CDN files, IPFS, web addresses)
+load from there, checked against their published hashes. Mainnet by default;
+testnet in its settings.
 
 The Firefox build is `dash-sites-extension-firefox-<version>.zip`; load it
 from `about:debugging` with "Load Temporary Add-on". There are no store
@@ -245,7 +247,8 @@ npm run lint
 unless the host sent only the static page, every other host the browser
 contacted is a Dash Platform node or the quorum key service, and the site
 still loads with the host blocked. `e2e:extension` opens a live mainnet name
-through the extension and fails if any host is reached by name or a search
+through the extension and fails if any host is reached by name, other than
+those serving files the site's manifest keeps outside Platform, or a search
 reaches the engine (`e2e:extension-static` drives the Firefox build's
 renderer, `e2e:resolve` resolves a name in Node the same way), and `e2e:builder` publishes through the testnet builder and
 reads the page back.

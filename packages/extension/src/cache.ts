@@ -89,17 +89,17 @@ export async function putSite(site: CachedSite): Promise<void> {
     contentStore.put({ key: site.key, manifest, files, skipped });
     return metaStore.put(meta);
   });
-  const all = (await run<Meta[]>('readonly', (metaStore) => metaStore.getAll())) ?? [];
-  const extra = all.sort((a, b) => b.usedAt - a.usedAt).slice(MAX_SITES);
-  if (extra.length > 0) {
-    await run('readwrite', (metaStore, contentStore) => {
-      for (const old of extra) {
+  // Ranked and deleted in one transaction, so a touch in between cannot make a used site the one evicted.
+  await run('readwrite', (metaStore, contentStore) => {
+    const request = metaStore.getAll();
+    request.onsuccess = () => {
+      for (const old of (request.result as Meta[]).sort((a, b) => b.usedAt - a.usedAt).slice(MAX_SITES)) {
         metaStore.delete(old.key);
         contentStore.delete(old.key);
       }
-      return undefined;
-    });
-  }
+    };
+    return request;
+  });
 }
 
 /** Records a new proof that the stored site is still current, without rewriting its files. False when the site is no longer stored. */

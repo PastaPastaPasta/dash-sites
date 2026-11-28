@@ -8,7 +8,10 @@ const REFRESH_FLOOR_MS = 30_000;
 const BACKGROUND_REFRESH_MS = 10 * 60_000;
 
 async function stored(network: Network): Promise<ChainSnapshot | undefined> {
-  const value = (await chrome.storage.local.get(chainKey(network)))[chainKey(network)] as ChainSnapshot | undefined;
+  const value = await chrome.storage.local
+    .get(chainKey(network))
+    .then((items) => items[chainKey(network)] as ChainSnapshot | undefined)
+    .catch(() => undefined);
   return value?.version === SNAPSHOT_VERSION && value.network === network ? value : undefined;
 }
 
@@ -80,7 +83,7 @@ export class ChainKeeper {
           },
         });
         this.snapshot = next;
-        if (!this.disposed) await chrome.storage.local.set({ [chainKey(this.network)]: next });
+        if (!this.disposed) await chrome.storage.local.set({ [chainKey(this.network)]: next }).catch((error: unknown) => console.warn('Dash Sites: could not store the chain proof', error));
         return next;
       } finally {
         this.running = undefined;

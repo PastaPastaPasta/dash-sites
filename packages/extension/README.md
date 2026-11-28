@@ -82,12 +82,15 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   out. Lists are then asked from one seed and from nodes picked at random, not
   by speed, plus a spare. The round ends once two lists check out and the
   seed's has arrived (or 5 s after that, if the seed is slow); slower requests
-  are cancelled. A seed whose list request fails is replaced by another seed,
-  from this round or the next; if no seed is left, the sync fails. Each list
-  must be proven against a block of the verified chain, and a quorum key (or a node) is used only if **every** proven list
-  holds it. A node that mines one block of its own, with a forged quorum in its
-  coinbase, therefore cannot get that quorum used unless it also controls every
-  other list, the seed's included. Quorums proven by earlier syncs are kept as
+  are cancelled. A seed whose list request or proof fails is replaced by another
+  seed, from this round (while the 5 s last) or the next; if no seed is left,
+  the sync fails. Each list must be proven against a block of the verified
+  chain, and a quorum key (or a node) is used only if **every** proven list
+  holds it. A node that mines one
+  block of its own, with a forged quorum in its coinbase, therefore cannot get
+  that quorum used unless it also controls every other list, the seed's
+  included when the round has one (a slow seed's list can be left out, as the
+  trust model below lists). Quorums proven by earlier syncs are kept as
   "previous" quorums, so responses signed by a quorum that just rotated out
   still verify.
 - **Into the SDK.** evo-sdk 5.1.0 in trusted mode is pointed at
@@ -242,8 +245,7 @@ does. Search catching can be turned off in the settings.
   commit a fake quorum key, an attacker must control every node whose list the
   extension uses, including a bundled seed (unless no seed sends its tip
   within 2.5 s, the seed sends no list within 5 s of two others checking out,
-  or its list fails its proofs or is for a block older than the headers the
-  sync kept), and mine a block at full mainnet difficulty with the forged
+  or its list is for a block older than the headers the sync kept), and mine a block at full mainnet difficulty with the forged
   quorum in its coinbase. Fixing this fully takes
   ChainLock checks against quorums proven earlier, or Core's DIP 175 quorum
   proofs (`getquorumproofchain`) served by DAPI. The bundled verifier already

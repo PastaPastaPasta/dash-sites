@@ -106,11 +106,11 @@ class NetworkService {
     const resolution = await resolveName(reader, label, { preload: true });
     // A name with no site here any more (taken down, moved, or changed hands) leaves nothing cached to show.
     if (resolution.status !== 'ok') {
-      if (!this.disposed) await deleteSite(key);
+      if (!this.disposed) await deleteSite(key).catch((error: unknown) => console.warn('Dash Sites: could not remove a stale site', error));
       return { kind: 'unavailable', resolution };
     }
     if (resolution.content.scheme !== 'dash-manifest') {
-      if (!this.disposed) await deleteSite(key);
+      if (!this.disposed) await deleteSite(key).catch((error: unknown) => console.warn('Dash Sites: could not remove a stale site', error));
       return { kind: 'external', content: resolution.site.content };
     }
     const now = Date.now();

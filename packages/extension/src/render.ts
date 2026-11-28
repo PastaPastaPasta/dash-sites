@@ -37,7 +37,8 @@ export function lookup(files: ReadonlyMap<string, SiteFile>, pathname: string): 
   return files.get(path) ?? files.get(`${path}.html`) ?? files.get(`${path}/index.html`);
 }
 
-export const sameSite = (url: URL, origin: string): boolean => (url.protocol === 'https:' || url.protocol === 'http:') && url.hostname === new URL(origin).hostname;
+const bareHost = (host: string): string => host.replace(/\.$/, '');
+export const sameSite = (url: URL, origin: string): boolean => (url.protocol === 'https:' || url.protocol === 'http:') && bareHost(url.hostname) === bareHost(new URL(origin).hostname);
 
 /** Whether `url` is a fragment of the page at `here`, which a frame scrolls to instead of loading. */
 export const isSameDocumentFragment = (url: URL, origin: string, here: URL): boolean =>
@@ -48,6 +49,8 @@ export const NO_REFERRER = '<meta name="referrer" content="no-referrer">';
 
 /** What the sandbox installs for a module's computed `import()`: `(base, specifier, options)`. */
 export const DYNAMIC_IMPORT = '__dashSitesImport';
+/** What the sandbox installs for a module's `import.meta`: `(base)`, an object whose `url` is the module's site URL. */
+export const IMPORT_META = '__dashSitesMeta';
 
 /** Resolves a specifier the way a module at `base` would, so the import map can answer it. Bare specifiers are left to the map. */
 export const resolveSpecifier = (specifier: unknown, base: string): string => {
@@ -60,7 +63,7 @@ export const resolveSpecifier = (specifier: unknown, base: string): string => {
   }
 };
 
-const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/g;
+const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/gi;
 const SKIP = /^(data:|blob:|#|about:|javascript:|mailto:)/i;
 
 /**
@@ -138,6 +141,12 @@ export class Rewriter {
     let last = 0;
     for (const entry of imports) {
       // A dynamic import of a computed specifier is resolved when it runs, against this module's site URL.
+      // A module runs from a blob: URL; `import.meta.url` should be its site URL, so relative assets resolve on the site.
+      if (entry.t === 3) {
+        out += source.slice(last, entry.s) + `${IMPORT_META}(${JSON.stringify(base)})`;
+        last = entry.e;
+        continue;
+      }
       if (entry.n === undefined && entry.t === 2) {
         out += source.slice(last, entry.ss) + `${DYNAMIC_IMPORT}(${JSON.stringify(base)},`;
         last = entry.d + 1;
@@ -233,7 +242,7 @@ export class Rewriter {
       if (css !== element.textContent) element.textContent = css;
     }
     const style = element.getAttribute('style');
-    if (style && /url\(/.test(style)) set('style', this.css(style, base));
+    if (style && /url\(/i.test(style)) set('style', this.css(style, base));
   }
 
   /**

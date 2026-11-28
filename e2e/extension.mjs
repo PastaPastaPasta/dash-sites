@@ -131,8 +131,10 @@ try {
     const href = await frame.evaluate(() => [...document.querySelectorAll('a[href]')].map((a) => a.href).find((h) => new URL(h).hostname.endsWith('.dash') && new URL(h).pathname !== '/'));
     if (href) {
       await frame.evaluate((h) => [...document.querySelectorAll('a[href]')].find((a) => a.href === h).click(), href);
-      await page.waitForFunction((p) => location.hash.includes(p), new URL(href).pathname, { timeout: 30000 }).catch(() => undefined);
-      check(page.url().includes(new URL(href).pathname), `a link inside the site moves the viewer to ${page.url()}`);
+      const link = new URL(href);
+      const expected = `#${link.hostname}${link.pathname}`;
+      await page.waitForFunction((hash) => location.hash.startsWith(hash), expected, { timeout: 30000 }).catch(() => undefined);
+      check(new URL(page.url()).hash.startsWith(expected), `a link inside the site moves the viewer to ${page.url()}`);
     } else console.log('skip no internal link to follow');
   }
 

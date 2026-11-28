@@ -68,11 +68,28 @@ describe('redirect rules', () => {
     const block = redirectRules(BASE, DEFAULT_SETTINGS, true).find((rule) => rule.action.type === 'block');
     const pattern = new RegExp(block?.condition.regexFilter as string, 'i');
     expect(block?.condition.excludedResourceTypes).toEqual(['main_frame', 'sub_frame']);
+    const firefox = redirectRules(BASE, DEFAULT_SETTINGS, false).find((rule) => rule.action.type === 'block' && rule.id === 3);
+    expect(firefox?.condition.excludedResourceTypes).toEqual(['main_frame']);
+    expect(redirectRules(BASE, DEFAULT_SETTINGS, false).some((rule) => rule.id === 2)).toBe(false);
     expect(pattern.test('https://alice.dash/logo.png')).toBe(true);
     expect(pattern.test('http://Alice.dash.:8080/?x')).toBe(true);
     expect(pattern.test('https://alice.dash.site/logo.png')).toBe(false);
     expect(pattern.test('https://assets.alice.dash/logo.png')).toBe(true);
     expect(pattern.test('https://a.b.alice.dash./x')).toBe(true);
+  });
+
+  it('block pages and frames of names with more labels, which no redirect opens', () => {
+    for (const sandbox of [true, false]) {
+      const nested = redirectRules(BASE, DEFAULT_SETTINGS, sandbox).find((rule) => rule.id === 4);
+      const pattern = new RegExp(nested?.condition.regexFilter as string, 'i');
+      expect(nested?.action.type).toBe('block');
+      expect(nested?.condition.resourceTypes).toEqual(['main_frame', 'sub_frame']);
+      expect(pattern.test('https://docs.alice.dash/')).toBe(true);
+      expect(pattern.test('http://a.b.alice.dash.:80/x')).toBe(true);
+      expect(pattern.test('https://alice.dash/')).toBe(false);
+      expect(pattern.test('https://docs.alice.dash.site/')).toBe(false);
+    }
+    expect(redirect('https://docs.alice.dash/')).toBeUndefined();
   });
 
   it('fall back for listed engines only when the rules cannot act there', () => {

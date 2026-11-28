@@ -38,13 +38,21 @@ describe('rewriting a page', () => {
   it('sends a computed import() through the sandbox, with the module\'s site URL and any options', () => {
     const source = "const u = '/vendor/sdk.js'; import(/* x */ u); import (a, { with: { type: 'json' } }); import('./lib/x y.js'); import.meta.url;";
     expect(rewriter().module(source, 'https://alice.dash/assets/app.js')).toBe(
-      'const u = \'/vendor/sdk.js\'; __dashSitesImport("https://alice.dash/assets/app.js",/* x */ u); __dashSitesImport("https://alice.dash/assets/app.js",a, { with: { type: \'json\' } }); import("https://alice.dash/assets/lib/x%20y.js"); import.meta.url;',
+      'const u = \'/vendor/sdk.js\'; __dashSitesImport("https://alice.dash/assets/app.js",/* x */ u); __dashSitesImport("https://alice.dash/assets/app.js",a, { with: { type: \'json\' } }); import("https://alice.dash/assets/lib/x%20y.js"); __dashSitesMeta("https://alice.dash/assets/app.js").url;',
     );
   });
 
   it('leaves source- and defer-phase imports as they are', () => {
-    const source = 'const w = import.source(u); const d = import.defer(v);';
-    expect(rewriter().module(source, 'https://alice.dash/app.js')).toBe(source);
+    const source = 'const w = import.source(u); const d = import.defer(v); import(x);';
+    expect(rewriter().module(source, 'https://alice.dash/app.js')).toBe(
+      'const w = import.source(u); const d = import.defer(v); __dashSitesImport("https://alice.dash/app.js",x);',
+    );
+  });
+
+  it('gives import.meta the module\'s site URL', () => {
+    expect(rewriter().module("const icon = new URL('./icon.svg', import.meta.url); import.meta.resolve('./x.js');", 'https://alice.dash/assets/app.js')).toBe(
+      'const icon = new URL(\'./icon.svg\', __dashSitesMeta("https://alice.dash/assets/app.js").url); __dashSitesMeta("https://alice.dash/assets/app.js").resolve(\'./x.js\');',
+    );
   });
 
   it('resolves a computed specifier as the module would, leaving bare and absolute ones alone', () => {

@@ -196,7 +196,7 @@ class Viewer {
     if (result.kind === 'site' && !result.changed) {
       const fresh = await getSite(result.key);
       if (!current()) return;
-      if (!fresh || fresh.resolution.site.content === shown.resolution.site.content) {
+      if (!fresh || (fresh.resolution.site.content === shown.resolution.site.content && fresh.skipped.length === shown.skipped.length)) {
         shown.cached = false;
         if (fresh) {
           shown.checkedAt = fresh.checkedAt;
@@ -278,6 +278,12 @@ class Viewer {
 
   async show(target: Target, retry = false): Promise<void> {
     const generation = ++this.generation;
+    if (this.site && !sameName(this.site.label, target.label)) {
+      this.site = undefined;
+      this.frame = undefined;
+      this.described++;
+      facts([]);
+    }
     this.target = target;
     if (retry) this.site = undefined;
     $<HTMLInputElement>('address').value = displayAddress(target);
@@ -396,7 +402,10 @@ async function main(): Promise<void> {
     event.preventDefault();
     const target = parseTarget($<HTMLInputElement>('address').value);
     if (target) viewer.go(target);
-    else $<HTMLInputElement>('address').setCustomValidity('Enter a name such as alice.dash');
+    else {
+      $<HTMLInputElement>('address').setCustomValidity('Enter a name such as alice.dash');
+      $<HTMLInputElement>('address').reportValidity();
+    }
   });
   $<HTMLInputElement>('address').addEventListener('input', (event) => (event.target as HTMLInputElement).setCustomValidity(''));
   $('settings').addEventListener('click', () => void chrome.runtime.openOptionsPage());

@@ -36,6 +36,22 @@ describe('loading a site', () => {
     expect(loaded.missingOutside).toBe(true);
   });
 
+  it('keeps the size limit for files from Platform, and leaves out a file kept outside that does not fit', async () => {
+    const sized = {
+      files: {
+        '/index.html': entry({ size: 25 << 20 }),
+        '/film.mp4': entry({ size: 40 << 20, src: ['https://media.example/film.mp4'] }),
+      },
+    } as unknown as Manifest;
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const loaded = await loadFiles(sized, ['/film.mp4', '/index.html'], async () => new Map(), { ...options, read: ok });
+    expect(loaded.files.map((f) => f.path)).toEqual(['/index.html']);
+    expect(loaded.skipped).toEqual(['/film.mp4']);
+    expect(loaded.missingOutside).toBe(false);
+    const tooBig = { files: { '/a.bin': entry({ size: 40 << 20 }), '/b.bin': entry({ size: 30 << 20 }) } } as unknown as Manifest;
+    await expect(loadFiles(tooBig, ['/a.bin', '/b.bin'], async () => new Map(), { ...options, read: ok })).rejects.toThrow('larger than this extension opens');
+  });
+
   it('fails the site when a file from Platform fails', async () => {
     const read = vi.fn(async (_m: Manifest, path: string) => {
       if (path === '/index.html') throw new Error('chunk does not match its hash');
