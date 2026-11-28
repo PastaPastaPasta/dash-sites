@@ -55,7 +55,7 @@ Wallet-login keys are bound to `dash-sites` only:
 
 ## Path B: Direct DASH Funding via Address or QR Code (`scripts/fund-identity.mjs`)
 
-Use `scripts/fund-identity.mjs` (next to `SKILL.md`) to create a brand-new Platform identity or top up an existing identity by accepting L1 DASH from any wallet or exchange. It uses only packages already installed in the `dash-sites` repository (`@dashevo/evo-sdk`, `@noble/hashes`, `@noble/secp256k1`, `@scure/base`, `qr`).
+Use `scripts/fund-identity.mjs` (next to `SKILL.md`) to create a brand-new Platform identity or top up an existing identity by accepting L1 DASH from any wallet or exchange. Run it as `node "$PUB" fund …` (`$PUB` is `scripts/publish.mjs`), which finds those packages in the dash-sites checkout even when the skill is installed elsewhere. It uses only packages from the `dash-sites` repository (`@dashevo/evo-sdk`, `@noble/hashes`, `@noble/secp256k1`, `@scure/base`, `qr`).
 
 ### How Much DASH to Ask For
 
@@ -79,15 +79,15 @@ Ask whether the user wants:
 
 ```sh
 # Create a new identity:
-node <skill-dir>/scripts/fund-identity.mjs init \
+node "$PUB" fund init \
   --network mainnet \
   --amount 0.05 \
   --format both \
   --qr /tmp/dash-deposit.svg \
-  --state ~/.config/dash-sites/funding-mainnet.json
+  --state ~/.config/dash-sites/funding-mainnet-<name>.json
 
 # Or top up an existing identity:
-node <skill-dir>/scripts/fund-identity.mjs init \
+node "$PUB" fund init \
   --network mainnet \
   --identity <44-char-base58-id> \
   --amount 0.05 \
@@ -98,7 +98,7 @@ node <skill-dir>/scripts/fund-identity.mjs init \
 `init` generates fresh keys and atomically writes the `0600` state file **before** printing the address/QR, and refuses to overwrite an existing state file. To re-display the address or QR later without generating new keys:
 
 ```sh
-node <skill-dir>/scripts/fund-identity.mjs qr --state ~/.config/dash-sites/funding-mainnet.json --format qr --qr /tmp/dash-deposit.svg
+node "$PUB" fund qr --state ~/.config/dash-sites/funding-mainnet-<name>.json --format qr --qr /tmp/dash-deposit.svg
 ```
 
 ### Step 2: Check Status or Complete Registration / Top-Up
@@ -106,9 +106,9 @@ node <skill-dir>/scripts/fund-identity.mjs qr --state ~/.config/dash-sites/fundi
 Once the user sends DASH, run `complete` (default wait: 900 seconds; pass `--no-wait` to check once without polling):
 
 ```sh
-node <skill-dir>/scripts/fund-identity.mjs complete \
-  --state ~/.config/dash-sites/funding-mainnet.json \
-  --out ~/.config/dash-sites/identity-mainnet.json
+node "$PUB" fund complete \
+  --state ~/.config/dash-sites/funding-mainnet-<name>.json \
+  --out ~/.config/dash-sites/identity-mainnet-<name>.json
 ```
 
 What `complete` does safely under the hood:
@@ -125,8 +125,8 @@ What `complete` does safely under the hood:
 Every stage is persisted to `--state`. If a network error, shell timeout, or Ctrl-C occurs at any point, inspect progress with `status` and re-run `complete` with the same `--state` file:
 
 ```sh
-node <skill-dir>/scripts/fund-identity.mjs status --state ~/.config/dash-sites/funding-mainnet.json
-node <skill-dir>/scripts/fund-identity.mjs complete --state ~/.config/dash-sites/funding-mainnet.json --out ~/.config/dash-sites/identity-mainnet.json
+node "$PUB" fund status --state ~/.config/dash-sites/funding-mainnet-<name>.json
+node "$PUB" fund complete --state ~/.config/dash-sites/funding-mainnet-<name>.json --out ~/.config/dash-sites/identity-mainnet-<name>.json
 ```
 
 Keep the state file until `complete` succeeds and `dash-sites whoami --network mainnet --identity-file identity.json` confirms the identity and balance.
@@ -163,9 +163,9 @@ The bridge runs client-side, shows both a deposit address and QR code, bridges C
 ## Staging on Testnet (Free tDASH)
 
 Before spending mainnet DASH on a complex build:
-1. Run `fund-identity.mjs init --network testnet --amount 0.1 --state /tmp/test-funding.json`.
+1. Run `node "$PUB" fund init --network testnet --amount 0.1 --state ~/.config/dash-sites/funding-testnet-<name>.json`.
 2. Fund the generated `y...` address from `https://faucet.thepasta.org` or `https://faucet.dashhq.org`.
-3. Run `fund-identity.mjs complete`, register a testnet name, and test `publish` / `resolve` / `fetch` with `--network testnet`.
+3. Run `node "$PUB" fund complete`, register a testnet name, and test `publish` / `resolve` / `fetch` with `--network testnet`.
 4. Note: testnet's hosted gateway `id.dashhq.org` may lag behind mainnet `dash.site` on manifest v2/v3 support (`--brotli`, `--external`, `--elsewhere`); test those with `dash-sites preview` or `dash-sites fetch`.
 
 ---
@@ -188,7 +188,7 @@ Rules enforced by DPNS and `dash-sites`:
   - **Instant (recommended for fast deploys):** contains at least one digit `2–9` (e.g., `my-app-2026`, `d4sh-docs`, `site7`) **or** is 20–63 characters long. Registers immediately in seconds:
 
 ```sh
-dash-sites register <label> --network mainnet --identity-file ~/.config/dash-sites/identity-mainnet.json
+dash-sites register <label> --network mainnet --identity-file ~/.config/dash-sites/identity-mainnet-<name>.json
 ```
 
 Names are transferable and tradeable on DPNS. `dash.site` proves the current owner on every load and ignores site records written before the name's latest `$transferredAt`. Note that `dash-sites names` queries `records.identity`, so names received via transfer/purchase may not appear in `names` even though `resolve` and `publish` recognize ownership by `$ownerId`.

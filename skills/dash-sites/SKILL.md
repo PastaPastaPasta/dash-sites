@@ -60,7 +60,7 @@ If `start` says the user is already signed in, there is no QR code and no wallet
 
 ### 3B. Dash address or BIP21 QR: fund an identity
 
-Use this when the user has DASH but no DashPay name. Ask whether they want a **plain Dash address**, a **scannable QR code**, or **both**. Use new file names for every identity (below `<name>` is the site name) and **never delete, move or overwrite an existing `funding-*.json` or `identity-*.json`**: they hold keys for names, sites or unspent DASH. If a path exists, pick another.
+Use this when the user has DASH but no DashPay name. Ask whether they want a **plain Dash address**, a **scannable QR code**, or **both**. Use new file names for every identity (below `<name>` is the site name) and **never delete, move or overwrite an existing `funding-*.json`, `identity*.json` or Bridge `identity.json`**: they hold keys for names, sites or unspent DASH. If a path exists, pick another.
 
 1. Estimate first with a dry run, `dash-sites publish ./<name>-site --name <name> --network mainnet --brotli --dry-run`, and read `estimated cost`. Ask for that plus about 0.015 DASH for the name and fees (at least 0.02 DASH).
 2. Create keys and show the payment request. The state file is written (0600) before anything is shown:

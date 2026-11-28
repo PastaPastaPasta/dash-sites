@@ -11,7 +11,7 @@ const USAGE = `publish.mjs: put a folder live on a .dash name
   publish.mjs cli                                   print the dash-sites CLI path (builds it once if needed)
   publish.mjs start <dir> --name <label>            show the cost, then (DashPay) the sign-in QR code and link
   publish.mjs finish <dir> --name <label>           (DashPay) wait for wallet approval; publish, verify, print the URL
-  publish.mjs fund <fund-identity args>             run fund-identity.mjs (Dash address or BIP21 QR funding)
+  publish.mjs fund <fund-identity args>             run fund-identity.mjs (Dash address or BIP21 QR funding; pass --network, it defaults to testnet)
 
 Options
   --network mainnet|testnet   default mainnet
@@ -29,8 +29,9 @@ const LOGIN_GRACE_MS = 4 * 60_000;
 const here = dirname(fileURLToPath(import.meta.url));
 
 if (process.argv[2] === 'fund') {
-  const root = resolve(dirname(cliPath()), '../../..');
-  const run = spawnSync(process.execPath, [join(root, 'skills/dash-sites/scripts/fund-identity.mjs'), ...process.argv.slice(3)], { stdio: 'inherit' });
+  const script = join(resolve(dirname(cliPath()), '../../..'), 'skills/dash-sites/scripts/fund-identity.mjs');
+  if (!existsSync(script)) fail('fund needs a dash-sites checkout; unset DASH_SITES_CLI or point it at packages/cli/bundle/dash-sites.mjs inside one');
+  const run = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit' });
   process.exit(run.status ?? 1);
 }
 
