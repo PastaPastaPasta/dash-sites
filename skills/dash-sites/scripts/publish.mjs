@@ -6,14 +6,16 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const USAGE = `quick-dash-site: put a folder live on a .dash name, signed in with DashPay
+const USAGE = `publish.mjs: put a folder live on a .dash name
 
-  quick-dash-site.mjs cli                                   print the dash-sites CLI path (builds it once if needed)
-  quick-dash-site.mjs start <dir> --name <label> [--fresh]  show the cost, then the sign-in QR code and link
-  quick-dash-site.mjs finish <dir> --name <label>           wait for wallet approval, publish, verify, print the URL
+  publish.mjs cli                                   print the dash-sites CLI path (builds it once if needed)
+  publish.mjs start <dir> --name <label>            show the cost, then (DashPay) the sign-in QR code and link
+  publish.mjs finish <dir> --name <label>           (DashPay) wait for wallet approval; publish, verify, print the URL
+  publish.mjs fund <fund-identity args>             run fund-identity.mjs (Dash address or BIP21 QR funding; pass --network, it defaults to testnet)
 
 Options
   --network mainnet|testnet   default mainnet
+  --identity-file <file>      sign with an identity file (from fund-identity.mjs or Dash Bridge) instead of DashPay
   --fresh                     ask the wallet again even if a saved sign-in works
 
 Environment
@@ -26,12 +28,20 @@ const REQUEST_AGE_MS = 10 * 60_000;
 const LOGIN_GRACE_MS = 4 * 60_000;
 const here = dirname(fileURLToPath(import.meta.url));
 
+if (process.argv[2] === 'fund') {
+  const script = join(resolve(dirname(cliPath()), '../../..'), 'skills/dash-sites/scripts/fund-identity.mjs');
+  if (!existsSync(script)) fail('fund needs a dash-sites checkout; unset DASH_SITES_CLI or point it at packages/cli/bundle/dash-sites.mjs inside one');
+  const run = spawnSync(process.execPath, [script, ...process.argv.slice(3)], { stdio: 'inherit' });
+  process.exit(run.status ?? 1);
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     name: { type: 'string' },
     network: { type: 'string', default: 'mainnet' },
     fresh: { type: 'boolean', default: false },
+    'identity-file': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -46,6 +56,8 @@ function say(line = '') {
 }
 
 const network = values.network;
+const identityFile = values['identity-file'] ? resolve(values['identity-file']) : undefined;
+const signArgs = identityFile ? ['--identity-file', identityFile] : [];
 if (network !== 'mainnet' && network !== 'testnet') fail('--network must be mainnet or testnet');
 
 function siteUrl(label) {
@@ -66,7 +78,7 @@ function siteDir() {
 
 function stateDir(name) {
   const base = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
-  const dir = join(base, 'quick-dash-site', `${network}-${name}`);
+  const dir = join(base, 'dash-sites-skill', `${network}-${name}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -78,7 +90,7 @@ function cliPath() {
   }
   const repo = resolve(here, '../../..');
   const inRepo = existsSync(join(repo, 'packages/cli/package.json'));
-  const root = inRepo ? repo : join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'quick-dash-site', 'dash-sites');
+  const root = inRepo ? repo : join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'dash-sites-skill', 'dash-sites');
   const bundle = join(root, 'packages/cli/bundle/dash-sites.mjs');
   if (existsSync(bundle)) return bundle;
   console.error('building the dash-sites CLI once (about a minute)…');
@@ -136,7 +148,17 @@ function shellQuote(value) {
 }
 
 function nextFinish(dir, name) {
-  return `Next: node ${shellQuote(fileURLToPath(import.meta.url))} finish ${shellQuote(dir)} --name ${name}${network === 'mainnet' ? '' : ` --network ${network}`}`;
+  const extra = `${network === 'mainnet' ? '' : ` --network ${network}`}${identityFile ? ` --identity-file ${shellQuote(identityFile)}` : ''}`;
+  return `Next: node ${shellQuote(fileURLToPath(import.meta.url))} finish ${shellQuote(dir)} --name ${name}${extra}`;
+}
+
+function fileIdentity() {
+  if (!existsSync(identityFile)) fail(`${identityFile} does not exist`);
+  const doc = readJson(identityFile);
+  const id = doc?.identityId;
+  if (typeof id !== 'string' || !id) fail(`${identityFile} has no identityId`);
+  if (doc.network && doc.network !== network) fail(`${identityFile} is a ${doc.network} identity; pass --network ${doc.network} or use a ${network} identity`);
+  return id;
 }
 
 function clock(ms) {
@@ -196,10 +218,17 @@ async function start() {
   const name = label();
   const state = stateDir(name);
 
+  const fileId = identityFile ? fileIdentity() : undefined;
   const plan = estimate(dir, name);
   const now = current(name);
   if (!now) fail(`could not look up ${name}.dash on ${network}; try again`);
-  if (now.status === 'unregistered') fail(`${name}.dash is not registered on ${network}; register it in DashPay first`);
+  if (now.status === 'unregistered') {
+    fail(
+      identityFile
+        ? `${name}.dash is not registered on ${network}; register it first: node ${shellQuote(cliPath())} register ${name} --network ${network} --identity-file ${shellQuote(identityFile)}`
+        : `${name}.dash is not registered on ${network}; register it in DashPay first`,
+    );
+  }
   if (!now.ownerId) fail(`${name} is not a usable .dash name (${now.status})`);
   say(`Site: ${dir}`);
   say(`Name: ${name}.dash on ${network} -> ${siteUrl(name)}`);
@@ -207,6 +236,15 @@ async function start() {
   if (plan.size) say(`Size: ${plan.size}`);
   say(`Estimated cost: ${plan.cost ?? 'unknown (fee model did not load)'} (Platform storage fees, paid from the identity's credits)`);
   for (const warning of plan.warnings) say(warning);
+
+  if (identityFile) {
+    const id = fileId;
+    if (now.ownerId !== id) fail(`${name}.dash is owned by ${now.ownerId}, not by ${id} from ${identityFile}`);
+    say('');
+    say(`Signing with ${identityFile} (${id}), which owns ${name}.dash. No QR code: confirm with the user before publishing.`);
+    say(nextFinish(dir, name));
+    return;
+  }
 
   const previous = readJson(join(state, 'request.json'));
   if (ourLogin(previous)) {
@@ -264,10 +302,15 @@ async function finish() {
   const dir = siteDir();
   const name = label();
   const state = stateDir(name);
-  const request = readJson(join(state, 'request.json'));
+  const request = identityFile ? undefined : readJson(join(state, 'request.json'));
   if (request?.dir && request.dir !== dir) fail(`the pending sign-in was started for ${request.dir}, not ${dir}`);
 
-  if (request?.pid) {
+  if (identityFile) {
+    const id = fileIdentity();
+    const owner = current(name);
+    if (!owner) fail(`could not look up ${name}.dash on ${network}; try again`);
+    if (owner.ownerId !== id) fail(`${name}.dash is not owned by ${id} from ${identityFile}`);
+  } else if (request?.pid) {
     if (ourLogin(request)) console.error(`waiting for wallet approval (code expires at ${clock(request.expiresAt)})…`);
     while (ourLogin(request)) await sleep(500);
     const grant = readJson(join(state, 'login.json'));
@@ -291,7 +334,7 @@ async function finish() {
   }
 
   console.error(`publishing to ${name}.dash on ${network}…`);
-  const published = cli(['publish', dir, '--name', name, '--brotli'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const published = cli(['publish', dir, '--name', name, '--brotli', ...signArgs], { stdio: ['ignore', 'pipe', 'inherit'] });
   const result = json(published.stdout) ?? {};
   if (published.status !== 0 || !result.content) {
     let landed = false;

@@ -199,18 +199,7 @@ static page, so the registration fails.
 
 ## Agent skill
 
-A portable agent skill covering end-to-end publishing from scratch — DashPay
-wallet sign-in, funding or topping up an identity via a Dash address or QR code
-(`skills/dash-sites/scripts/fund-identity.mjs`), DPNS registration, fee
-minimization (`--brotli`, `--external`, `--elsewhere`), updates, and storage
-refunds (`--prune`, `gc`) — lives in
-[skills/dash-sites/SKILL.md](skills/dash-sites/SKILL.md).
-
-For the short path, [skills/quick-dash-site](skills/quick-dash-site/SKILL.md)
-turns a one-line description into a live `https://<name>.dash.site/`. The
-agent writes the page, shows the publish cost, prints a QR code and an Open in
-DashPay link for sign-in, then publishes to mainnet and prints the URL. It
-needs a `.dash` name your DashPay identity already owns.
+One portable agent skill, [skills/dash-sites](skills/dash-sites/SKILL.md), takes an agent from a one-line description to a live `https://<name>.dash.site/` in minutes. The agent writes the page and shows the cost. It then signs in the way the user chooses: a DashPay QR code and Open in DashPay button, a plain Dash address or BIP21 QR code (`scripts/fund-identity.mjs`), or Dash Bridge. Finally it publishes (`scripts/publish.mjs`) and prints the verified URL. The same skill covers DPNS registration, multi-file sites, fee and size optimization (`--brotli`, `--external`, `--elsewhere`), updates, and storage refunds (`--prune`, `gc`).
 
 ## Install the extension
 
@@ -238,8 +227,7 @@ listings yet. The steps are in [packages/extension](packages/extension/README.md
 | `contract/` | The `dash-sites` data contract |
 | `deploy/` | dash.site Workers (`deploy/cloudflare`) and the testnet droplet |
 | `e2e/` | Browser tests against live names |
-| `skills/dash-sites` | Portable agent skill (`SKILL.md`, references, and `fund-identity.mjs`) |
-| `skills/quick-dash-site` | Agent skill: one line to a live site, with DashPay sign-in (`quick-dash-site.mjs`) |
+| `skills/dash-sites` | Portable agent skill (`SKILL.md`, references, `publish.mjs` and `fund-identity.mjs`) |
 
 ```sh
 npm ci
