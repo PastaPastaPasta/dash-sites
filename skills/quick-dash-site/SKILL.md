@@ -76,7 +76,7 @@ Keep the final message short: the live link on its own line, then one line on wh
 
 - Mainnet by default. For rehearsals, pass `--network testnet` to **both** `start` and `finish`; it publishes to `https://<name>.id.dashhq.org/`.
 - Never print, log, or commit the saved sign-in (`session.*.json` in `$DASH_SITES_CONFIG_DIR`, default `~/.config/dash-sites/`). The state folder (`$XDG_STATE_HOME/quick-dash-site/`, default `~/.local/state/quick-dash-site/`) holds only the request, its QR code and the login log; don't commit it either. Keep the site folder free of secrets: everything in it is published publicly and permanently.
-- Publishing again later costs only the changed chunks. While the sign-in is valid (90 days) no new scan is needed, so show the cost and get the user's yes before running `start` and then `finish` again. `finish` skips publishing when the name already serves that exact folder.
+- Publishing again later costs only the changed chunks. While the sign-in is valid (90 days) no new scan is needed, so run `start`, show the cost and what it replaces, and get the user's yes before `finish`. `finish` skips publishing when the name already serves that exact folder.
 - To sign out on this machine, run `node "$(node "$QDS" cli)" logout --network mainnet`. To revoke the key at once, remove "Dash Sites" in DashPay → Connections.
 
 For bigger sites (multiple files, assets, cost tuning, registering names, funding a new identity), use the full `dash-sites` skill in this repository.

@@ -89,7 +89,7 @@ function cliPath() {
     ['npm', ['run', 'bundle', '-w', '@dash-sites/cli'], root],
   ];
   if (inRepo || existsSync(join(root, '.git'))) steps.shift();
-  if (existsSync(join(root, 'node_modules'))) steps.splice(steps.findIndex(([, args]) => args[0] === 'ci'), 1);
+  if (inRepo && existsSync(join(root, 'node_modules'))) steps.splice(steps.findIndex(([, args]) => args[0] === 'ci'), 1);
   for (const [cmd, args, cwd] of steps) {
     const run = spawnSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
     if (run.status !== 0) fail(`${cmd} ${args.join(' ')} failed`);
@@ -120,8 +120,9 @@ function alive(pid) {
 
 function ourLogin(request) {
   if (!request?.pid || !alive(request.pid) || Date.now() > request.expiresAt + LOGIN_GRACE_MS) return false;
-  const ps = spawnSync('ps', ['-o', 'command=', '-p', String(request.pid)], { encoding: 'utf8' });
-  return Boolean(request.svg) && ps.stdout.includes(` login --name ${request.name} --qr ${request.svg} `);
+  const ps = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(request.pid)], { encoding: 'utf8' });
+  if (ps.error) fail(`this skill needs ps: ${ps.error.message}`);
+  return Boolean(request.svg) && (ps.stdout ?? '').includes(` login --name ${request.name} --qr ${request.svg} `);
 }
 
 function readJson(path) {
@@ -216,7 +217,7 @@ async function start() {
   rmSync(join(state, 'request.json'), { force: true });
 
   if (!values.fresh) {
-    const who = signedInFor(now?.ownerId);
+    const who = signedInFor(now.ownerId);
     if (who) {
       say('');
       say(`Already signed in as ${who.identityId}, which owns ${name}.dash. No QR code needed: confirm with the user before publishing.`);
@@ -293,7 +294,12 @@ async function finish() {
   const published = cli(['publish', dir, '--name', name, '--brotli'], { stdio: ['ignore', 'pipe', 'inherit'] });
   const result = json(published.stdout) ?? {};
   if (published.status !== 0 || !result.content) {
-    if (!content || current(name)?.site?.content !== content) fail('publish failed (see above)');
+    let landed = false;
+    for (let attempt = 0; content && attempt < 6 && !landed; attempt++) {
+      if (attempt > 0) await sleep(attempt * 3_000);
+      landed = current(name)?.site?.content === content;
+    }
+    if (!landed) fail('publish failed (see above)');
     console.error('the publish command reported an error, but the name now serves the new content');
     result.content = content;
   } else {
@@ -306,7 +312,7 @@ async function finish() {
     check = current(name);
   }
   if (check?.site?.content !== result.content) {
-    fail(`published (${result.content}), but ${name}.dash does not resolve to it yet. Do not publish again; check with: node ${cliPath()} resolve ${name} --network ${network}`);
+    fail(`published (${result.content}), but ${name}.dash does not resolve to it yet. Do not publish again; check with: node ${shellQuote(cliPath())} resolve ${name} --network ${network}`);
   }
   say('Verified on Platform with proofs.');
   say('');
