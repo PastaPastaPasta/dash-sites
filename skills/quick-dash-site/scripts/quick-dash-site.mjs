@@ -129,6 +129,14 @@ function readJson(path) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+function shellQuote(value) {
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function nextFinish(dir, name) {
+  return `Next: node ${shellQuote(fileURLToPath(import.meta.url))} finish ${shellQuote(dir)} --name ${name}${network === 'mainnet' ? '' : ` --network ${network}`}`;
+}
+
 function clock(ms) {
   const date = new Date(ms);
   const local = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
@@ -140,6 +148,7 @@ function estimate(dir, name) {
   if (run.status !== 0) fail(`dry run failed:\n${run.stderr.trim()}`);
   const lines = run.stderr.split('\n').map((line) => line.trim()).filter(Boolean);
   return {
+    content: json(run.stdout)?.content,
     size: lines.find((line) => /\bfiles?, \d+ bytes/.test(line)),
     cost: lines.find((line) => line.startsWith('estimated cost'))?.replace(/^estimated cost if nothing is stored yet: /, ''),
     warnings: lines.filter((line) => line.startsWith('warning:')),
@@ -187,10 +196,12 @@ async function start() {
 
   const plan = estimate(dir, name);
   const now = current(name);
-  if (now && !now.ownerId) fail(`${name}.dash is not registered on ${network}; register it in DashPay first`);
+  if (!now) fail(`could not look up ${name}.dash on ${network}; try again`);
+  if (now.status === 'unregistered') fail(`${name}.dash is not registered on ${network}; register it in DashPay first`);
+  if (!now.ownerId) fail(`${name} is not a usable .dash name (${now.status})`);
   say(`Site: ${dir}`);
   say(`Name: ${name}.dash on ${network} -> ${siteUrl(name)}`);
-  say(`Now: ${now?.site?.content ? `serves a site (revision ${now.site.revision}, ${now.site.content}); publishing replaces it` : 'no site yet'}`);
+  say(`Now: ${now.site?.content ? `serves a site (revision ${now.site.revision}, ${now.site.content}); publishing replaces it` : 'no site yet'}`);
   if (plan.size) say(`Size: ${plan.size}`);
   say(`Estimated cost: ${plan.cost ?? 'unknown (fee model did not load)'} (Platform storage fees, paid from the identity's credits)`);
   for (const warning of plan.warnings) say(warning);
@@ -208,7 +219,7 @@ async function start() {
     if (who) {
       say('');
       say(`Already signed in as ${who.identityId}, which owns ${name}.dash. No QR code needed: confirm with the user before publishing.`);
-      say(`Next: node ${fileURLToPath(import.meta.url)} finish ${dir} --name ${name}${network === 'mainnet' ? '' : ` --network ${network}`}`);
+      say(nextFinish(dir, name));
       return;
     }
   }
@@ -244,7 +255,7 @@ async function start() {
   say('');
   say(`QR code image: ${svgFile}`);
   say(`Expires at ${clock(expiresAt)}. The wallet gives this tool a key that can only write dash-sites records.`);
-  say(`Next: node ${fileURLToPath(import.meta.url)} finish ${dir} --name ${name}${network === 'mainnet' ? '' : ` --network ${network}`}`);
+  say(nextFinish(dir, name));
 }
 
 async function finish() {
@@ -269,11 +280,24 @@ async function finish() {
     fail('not signed in; run start first');
   }
 
+  const { content } = estimate(dir, name);
+  if (content && current(name)?.site?.content === content) {
+    say(`${name}.dash already serves this exact folder (${content}); nothing to publish.`);
+    say('');
+    say(`LIVE: ${siteUrl(name)}`);
+    return;
+  }
+
   console.error(`publishing to ${name}.dash on ${network}…`);
   const published = cli(['publish', dir, '--name', name, '--brotli'], { stdio: ['ignore', 'pipe', 'inherit'] });
-  const result = json(published.stdout);
-  if (published.status !== 0 || !result?.content) fail('publish failed (see above)');
-  say(`Published ${result.name} revision ${result.revision}: ${result.uploaded} chunks uploaded, ${result.reused} reused, spent ${result.spent}`);
+  const result = json(published.stdout) ?? {};
+  if (published.status !== 0 || !result.content) {
+    if (!content || current(name)?.site?.content !== content) fail('publish failed (see above)');
+    console.error('the publish command reported an error, but the name now serves the new content');
+    result.content = content;
+  } else {
+    say(`Published ${result.name} revision ${result.revision}: ${result.uploaded} chunks uploaded, ${result.reused} reused, spent ${result.spent}`);
+  }
 
   let check;
   for (let attempt = 0; attempt < 6 && check?.site?.content !== result.content; attempt++) {
