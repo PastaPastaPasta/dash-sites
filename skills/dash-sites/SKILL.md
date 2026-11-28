@@ -1,169 +1,148 @@
 ---
 name: dash-sites
-description: Publish, update, optimize, and manage static websites on Dash Platform names (*.dash.site / *.dash) from scratch, including funding or authenticating with DASH via DashPay mobile wallet login, a Dash Core address, or a QR code (user's choice), registering a DPNS name, minimizing Platform storage fees, and reclaiming storage refunds. Use when asked to build, deploy, publish, update, optimize, or manage a dash.site or .dash website.
+description: Build, publish, update, and manage websites on Dash Platform names (https://<name>.dash.site, *.dash). From a one-line description to a live site in minutes, with the user's choice of how to sign and pay - DashPay QR code and Open in DashPay button, a plain Dash address, a BIP21 QR code, or Dash Bridge. Also covers registering .dash names, multi-file sites, cost and size optimization, updates, and storage refunds. Use for any request to make, build, create, deploy, publish, update, or manage a dash.site or .dash website.
 ---
 
 # Dash Sites (`dash.site`)
 
-Deploy and maintain static websites bound to Dash Platform Name Service (DPNS) names (`alice.dash` -> `https://alice.dash.site/` on mainnet, `https://alice.id.dashhq.org/` on testnet). Every site record and file chunk is stored on Dash Platform and verified in the visitor's browser with Platform proofs and SHA-256 hashes; `dash.site` itself is a static shell with no backend server.
+Websites stored on Dash Platform under a `.dash` name: `alice.dash` is served at `https://alice.dash.site/` (mainnet) or `https://alice.id.dashhq.org/` (testnet). Every file is stored on Platform and checked in the visitor's browser with Platform proofs and SHA-256 hashes; there is no server and no hosting bill. Publishing costs a small one-time storage fee in DASH.
 
-> **Default network pitfall:** the `dash-sites` CLI defaults to `--network testnet`. Always pass `--network mainnet` when publishing a live `*.dash.site` site.
+**Default: the fast path below.** Someone says "make me a dash.site that…", and within a couple of minutes the site is live. Use the deeper sections only when the request needs them.
 
-## End-to-End Workflow (From Nothing to Live Site)
+Requirements: Node.js 22 or later, `git`, `npm`, a POSIX `ps` (macOS or Linux), and network access to Dash Platform. The first run builds the `dash-sites` CLI once (about a minute).
 
-Follow these steps in order. Never skip the dry-run cost estimate before asking the user for funds or publishing.
+Set `PUB=<this skill's directory>/scripts/publish.mjs` and `FUND=<this skill's directory>/scripts/fund-identity.mjs`. `node "$(node "$PUB" cli)"` runs the CLI itself (called `dash-sites` below).
 
-### 1. Install and Build the CLI
+## Fast path: one sentence to a live site
 
-Requires Node.js >= 22, `npm`, and `git`. If `dash-sites` is not already available locally, clone the repository and build just the CLI bundle (takes a few seconds; full `npm run build` also builds the browser shell/extension and takes ~1 minute):
+### 1. Make the site (about 30 seconds)
 
-```sh
-git clone https://github.com/PastaPastaPasta/dash-sites.git
-cd dash-sites
-npm ci
-npx tsc -b packages/core packages/gateway packages/cli && npm run bundle -w @dash-sites/cli
-```
+Create a fresh folder such as `./<name>-site/`, outside any folder that holds secrets. Write a single `index.html` that makes the description real and delightful: a page someone would screenshot, not a template.
 
-Run the CLI via `node <repo>/packages/cli/bundle/dash-sites.mjs` (referred to below as `dash-sites`).
+- One file, with inline CSS and JS. No external fonts, images, CDNs or trackers. Draw visuals with CSS, inline SVG or emoji. Keep it under about 40 KB, so it costs well under a cent's worth of DASH.
+- Follow the visitor's theme: `<meta name="color-scheme" content="light dark">` in the head, `color-scheme: light dark` on `:root`, and colours for both themes under `prefers-color-scheme`.
+- Mobile-first: `<meta name="viewport" content="width=device-width, initial-scale=1">`, no horizontal scroll at 360px, readable at desktop width.
+- Add `<title>`, a meta description, and an inline SVG favicon (`<link rel="icon" href="data:image/svg+xml,...">`).
+- No `<a download>`, forms that POST, or service workers: dash.site serves static files only.
 
-### 2. Prepare, Optimize, and Dry-Run the Site First
+If the description is gibberish or keyboard-mash, have fun with it: treat the text as the brief, for example a page that decodes it or celebrates it. Don't refuse over nonsense input. The usual content limits still apply, because the site is public and permanent: no impersonation, phishing, or private details about real people.
 
-Estimate the exact storage cost **before** asking the user for DASH so you request the right amount (plus a small buffer).
+### 2. Choose how to sign and pay
 
-1. **Follow `dash.site` static constraints:**
-   - Static files only (`GET`/`HEAD`; no backend, no POST endpoints, no custom Service Worker).
-   - Include `/index.html`. Follow the visitor's system theme (`<meta name="color-scheme" content="light dark">` and `color-scheme: light dark` on `:root`).
-   - **Never use `<a download>` for site files**: browsers such as Chrome bypass the verifier Service Worker on download links and save `dash.site`'s loading shell instead. Remove `download` (or generate a `blob:` URL in JS).
-   - Keep internal links valid (`publish` warns about missing targets and download links).
-2. **Minimize storage fees** (~0.35 DASH per stored MB; 14,700-byte chunks; keep total chunks <= 32 / ~470 KB compressed for a single-query cold load):
-   - Minify HTML/CSS/JS; delete `.map` files, docs, and unused assets; pre-optimize binary assets (WebP/AVIF, SVGO-minified SVG, subset WOFF2) because `dash-sites` does not re-compress `png`, `jpeg`, `gif`, `webp`, `avif`, `woff`, `woff2`, `audio/*`, `video/*`, `zip`, or `pdf`.
-   - Use `--brotli` for text/SVG/JSON/WASM (typically 15–25% smaller than gzip; manifest v2, supported on `dash.site`).
-   - Offload unmodified npm libraries/fonts/WASM with `--external external.json` (manifest v2; verified by SHA-384 from jsDelivr/unpkg).
-   - Offload large media/binaries (> ~50 KB) with `--elsewhere places.json` (manifest v3; HTTPS with `Access-Control-Allow-Origin: *` such as Cloudflare R2/S3/Arweave, or `ipfs://<cid>`; verified by SHA-256, up to 64 MiB/file).
-   - See [references/fee-optimization.md](references/fee-optimization.md) for the exact credit formula, compatibility matrix, and optimization recipes.
-3. **Dry-run and preview locally:**
-   Pass the same packing flags (`--brotli`, `--external`, `--elsewhere`) you will use on publish so the stored byte count and cost estimate match:
-   ```sh
-   dash-sites publish ./site --name <label> --network mainnet --brotli --dry-run
-   dash-sites preview ./site --name <label> --port 8080
-   ```
-   Check the printed file count, stored bytes, chunk count, link warnings, and estimated DASH cost.
+Ask which fits, in one short question, unless the user already said. Offer all of these:
 
-### 3. Authenticate or Get DASH from the User (User's Choice)
-
-Ask the user which setup they have and how they want to authorize or pay. Never invent keys without persisting them first, and never print, log, or commit private keys or identity files.
-
-| Situation | Path | How the user interacts |
+| User has | Option | What they do |
 | --- | --- | --- |
-| User already has **DashPay** (phone or desktop) with an identity & `.dash` name | **Path A: Wallet login** (recommended when available; least privilege) | Scans QR code or opens `dashpay://connect` link in DashPay |
-| Starting from **nothing** (no DashPay / no identity / needs a new `.dash` name) or **topping up** an identity | **Path B: Direct DASH deposit** via `scripts/fund-identity.mjs` | Sends DASH using their choice of **plain Dash address** or **BIP21 QR code** |
-| User prefers to generate and hold keys in their own browser | **Path C: Dash Bridge** (`https://bridge.thepasta.org/?network=mainnet`) | Browser shows both address & QR code; user exports `identity.json` |
+| DashPay with a `.dash` name (phone, or desktop Dash Wallet) | **A. DashPay sign-in** (recommended) | Scan a QR code or tap Open in DashPay, approve once |
+| Any Dash wallet or exchange, no `.dash` name yet | **B. Pay a Dash address** | Send DASH to a plain address or a BIP21 QR code, their choice |
+| Wants to hold keys in their own browser | **C. Dash Bridge** | Uses https://bridge.thepasta.org, then hands you `identity.json` |
 
-#### Path A — DashPay Wallet Login (Contract-Bound Limited Key)
+The name must belong to whoever signs. Option A publishes only to names the DashPay identity already owns (a sign-in key can't register names; register new ones in DashPay). Options B and C can register a new name.
 
-Best when the user already owns a `.dash` name in DashPay (Android 11.9.2+, iOS 9.1.4+, or the desktop Dash Wallet (DashPay Desktop) 1.0.0-rc.2+). The wallet issues a contract-bound `AUTHENTICATION/HIGH` key with a spending budget and expiry; full wallet keys never leave the wallet.
-
-```sh
-# In non-interactive agent shells, pin --name <label> (or --identity <id>, or --yes).
-dash-sites login --network mainnet --name <label> --qr login-qr.svg
-dash-sites whoami --network mainnet
-```
-
-Give the user the QR code (terminal ASCII or `login-qr.svg`, converted to PNG if their chat UI prefers images) and/or the `dashpay://connect` URI. Wait for approval (10-minute code expiry).
-
-> **Limitation:** a wallet-login key is bound solely to the `dash-sites` contract and **cannot register new DPNS names**. If the user needs a new `.dash` name, they must register it in DashPay first, or use Path B / Path C.
-
-#### Path B — Fund a Fresh Identity (or Top Up) via Address or QR Code
-
-Ask the user whether they prefer a **plain Dash Core address** (`--format address`), a **scannable BIP21 QR code** (`--format qr`, optionally `--qr deposit.svg`), or **both** (`--format both`).
-
-Calculate the suggested `--amount`: dry-run site cost + ~0.015 DASH buffer (covers DPNS name registration, site record, and L1/Platform fees; minimum ~0.01 DASH for a tiny site).
+### 3A. DashPay: cost, then QR and button
 
 ```sh
-# 1. Generate keys, save 0600 state file BEFORE showing address/QR (add --identity <id> to top up):
-node <skill-dir>/scripts/fund-identity.mjs init \
-  --network mainnet \
-  --amount 0.05 \
-  --format both \
-  --qr deposit-qr.svg \
-  --state ~/.config/dash-sites/funding-mainnet.json
-
-# 2. After the user sends DASH, complete the asset-lock + ChainLock + identity registration:
-node <skill-dir>/scripts/fund-identity.mjs complete \
-  --state ~/.config/dash-sites/funding-mainnet.json \
-  --out ~/.config/dash-sites/identity-mainnet.json
+node "$PUB" start ./<name>-site --name <name>
 ```
 
-`complete` authenticates the deposit UTXO against raw tx bytes, signs and broadcasts a Dash Core v3 type-8 asset-lock transaction, waits for 1 Core block (~2.5 min) plus Platform ChainLock, and creates or tops up the identity. In **create** mode it writes `identity.json` (`0600`) in the exact format `dash-sites --identity-file` accepts; in **top-up** mode (`--identity <id>`) it credits the existing identity and writes no `identity.json` (publish using the credentials you already hold for that identity). It is crash-safe and idempotent: if interrupted or timed out, re-run `complete` with the same `--state` file.
+This prints what the name serves now, the size and the **estimated cost**, then starts the DashPay sign-in and prints a terminal QR code, the `Open in DashPay` link, and the expiry (10 minutes). The sign-in keeps waiting in the background after the command returns.
 
-See [references/funding-and-identity.md](references/funding-and-identity.md) for Path C (Dash Bridge), testnet faucet staging, key management, and recovery details.
+In your reply, keeping the text around them short, show:
 
-### 4. Register or Verify the DPNS Name
+1. The estimated cost, and what it replaces, in one line.
+2. The QR code: copy the block between the triple backticks exactly, inside a code block.
+3. The button: the markdown link `[Open in DashPay](dashpay://connect?...)` exactly as printed, and the raw `dashpay://` link on its own line for frontends that don't make custom-scheme links clickable.
+4. "Scan with DashPay (More → Tools → Connections → Scan QR) or tap Open in DashPay, then approve. Expires at <time>."
 
-Check availability or list names owned by the active credentials:
+**Always show the QR code and always show the button**, on every device and frontend. You may also show the SVG at the printed `QR code image:` path if the frontend shows images, but never instead of the text QR code. Showing it is fine: it holds only the public sign-in request.
+
+Right after, in the same turn, run `finish` (step 4). If `start` says the user is already signed in, there is no QR code and no wallet approval: show the cost and what it replaces and get a clear yes first. `--fresh` asks the wallet again.
+
+### 3B. Dash address or BIP21 QR: fund an identity
+
+Use this when the user has DASH but no DashPay name. Ask whether they want a **plain Dash address**, a **scannable QR code**, or **both**.
+
+1. Estimate first with a dry run, `dash-sites publish ./<name>-site --name <name> --network mainnet --brotli --dry-run`, and read `estimated cost`. Ask for that plus about 0.015 DASH for the name and fees (at least 0.02 DASH).
+2. Create keys and show the payment request. The state file is written (0600) before anything is shown:
+   ```sh
+   node "$FUND" init --network mainnet --amount 0.03 --format both --qr deposit-qr.svg \
+     --state ~/.config/dash-sites/funding-mainnet.json
+   ```
+   Show the address and/or the QR block exactly as printed.
+3. After the user says they sent it:
+   ```sh
+   node "$FUND" complete --state ~/.config/dash-sites/funding-mainnet.json \
+     --out ~/.config/dash-sites/identity-mainnet.json
+   ```
+   It waits for the deposit, one block and a ChainLock (a few minutes), creates the identity and writes `identity.json` (0600). It is crash-safe: if it stops, run it again with the same `--state`.
+4. Register the name if the identity doesn't own one yet (instant for names with a digit 2-9, or 20+ characters; shorter all-letter names need a masternode vote and are refused):
+   ```sh
+   dash-sites register <name> --network mainnet --identity-file ~/.config/dash-sites/identity-mainnet.json
+   ```
+5. Then show the cost and get the user's yes:
+   ```sh
+   node "$PUB" start ./<name>-site --name <name> --identity-file ~/.config/dash-sites/identity-mainnet.json
+   ```
+
+To top up an existing identity instead, add `--identity <id>` to `init`. Option C (Dash Bridge) ends the same way: pass its `identity.json` as `--identity-file`. Details: [references/funding-and-identity.md](references/funding-and-identity.md).
+
+### 4. Publish and verify
 
 ```sh
-dash-sites resolve <label> --network mainnet
-dash-sites names --network mainnet [--identity-file <identity.json>]
+node "$PUB" finish ./<name>-site --name <name>                      # DashPay
+node "$PUB" finish ./<name>-site --name <name> --identity-file <file> # address, QR or Bridge
 ```
 
-DPNS naming rules:
-- 3–63 chars of `[a-zA-Z0-9-]`, no leading/trailing `-`, no `--` in positions 3–4 (`xn--` rejected), no subdomains (`blog.alice.dash` is invalid).
-- Case-insensitive and homograph-normalized (`o` -> `0`, `i`/`l` -> `1`).
-- **Contested vs. instant names:** labels of 3–19 characters containing only `[a-zA-Z01-]` are **contested** (require a masternode vote and deposit; `dash-sites register` refuses them). Include at least one digit `2–9` **or** make the label >= 20 characters for instant registration:
+With DashPay it first waits for the approval. It publishes with brotli packing, checks the new record on Platform with proofs, and prints `LIVE: https://<name>.dash.site/`. Run it in the background and wait for it (the code lives 10 minutes, longer than some tool timeouts); if it gets cut off, run it again. If the frontend can't show text while a command runs, end the turn after the QR code and run `finish` when the user says they approved.
+
+Finish with the live link on its own line, then one line on what was built and what it cost.
+
+### If something goes wrong
+
+- **Code expired, or the wallet said it was used or invalid:** run `start` again and show the new QR code and button.
+- **"the answering wallet … does not own <name>.dash":** the user approved with a wallet that doesn't own the name. Ask which name their DashPay identity owns.
+- **"is owned by …, not by …":** the identity file doesn't own the name. Use a name it owns, or register one.
+- **"does not resolve to it yet":** the publish went through but the answering node was behind. Don't publish again; check with `resolve` in a minute.
+- **Insufficient balance or allowance:** top up with 3B (`--identity <id>`), or for DashPay the key's 0.2 DASH allowance has run out: sign in again with `--fresh`.
+
+## Beyond the fast path
+
+### Bigger sites and lower fees
+
+Storage costs about 0.35 DASH per stored MB, in 14,700-byte chunks; up to 32 chunks (about 470 KB compressed) load in a single query. To keep it small:
+
+- Minify HTML/CSS/JS; drop `.map` files and unused assets; pre-optimize images (WebP/AVIF, SVGO) and fonts (subset WOFF2). Already-compressed types are stored as is.
+- `publish.mjs` always uses `--brotli`. With the CLI directly, pass `--brotli`, and `--external external.json` for unmodified npm files (fetched from jsDelivr/unpkg and checked by SHA-384) or `--elsewhere places.json` for large media on HTTPS/IPFS (checked by SHA-256).
+- Dry-run and preview with the same flags: `dash-sites publish ./site --name <name> --network mainnet --brotli --dry-run` and `dash-sites preview ./site --name <name> --port 8080`.
+
+Multi-file sites publish the same way (`start`/`finish` take any folder with an `index.html`); add `--spa` with the CLI for single-page apps. Full rules: [references/fee-optimization.md](references/fee-optimization.md) and [references/site-authoring-and-cli.md](references/site-authoring-and-cli.md).
+
+### Names
 
 ```sh
-dash-sites register <label> --network mainnet --identity-file ~/.config/dash-sites/identity-mainnet.json
+dash-sites resolve <name> --network mainnet                     # who owns it, what it serves
+dash-sites names --network mainnet --identity-file <file>       # names an identity owns
+dash-sites register <name> --network mainnet --identity-file <file>
 ```
 
-### 5. Publish and Verify
+3-63 characters of `[a-zA-Z0-9-]`, no leading/trailing `-`, no subdomains. Names of 3-19 characters made only of letters, `0`, `1` and `-` are contested (masternode vote and deposit) and `register` refuses them; include a digit 2-9 or use 20+ characters. Wallet sign-in keys can't register names.
 
-Publish with a saved wallet session (`dash-sites login`), or pass `--identity-file <file>` (or `--identity <id>` with `DASH_SITES_KEY=<WIF>`):
+### Updates, refunds, taking down
 
-```sh
-dash-sites publish ./site --name <label> --network mainnet --brotli
-```
+- **Update:** edit the folder and run `start`, show the cost, get a yes, then `finish`. Unchanged chunks are reused for free, and `finish` does nothing if the name already serves that exact folder.
+- **Refunds (about 75% of storage fees):** `dash-sites publish … --prune` deletes chunks of releases before the one replaced; `dash-sites gc --network mainnet [--dry-run]` deletes every chunk no site uses. Neither deletes anything until every site record is older than `--grace` (default 25 hours). Never run two publishers for one identity while pruning.
+- **Take down:** `dash-sites unpublish --name <name> --network mainnet`, then `gc` after the grace period.
+- **Sign out:** `dash-sites logout --network mainnet`; to revoke the key at once, remove "Dash Sites" in DashPay → Connections.
 
-Add optional flags as needed:
-- `--spa` for single-page apps (rewrite unmatched non-file routes to `/index.html`).
-- `--external external.json` for hash-pinned npm CDN assets.
-- `--elsewhere places.json` for large files hosted outside Platform (HTTPS with CORS or IPFS).
-- `--identity-file ~/.config/dash-sites/identity-mainnet.json` when publishing with an identity file instead of a saved wallet login.
+## Rules
 
-Verify immediately after publishing:
+- Mainnet by default. For rehearsals pass `--network testnet` to every command; sites go to `https://<name>.id.dashhq.org/` and the faucet funds them.
+- Show the estimated cost before any publish, and get a yes when no wallet approval stands in for one.
+- Never print, log, paste or commit private keys, seeds, `identity.json`, `funding-*.json` or `session.*.json`. Keep them 0600 outside the site folder and outside any git repository. The site folder is published publicly and permanently.
+- `publish.mjs` keeps only the sign-in request, its QR code and the login log in `$XDG_STATE_HOME/dash-sites-skill/` (default `~/.local/state/dash-sites-skill/`).
 
-```sh
-dash-sites resolve <label> --network mainnet
-dash-sites fetch <label> /index.html --network mainnet > /dev/null
-# If the site uses --elsewhere:
-dash-sites check <label> --network mainnet
-```
+## Reference docs
 
-The site is live at `https://<label>.dash.site/` (mainnet) or `https://<label>.id.dashhq.org/` (testnet). Note that `curl https://<label>.dash.site/` returns the static verifier shell, not the site's HTML; use `dash-sites fetch` or a real browser to read rendered content.
-
-### 6. Update, Reclaim Fees (`--prune` / `gc`), and Unpublish
-
-- **Updating:** run `dash-sites publish` again with the updated directory. Identical 14,700-byte chunks are automatically reused at zero upload cost (`reused` in output).
-- **Reclaiming storage refunds (~75% net):**
-  - Inline on publish: add `--prune` (keeps the new release and the one it replaced; deletes chunks of older releases).
-  - Standalone cleanup:
-    ```sh
-    dash-sites gc --network mainnet --dry-run [--identity-file ...]
-    dash-sites gc --network mainnet [--identity-file ...]
-    ```
-  - **Grace period (`--grace`, default 25 hours, measured in Platform block time):** neither `--prune` nor `gc` deletes anything while any site record of the identity changed less than `--grace` hours ago, and both wait ~3 minutes to re-read site records from a newer block before deleting.
-  - **Never run two publishers concurrently** for the same identity while pruning or running `gc`.
-- **Taking down a site:** `dash-sites unpublish --name <label> --network mainnet` (clears the site record's `content`; run `gc` after `--grace` to reclaim chunk refunds).
-- **Logout / revoke wallet session:** `dash-sites logout --network mainnet` (deletes local session; to revoke immediately on-chain, remove "Dash Sites" in DashPay's Connections screen).
-
-## Security Guardrails
-
-- Store `identity.json`, `funding-*.json`, and `session.*.json` with mode `0600` **outside** the website directory and **outside** any git repository.
-- Never paste WIF private keys inline into shared logs, chat transcripts, commits, or public repos.
-- Always confirm the target network (`mainnet` vs. `testnet`) before requesting real DASH or broadcasting writes.
-
-## Reference Docs
-
-- [references/funding-and-identity.md](references/funding-and-identity.md) — DashPay login, `fund-identity.mjs` (address/QR/top-up/resume), Dash Bridge, testnet faucet, DPNS name rules, `identity.json` schema.
-- [references/fee-optimization.md](references/fee-optimization.md) — Exact credit math, 14,700 B chunking, 32-chunk preload threshold, `--brotli`, `--external`, `--elsewhere`, asset optimization, manifest v1/v2/v3 compatibility, and storage refund decay.
-- [references/site-authoring-and-cli.md](references/site-authoring-and-cli.md) — Complete CLI flags/env reference, static routing rules, `/.well-known/dash/*` endpoints, link-check gotchas, limits, and troubleshooting.
+- [references/funding-and-identity.md](references/funding-and-identity.md): DashPay sign-in, `fund-identity.mjs` (address, QR, top-up, resume), Dash Bridge, testnet faucet, name rules, `identity.json` format.
+- [references/fee-optimization.md](references/fee-optimization.md): credit formula, chunking, `--brotli`, `--external`, `--elsewhere`, asset optimization, refunds.
+- [references/site-authoring-and-cli.md](references/site-authoring-and-cli.md): every CLI command and flag, routing rules, link checks, limits, troubleshooting.
