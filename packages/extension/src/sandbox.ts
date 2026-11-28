@@ -2,7 +2,7 @@
 // manifest's sandbox CSP, inside an iframe that is sandboxed again by the viewer. It receives one
 // page of a site from the viewer, rewrites it to load the verified files, and replaces itself with it.
 import type { FrameMessage, PageMessage } from './protocol.js';
-import { isSameDocumentFragment, lookup, NO_REFERRER, Rewriter, sameSite, type SiteFile } from './render.js';
+import { DYNAMIC_IMPORT, isSameDocumentFragment, lookup, NO_REFERRER, resolveSpecifier, Rewriter, sameSite, type SiteFile } from './render.js';
 
 const parentOrigin = `chrome-extension://${location.host}`;
 const post = (message: FrameMessage): void => window.parent.postMessage(message, parentOrigin);
@@ -81,6 +81,10 @@ function install(page: PageMessage, files: Map<string, SiteFile>): () => void {
     const target = site ? (file ? rawUrl(file) : 'data:text/plain,') : url;
     return (open as (...args: unknown[]) => void).call(this, method, target, ...(rest.length ? rest : [true]));
   } as typeof XMLHttpRequest.prototype.open;
+
+  Object.defineProperty(window, DYNAMIC_IMPORT, {
+    value: async (base: string, specifier: unknown, options?: ImportCallOptions) => import(resolveSpecifier(specifier, base), options),
+  });
 
   for (const name of ['localStorage', 'sessionStorage'] as const) {
     try {

@@ -1,11 +1,12 @@
 // Loads the built Chrome extension and opens live mainnet names with no gateway.
 //   node e2e/extension.mjs [name] [screenshot-dir]
-// Fails if a .dash page reaches any host by name (DNS), or a search for a .dash name reaches the engine.
+// Fails if a site with nothing outside Platform reaches any host by name (DNS), or a search for a .dash name reaches the engine.
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { externalUrls } from '@dash-sites/core';
 
 const name = process.argv[2] ?? 'forg3';
 const shots = process.argv[3];
@@ -16,6 +17,9 @@ const check = (ok, message) => {
 };
 if (shots) mkdirSync(shots, { recursive: true });
 const IP = /^(\d+\.\d+\.\d+\.\d+|\[[0-9a-f:]+\])$/i;
+const IPFS_GATEWAYS = ['ipfs.filebase.io', 'gateway.pinata.cloud', 'dweb.link'];
+/** Hosts that serve the files a manifest keeps outside Platform: the only names the extension may reach. */
+const outsideHosts = new Set();
 
 const work = mkdtempSync(join(tmpdir(), 'dash-sites-native-'));
 const context = await chromium.launchPersistentContext(join(work, 'profile'), {
@@ -93,6 +97,15 @@ try {
     check(failures.length > 0 && failures.every((text) => /BLOCKED_BY_CLIENT/.test(text ?? '')), `an image the site lacks is blocked before DNS: ${failures.join(', ') || 'no request seen'}`);
     const record = await frame.evaluate(async () => (await fetch('/.well-known/dash/site.json')).json());
     check(record.status === 'ok' && record.servedBy === 'browser', `the site reads the host API: ${record.name}, proved at block ${record.proof?.height}`);
+    const manifest = await frame.evaluate(async () => (await fetch('/.well-known/dash/manifest.json')).json());
+    for (const entry of Object.values(manifest.files)) {
+      for (const url of entry.ext ? externalUrls(entry.ext) : []) outsideHosts.add(new URL(url).hostname);
+      for (const place of entry.src ?? []) {
+        if (place.startsWith('https://')) outsideHosts.add(new URL(place).hostname);
+        if (place.startsWith('ipfs://')) for (const gateway of IPFS_GATEWAYS) outsideHosts.add(gateway);
+      }
+    }
+    if (outsideHosts.size) console.log(`     files kept outside Platform come from: ${[...outsideHosts].join(', ')}`);
   }
   const title = await page.title();
   check(title.includes(`${name}.dash`), `tab title: ${title}`);
@@ -184,8 +197,8 @@ try {
     }
   }
 
-  const named = [...hosts.keys()].filter((host) => !IP.test(host) && !/(^|\.)google\.com$/.test(host));
-  check(named.length === 0, `hosts reached by name: ${named.join(', ') || 'none'} (${[...hosts.keys()].filter((h) => IP.test(h)).length} nodes by IP)`);
+  const named = [...hosts.keys()].filter((host) => !IP.test(host) && !/(^|\.)google\.com$/.test(host) && ![...outsideHosts].some((outside) => host === outside || host.endsWith(`.${outside}`)));
+  check(named.length === 0, `hosts reached by name, besides those of files kept outside Platform: ${named.join(', ') || 'none'} (${[...hosts.keys()].filter((h) => IP.test(h)).length} nodes by IP)`);
 } finally {
   await context.close();
   rmSync(work, { recursive: true, force: true });

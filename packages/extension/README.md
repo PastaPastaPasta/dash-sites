@@ -3,9 +3,11 @@
 Opens `alice.dash` straight from Dash Platform. The extension verifies the Dash
 chain from a checkpoint it ships with, proves the Platform quorum keys from
 that chain, reads the name, its site record and its files from Platform nodes
-with proofs, checks every file's hash, and renders the site in a sandbox. At
-run time it uses no gateway, static host, DNS name, CDN or quorum service:
-every request goes to a Dash node by IP address.
+with proofs, checks every file's hash, and renders the site in a sandbox.
+Everything on Platform comes from Dash nodes by IP address, with no gateway,
+static host, DNS name or quorum service. What a site keeps or links outside
+Platform (npm files, IPFS, web addresses) loads from there, as it would in any
+browser.
 
 ```sh
 npm ci && npm run build
@@ -135,8 +137,13 @@ screen:
 This is the resolution the gateway shell uses (`resolveName`, `loadManifest`,
 `readFile` from `@dash-sites/core`), with `queryWithProof` on every read. All
 files are read and hash-checked before the first render. Files a manifest
-keeps outside Platform (`ext`: npm CDNs, `src`: IPFS or URLs) are not loaded,
-and the badge says how many were skipped.
+keeps outside Platform are fetched from where it keeps them and must match
+the manifest's size and SHA-256 like any other file: `ext` from the npm CDNs,
+`src` from its `https://` places, and `ipfs://` places through public HTTPS
+gateways (Filebase, Pinata, then `dweb.link`). Each file gets 20 seconds per
+place it can come from, plus time for its size at 128 KB/s. One that no place
+serves in that time is left out and the badge counts it; checks after five
+minutes ask for it again, and the site is redrawn only if it then loads.
 
 ### Node discovery without DNS
 
@@ -183,15 +190,17 @@ does. Search catching can be turned off in the settings.
   no `chrome.*` APIs. It sits in an `<iframe sandbox="allow-scripts
   allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals
   allow-downloads">`, with no `allow-same-origin` and no top navigation. Its
-  CSP comes from `content_security_policy.sandbox`: scripts from inline,
-  `blob:` and `eval` only (no remote scripts); `connect-src`, images and media
-  may use `https:`; `form-action 'none'`.
+  CSP comes from `content_security_policy.sandbox`: scripts, styles, fonts,
+  frames, images, media and `connect-src` may use `https:` (and `wss:`) as on
+  the web, besides inline, `blob:` and `eval`; `form-action 'none'`.
   - The viewer sends the page and the verified files by `postMessage` to that
     frame only. The sandbox accepts one message, from its parent, from the
     extension's origin.
   - The sandbox rewrites the page so every site URL loads a `blob:` of the
     verified bytes: `src`, `srcset`, stylesheets, CSS `url()` and `@import`,
-    and module imports (made absolute, then resolved by an import map).
+    and module imports (made absolute, then resolved by an import map). An
+    `import()` of a computed specifier is resolved when it runs, against the
+    module's site URL.
   - The page is set with `<base href="https://alice.dash/…">`, so links and
     `new URL()` see site addresses.
   - `fetch` and `XMLHttpRequest` to the site's own URLs are answered from the
@@ -258,7 +267,10 @@ does. Search catching can be turned off in the settings.
 | `storage` | Settings, and the proven chain state, so the next visit only checks new blocks |
 
 No host permission is needed for Dash nodes: DAPI answers cross-origin
-requests. No telemetry, and no requests except to Dash nodes by IP. The
+requests. Nor for files a site keeps outside Platform: the npm CDNs and IPFS
+gateways answer cross-origin too, and an `https://` place must. No telemetry.
+The extension's own requests go to Dash nodes by IP, plus those files when a
+site lists them; a site's own pages reach whatever they link to. The
 fallback to a web domain (for example `dash.site`) is off unless turned on in
 the settings. Even then, it is only offered as a button when Platform cannot
 be read.

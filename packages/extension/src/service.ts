@@ -1,18 +1,34 @@
 // Runs in the background worker: one chain proof, one SDK and one read of each site for every tab.
-import { loadManifest, readerConfig, readFile, resolveName, siteChunks, type Network, type PlatformReader } from '@dash-sites/core';
+import { httpsFetcher, loadManifest, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlaceFetcher, type PlatformReader, type Resolution } from '@dash-sites/core';
 import { EvoReader } from '@dash-sites/core/evo';
-import { deleteSite, getMeta, putSite, siteKey, touchSite } from './cache.js';
+import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
 import { ChainKeeper } from './chain.js';
 import { respondingNodes } from './nodes.js';
 import type { OpenResult } from './protocol.js';
-import type { SiteFile } from './render.js';
+import { loadFiles, mergeRetry, outsidePaths, planCheck, RETRY_OUTSIDE_MS } from './files.js';
 
 declare global {
   var dashSitesSdk: WebAssembly.Module | undefined;
 }
 
-const MAX_SITE_BYTES = 64 << 20;
 const NODES = 16;
+
+/** Public IPFS gateways for `ipfs://` places. They are relied on to answer: every file is checked against its SHA-256. */
+const IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://dweb.link/ipfs/'];
+const https = httpsFetcher();
+const ipfs: PlaceFetcher = async (uri, size) => {
+  const problems: string[] = [];
+  for (const gateway of IPFS_GATEWAYS) {
+    try {
+      return await https(uri.replace(/^ipfs:\/\//, gateway), size);
+    } catch (error) {
+      problems.push(`${new URL(gateway).host}: ${String((error as Error)?.message ?? error)}`);
+    }
+  }
+  throw new Error(problems.join('; '));
+};
+/** Files a site keeps outside Platform load from where it keeps them, as a browser would load them, and must match the manifest. */
+const outside: Outside = { elsewhere: (path, file) => readElsewhere(path, file, { https, ipfs }) };
 
 type Progress = (message: string) => void;
 
@@ -107,41 +123,43 @@ class NetworkService {
     }
     const now = Date.now();
     const cached = await getMeta(key);
-    if (cached && cached.resolution.ownerId === resolution.ownerId && cached.resolution.site.content === resolution.site.content) {
+    const plan = planCheck(cached, resolution, now);
+    if (plan === 'current') {
       if (!this.disposed) await touchSite(key, resolution, now);
       return { kind: 'site', key, changed: false };
     }
     const source = siteChunks(reader, resolution);
+    if (plan === 'retry-outside') {
+      const changed = await this.retryOutside(key, resolution, label, source, now, progress);
+      if (changed !== undefined) return { kind: 'site', key, changed };
+    }
     const manifest = await loadManifest(resolution.content, source);
-    const files: SiteFile[] = [];
-    const skipped: string[] = [];
-    const paths = Object.keys(manifest.files);
-    let total = 0;
-    let done = 0;
-    const queue = [...paths];
-    let failed = false;
-    const worker = async (): Promise<void> => {
-      for (let path = queue.shift(); path !== undefined && !failed; path = queue.shift()) {
-        const entry = manifest.files[path];
-        if (!entry || entry.ext || entry.src || entry.unread) {
-          skipped.push(path);
-          continue;
-        }
-        total += entry.size;
-        if (total > MAX_SITE_BYTES) throw new Error(`${label}.dash is larger than this extension opens (${MAX_SITE_BYTES >> 20} MB)`);
-        const { bytes } = await readFile(manifest, path, source);
-        files.push({ path, type: entry.type, bytes });
-        progress(`Checking files against their published hashes: ${++done} of ${paths.length}`);
-      }
-    };
-    // One failed file fails the site; the other readers stop rather than read on into nothing.
-    await Promise.all(Array.from({ length: 4 }, () => worker().catch((error: unknown) => {
-      failed = true;
-      throw error;
-    })));
+    const loaded = await loadFiles(manifest, Object.keys(manifest.files), source, { label, outside, progress });
     if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
-    await putSite({ key, network: this.network, resolution, manifest, files, skipped, checkedAt: now, usedAt: now });
+    const retryAt = loaded.missingOutside ? now + RETRY_OUTSIDE_MS : undefined;
+    await putSite({ key, network: this.network, resolution, manifest, files: loaded.files, skipped: loaded.skipped, retryAt, checkedAt: now, usedAt: now });
     return { kind: 'site', key, changed: Boolean(cached) };
+  }
+
+  /** Asks again for the stored site's files kept outside Platform. Changed only if one of them loaded; undefined when nothing is stored. */
+  private async retryOutside(
+    key: string,
+    resolution: Extract<Resolution, { status: 'ok' }>,
+    label: string,
+    source: ReturnType<typeof siteChunks>,
+    now: number,
+    progress: Progress,
+  ): Promise<boolean | undefined> {
+    const site = await getSite(key);
+    if (!site) return undefined;
+    const retry = outsidePaths(site.manifest, site.skipped);
+    const loadedBytes = site.files.reduce((sum, file) => sum + file.bytes.length, 0);
+    const loaded = await loadFiles(site.manifest, retry, source, { label, outside, progress, loadedBytes });
+    if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
+    const { files, skipped, changed } = mergeRetry(site, retry, loaded);
+    const retryAt = loaded.missingOutside ? now + RETRY_OUTSIDE_MS : undefined;
+    await putSite({ ...site, resolution, files, skipped, retryAt, checkedAt: now, usedAt: now });
+    return changed;
   }
 }
 

@@ -8,15 +8,17 @@ export interface CachedSite {
   resolution: Extract<Resolution, { status: 'ok' }>;
   manifest: Manifest;
   files: SiteFile[];
-  /** Files the manifest lists that are stored outside Dash Platform, which this extension does not load. */
+  /** Files the manifest lists that were not loaded: a form this version cannot read, or kept outside Platform where no place served them. */
   skipped: string[];
+  /** When a file kept outside Platform that no place served is next asked for; absent when every such file loaded. */
+  retryAt?: number;
   /** When Dash Platform last proved this record is the name's current site (wall clock, ms). */
   checkedAt: number;
   usedAt: number;
 }
 
 /** What is read and written on every check and eviction: small, without the files. */
-type Meta = Pick<CachedSite, 'key' | 'network' | 'resolution' | 'checkedAt' | 'usedAt'>;
+type Meta = Pick<CachedSite, 'key' | 'network' | 'resolution' | 'retryAt' | 'checkedAt' | 'usedAt'>;
 type Content = Pick<CachedSite, 'key' | 'manifest' | 'files' | 'skipped'>;
 
 const DB = 'dash-sites';
@@ -29,7 +31,7 @@ export const siteKey = (network: Network, label: string): string => `${network}:
 let db: Promise<IDBDatabase> | undefined;
 function open(): Promise<IDBDatabase> {
   db ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB, 2);
+    const request = indexedDB.open(DB, 3);
     request.onupgradeneeded = () => {
       const database = request.result;
       for (const name of [...database.objectStoreNames]) database.deleteObjectStore(name);

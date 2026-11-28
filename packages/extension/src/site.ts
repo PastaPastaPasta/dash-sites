@@ -60,7 +60,7 @@ interface LoadedSite {
   resolution: Extract<Resolution, { status: 'ok' }>;
   manifest: Manifest;
   files: Map<string, SiteFile>;
-  /** Files listed in the manifest that this extension did not load: they are stored outside Dash Platform. */
+  /** Files listed in the manifest that were not loaded: kept outside Platform where no place served them, or in a form this version cannot read. */
   skipped: string[];
   /** Shown from the cache, and not yet checked again since. */
   cached: boolean;
@@ -256,7 +256,7 @@ class Viewer {
     const file = decision.kind === 'file' ? site.files.get(decision.path) : undefined;
     if (!file) {
       const missing = decision.kind === 'file' && site.skipped.includes(decision.path);
-      const body = missing ? 'This file is stored outside Dash Platform, and this extension only loads files from Dash Platform.' : 'This site has no page at this address.';
+      const body = missing ? 'This file could not be loaded: it is kept outside Dash Platform and no place it lists served it, or it is stored in a form this version cannot read.' : 'This site has no page at this address.';
       return { html: `<!doctype html><title>Not found</title><style>body{font:16px system-ui;margin:4rem auto;max-width:36rem;padding:0 1rem}</style><h1>Not found</h1><p>${body}</p>`, status: 404 };
     }
     if (/^text\/html/.test(file.type)) return { html: new TextDecoder().decode(file.bytes), status: decision.kind === 'file' ? decision.status : 200 };

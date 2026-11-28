@@ -46,6 +46,20 @@ export const isSameDocumentFragment = (url: URL, origin: string, here: URL): boo
 /** Head markup every rendered page starts with. */
 export const NO_REFERRER = '<meta name="referrer" content="no-referrer">';
 
+/** What the sandbox installs for a module's computed `import()`: `(base, specifier, options)`. */
+export const DYNAMIC_IMPORT = '__dashSitesImport';
+
+/** Resolves a specifier the way a module at `base` would, so the import map can answer it. Bare specifiers are left to the map. */
+export const resolveSpecifier = (specifier: unknown, base: string): string => {
+  const text = String(specifier);
+  if (!/^(\.{0,2}\/)/.test(text)) return text;
+  try {
+    return new URL(text, base).href;
+  } catch {
+    return text;
+  }
+};
+
 const CSS_URL = /url\(\s*(['"]?)([^'")]+)\1\s*\)|@import\s+(['"])([^'"]+)\3/g;
 const SKIP = /^(data:|blob:|#|about:|javascript:|mailto:)/i;
 
@@ -123,6 +137,12 @@ export class Rewriter {
     let out = '';
     let last = 0;
     for (const entry of imports) {
+      // A dynamic import of a computed specifier is resolved when it runs, against this module's site URL.
+      if (entry.n === undefined && entry.t === 2) {
+        out += source.slice(last, entry.ss) + `${DYNAMIC_IMPORT}(${JSON.stringify(base)},`;
+        last = entry.d + 1;
+        continue;
+      }
       if (entry.n === undefined || !/^(\.{0,2}\/)/.test(entry.n) || entry.s < 0) continue;
       let absolute: string;
       try {

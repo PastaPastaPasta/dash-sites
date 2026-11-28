@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Rewriter, type SiteFile } from '../src/render.js';
+import { resolveSpecifier, Rewriter, type SiteFile } from '../src/render.js';
 
 const file = (path: string, type: string, text = ''): SiteFile => ({ path, type, bytes: new TextEncoder().encode(text) });
 const files = new Map([file('/a.png', 'image/png'), file('/b c.png', 'image/png'), file('/app.js', 'text/javascript', "import './lib/x y.js';"), file('/lib/x y.js', 'text/javascript')].map((f) => [f.path, f]));
@@ -24,5 +24,26 @@ describe('rewriting a page', () => {
     expect(r.module("import './lib/x y.js'; import('./lib/x y.js');", 'https://alice.dash/app.js')).toBe(
       'import \'https://alice.dash/lib/x%20y.js\'; import("https://alice.dash/lib/x%20y.js");',
     );
+  });
+
+  it('sends a computed import() through the sandbox, with the module\'s site URL and any options', () => {
+    const source = "const u = '/vendor/sdk.js'; import(/* x */ u); import (a, { with: { type: 'json' } }); import('./lib/x y.js'); import.meta.url;";
+    expect(rewriter().module(source, 'https://alice.dash/assets/app.js')).toBe(
+      'const u = \'/vendor/sdk.js\'; __dashSitesImport("https://alice.dash/assets/app.js",/* x */ u); __dashSitesImport("https://alice.dash/assets/app.js",a, { with: { type: \'json\' } }); import("https://alice.dash/assets/lib/x%20y.js"); import.meta.url;',
+    );
+  });
+
+  it('leaves source- and defer-phase imports as they are', () => {
+    const source = 'const w = import.source(u); const d = import.defer(v);';
+    expect(rewriter().module(source, 'https://alice.dash/app.js')).toBe(source);
+  });
+
+  it('resolves a computed specifier as the module would, leaving bare and absolute ones alone', () => {
+    const base = 'https://alice.dash/assets/app.js';
+    expect(resolveSpecifier('/vendor/sdk.js', base)).toBe('https://alice.dash/vendor/sdk.js');
+    expect(resolveSpecifier('./x y.js', base)).toBe('https://alice.dash/assets/x%20y.js');
+    expect(resolveSpecifier('../lib.js', base)).toBe('https://alice.dash/lib.js');
+    expect(resolveSpecifier(new URL('https://cdn.example/m.js'), base)).toBe('https://cdn.example/m.js');
+    expect(resolveSpecifier('react', base)).toBe('react');
   });
 });
