@@ -15,6 +15,8 @@ export interface Checkpoint {
 export interface StoredQuorum extends VerifiedQuorum {
   /** Core height of the list it was last proven in. */
   provenAt: number;
+  /** Hash of the block at `provenAt`, to check the key against a chain that replaced that block. */
+  provenBlockHash: string;
 }
 
 /** What a sync proved, kept between sessions so the next one starts from it. */
@@ -238,6 +240,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   let unlinked = 0;
   /** A seed's headers or list did not fit the chain the other nodes served: someone is on another branch. */
   let seedConflict = false;
+  /** A seed's list request failed and no other seed of its round was left to ask. */
+  let seedLost = false;
   const usable = (): Tip[] => tips.filter((tip) => !invalid.has(tip.node));
   const demote = (tip: Tip): void => {
     tips.splice(tips.indexOf(tip), 1);
@@ -282,11 +286,13 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     }
   };
 
-  for (let round = 0; round < ROUNDS && lists.length < CORROBORATING_LISTS; round++) {
+  const seedListed = (): boolean => lists.some((list) => seeds.has(list.node));
+  for (let round = 0; round < ROUNDS && (lists.length < CORROBORATING_LISTS || (seedLost && !seedListed())); round++) {
     const asked = pool.slice(round * ASK, (round + 1) * ASK);
-    if (asked.length === 0) break;
-    progress(`Asking ${asked.length} nodes for the chain tip`);
-    tips.push(...(await firstTips(asked, seeds, dapi, options)));
+    if (asked.length > 0) {
+      progress(`Asking ${asked.length} nodes for the chain tip`);
+      tips.push(...(await firstTips(asked, seeds, dapi, options)));
+    } else if (!usable().some((tip) => !listed.has(tip.node))) break;
     if (tips.length === 0) continue;
     await extendTo(Math.max(...usable().map((tip) => tip.height), state.height));
 
@@ -298,6 +304,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     const seedTip = fresh.find((tip) => tip.seed);
     const picked = [...(seedTip ? [seedTip] : []), ...fresh.filter((tip) => tip !== seedTip)].slice(0, LISTS_ASKED - lists.length + SPARE_LISTS);
     let seedWaiting = seedTip !== undefined;
+    let seedsPending = 0;
     const listing = new AbortController();
     const roundOptions: DapiOptions = { ...options, signal: options.signal ? AbortSignal.any([options.signal, listing.signal]) : listing.signal };
     const check = async (tip: Tip, diff: MnListDiff): Promise<void> => {
@@ -330,8 +337,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       }
     };
     await new Promise<void>((done) => {
-      let pending = picked.length;
-      if (pending === 0) return done();
+      if (picked.length === 0) return done();
+      let pending = 0;
       let finished = false;
       let seedTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (): void => {
@@ -342,30 +349,45 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       };
       // Lists are checked one at a time, as they arrive: checking can extend the shared chain state.
       let checking = Promise.resolve();
-      const arrive = (tip: Tip, work: () => Promise<void>): void => {
+      const arrive = (tip: Tip, answered: boolean, work: () => Promise<void>): void => {
         checking = checking
           .then(() => (finished ? undefined : work()))
           .catch(() => undefined)
           .then(() => {
             pending--;
-            if (tip === seedTip) seedWaiting = false;
+            if (tip.seed) {
+              seedsPending--;
+              if (answered) seedWaiting = false;
+            }
             if (finished) return;
+            // A seed whose request failed has not answered: another seed of the round is asked instead.
+            if (seedWaiting && seedsPending === 0) {
+              const next = usable().find((candidate) => candidate.seed && !listed.has(candidate.node));
+              if (!next) {
+                seedLost = true;
+                return finish();
+              }
+              ask(next);
+            }
             if (seedConflict || pending === 0 || (lists.length >= CORROBORATING_LISTS && !seedWaiting)) finish();
             // A seed that does not answer holds the round only so long.
             else if (lists.length >= CORROBORATING_LISTS && !seedTimer) seedTimer = setTimeout(finish, SEED_LIST_GRACE_MS);
           });
       };
-      for (const tip of picked) {
+      const ask = (tip: Tip): void => {
         listed.add(tip.node);
+        pending++;
+        if (tip.seed) seedsPending++;
         dapi.masternodeListDiff(tip.node, roundOptions).then(
-          (diff) => arrive(tip, () => check(tip, diff)),
+          (diff) => arrive(tip, true, () => check(tip, diff)),
           (error: unknown) =>
-            arrive(tip, async () => {
+            arrive(tip, false, async () => {
               demote(tip);
               errors.push(`${tip.node}: ${(error as Error).message}`);
             }),
         );
-      }
+      };
+      picked.forEach(ask);
     });
     listing.abort();
     // The seed's list is what keeps fast nodes from deciding the keys alone. If it does not fit the
@@ -376,12 +398,21 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     const message = `${lists.length} of the ${CORROBORATING_LISTS} masternode lists needed checked out${errors.length ? `: ${errors.join('; ')}` : ''}`;
     throw state.height === start.height && unlinked >= CORROBORATING_LISTS ? new LinkError(message) : new ChainError(message);
   }
+  if (seedLost && !seedListed()) throw new ChainError(`no bundled seed sent its masternode list: ${errors.join('; ')}`);
 
   const quorums = agreed(lists.map((list) => list.quorums), quorumId);
   if (quorums.length === 0) throw new ChainError('the masternode lists share no Platform quorum');
   const oldest = lists.reduce((low, list) => (list.height < low.height ? list : low));
   const current = new Set(quorums.map((q) => q.quorumHash));
-  const kept = (previous?.quorums ?? []).filter((q) => !current.has(q.quorumHash));
+  // A key proven at or below the stored chain this sync followed is on it. One proven above it is
+  // kept only if its block is still in the chain this sync verified: a reorg may have replaced it.
+  const resumed = previous !== undefined && previous.chain.headers.at(-1) === serializeState(start).headers.at(-1);
+  const onChain = (q: StoredQuorum): boolean => {
+    if (resumed && q.provenAt <= start.height) return true;
+    const header = recent.get(q.provenAt);
+    return header !== undefined && toDisplay(header.hash) === q.provenBlockHash;
+  };
+  const kept = (previous?.quorums ?? []).filter((q) => !current.has(q.quorumHash) && onChain(q));
   const nodeLists = lists.flatMap((list) => (list.nodes && list.nodes.length > 0 ? [list.nodes] : []));
   const nodes = nodeLists.length >= CORROBORATING_LISTS ? agreed(nodeLists, (node) => node) : [];
   const stored = state.height - STORED_DEPTH > start.height ? recent.stateAt(options.network, state.height - STORED_DEPTH) : undefined;
@@ -391,7 +422,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     chain: serializeState(stored ?? start),
     listHeight: oldest.height,
     listBlockHash: oldest.blockHash,
-    quorums: [...quorums.map((q) => ({ ...q, provenAt: oldest.height })), ...kept].slice(0, KEEP_QUORUMS),
+    quorums: [...quorums.map((q) => ({ ...q, provenAt: oldest.height, provenBlockHash: oldest.blockHash })), ...kept].slice(0, KEEP_QUORUMS),
     nodes: nodes.length >= 8 ? nodes : previous && previous.nodes.length > 0 ? previous.nodes : [...options.seeds],
     syncedAt: Date.now(),
   };

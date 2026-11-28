@@ -224,13 +224,14 @@ describe('syncing from several nodes', () => {
     await expect(sync({ a: {}, b: { diff: tampered } })).rejects.toThrow(/1 of the 2 masternode lists/);
   });
 
+  const withoutNodes = (): MnListDiff => {
+    const changed = diff();
+    const evo = changed.mnList.find((m) => m.nType === 1 && m.nVersion >= 3 && m.addresses?.platform_https?.length);
+    if (evo?.addresses?.platform_https) evo.addresses.platform_https[0] = '1.2.3.4:443';
+    return changed;
+  };
+
   it('falls back to the seeds when the lists prove no nodes', async () => {
-    const withoutNodes = (): MnListDiff => {
-      const changed = diff();
-      const evo = changed.mnList.find((m) => m.nType === 1 && m.nVersion >= 3 && m.addresses?.platform_https?.length);
-      if (evo?.addresses?.platform_https) evo.addresses.platform_https[0] = '1.2.3.4:443';
-      return changed;
-    };
     const snapshot = await sync({ a: { diff: withoutNodes }, b: { diff: withoutNodes } });
     expect(snapshot.nodes).toEqual(['a', 'b']);
     const again = await sync({ a: { diff: withoutNodes }, b: { diff: withoutNodes } }, { ...snapshot, nodes: [] });
@@ -365,16 +366,132 @@ describe('syncing from several nodes', () => {
   it('starts again from the checkpoint when the stored chain is on a branch the nodes left', async () => {
     const good = await sync({ a: {}, b: {} });
     // A stored chain whose headers are real but labelled 30 blocks higher: nothing the nodes send follows it.
-    const fake = { llmqType: 6, quorumHash: 'ee'.repeat(32), publicKey: 'ab'.repeat(48), validMembers: 25, provenAt: tip };
+    const fake = { llmqType: 6, quorumHash: 'ee'.repeat(32), publicKey: 'ab'.repeat(48), validMembers: 25, provenAt: tip, provenBlockHash: good.listBlockHash };
+    const strandedNodes = Array.from({ length: 8 }, (_, i) => `x${i}`);
     const stranded: ChainSnapshot = {
       ...good,
       chain: { network: 'testnet', height: tip - 70, headers: raws.slice(100, 124).map(toHex) },
       quorums: [...good.quorums, fake],
+      nodes: strandedNodes,
     };
-    const snapshot = await sync({ a: {}, b: {} }, stranded);
+    const nodes = Object.fromEntries(['a', 'b', ...strandedNodes].map((node) => [node, { diff: withoutNodes }]));
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], dapi: dapi(nodes), previous: stranded, random: () => 0.5 });
     expect(snapshot.listHeight).toBe(tip);
-    // The stranded branch's own keys are not carried over.
+    // The stranded branch's own keys and nodes are not carried over.
     expect(snapshot.quorums.some((q) => q.quorumHash === fake.quorumHash)).toBe(false);
-    expect(snapshot.nodes.length).toBeGreaterThan(0);
+    expect(snapshot.nodes).toEqual(['a', 'b']);
   });
+
+  it('drops a kept key whose block a reorg above the stored chain replaced', async () => {
+    const good = await sync({ a: {}, b: {} });
+    const height = tip - 5;
+    expect(height).toBeGreaterThan(good.chain.height);
+    const hash = toDisplay(parseHeader(raws[height - first] as Uint8Array).hash);
+    const kept = (quorumHash: string, provenAt: number, provenBlockHash: string) => ({ llmqType: 6, quorumHash, publicKey: 'ab'.repeat(48), validMembers: 25, provenAt, provenBlockHash });
+    const replaced = kept('e1'.repeat(32), height, 'ee'.repeat(32));
+    const intact = kept('e2'.repeat(32), height, hash);
+    const buried = kept('e3'.repeat(32), good.chain.height - 50, 'ee'.repeat(32));
+    const snapshot = await sync({ a: {}, b: {} }, { ...good, quorums: [...good.quorums, replaced, intact, buried] });
+    const hashes = snapshot.quorums.map((q) => q.quorumHash);
+    expect(hashes).not.toContain(replaced.quorumHash);
+    expect(hashes).toContain(intact.quorumHash);
+    expect(hashes).toContain(buried.quorumHash);
+  });
+
+  it('asks the first round\'s other nodes for lists when there is no second round of nodes', async () => {
+    const nodes = Object.fromEntries(['n1', 'n2', 'n3', 'n4', 'n5', 'n6'].map((node) => [node, {}]));
+    const base = dapi(nodes);
+    let calls = 0;
+    const snapshot = await syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: Object.keys(nodes),
+      dapi: {
+        ...base,
+        masternodeListDiff: async (address, options) => {
+          if (++calls <= 3) throw new Error('unavailable');
+          return base.masternodeListDiff(address, options);
+        },
+      },
+      random: () => 0.5,
+    });
+    expect(snapshot.listHeight).toBe(tip);
+  });
+
+  it('fails when the seed\'s list request fails and no other seed is left to ask', async () => {
+    const unavailable = (): never => {
+      throw new Error('unavailable');
+    };
+    const nodes = { s1: { diff: unavailable }, a: {}, b: {} };
+    await expect(
+      syncChain({
+        network: 'testnet',
+        checkpoint,
+        seeds: ['s1'],
+        previous: { ...(await sync({ a: {}, b: {} })), nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] },
+        dapi: dapi(nodes),
+        random: () => 0.5,
+      }),
+    ).rejects.toThrow(/no bundled seed sent its masternode list/);
+  });
+
+  it('asks the next round\'s seeds when the first round\'s seeds fail after two lists checked out', async () => {
+    const healthy = Object.fromEntries(['s1', 's2', 's3', 's4', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((node) => [node, {}]));
+    const base = dapi(healthy);
+    let failed = 0;
+    const seedLists: string[] = [];
+    const snapshot = await syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: ['s1', 's2', 's3', 's4'],
+      previous: { ...(await sync({ a: {}, b: {} })), nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] },
+      dapi: {
+        ...base,
+        masternodeListDiff: async (address, options) => {
+          if (!address.startsWith('s')) return base.masternodeListDiff(address, options);
+          if (failed < 2) {
+            failed++;
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            throw new Error('unavailable');
+          }
+          seedLists.push(address);
+          return base.masternodeListDiff(address, options);
+        },
+      },
+      random: () => 0.1,
+    });
+    expect(seedLists.length).toBeGreaterThan(0);
+    expect(snapshot.listHeight).toBe(tip);
+  }, 30000);
+
+  it('waits for another seed\'s list when the seed\'s list request fails', async () => {
+    const base = dapi({ s1: {}, s2: {}, a: {} });
+    let seedCalls = 0;
+    let seedAnswered = 0;
+    const snapshot = await syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: ['s1', 's2'],
+      previous: { ...(await sync({ a: {}, b: {} })), nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] },
+      dapi: {
+        ...base,
+        masternodeListDiff: async (address, options) => {
+          if (!address.startsWith('s')) return base.masternodeListDiff(address, options);
+          if (++seedCalls === 1) throw new Error('unavailable');
+          return new Promise((resolve) =>
+            setTimeout(() => {
+              seedAnswered = Date.now();
+              resolve(diff());
+            }, 1500),
+          );
+        },
+      },
+      // The other seed is not among the nodes first picked for lists.
+      random: () => 0.1,
+    });
+    const finished = Date.now();
+    expect(seedAnswered).toBeGreaterThan(0);
+    expect(finished).toBeGreaterThanOrEqual(seedAnswered);
+    expect(snapshot.listHeight).toBe(tip);
+  }, 30000);
 });
