@@ -295,20 +295,23 @@ describe('syncing from several nodes', () => {
     ).rejects.toThrow(/seed is on another branch/);
   });
 
+  /** The fixture's list with the height its coinbase payload states changed. */
+  const atHeight = (height: number): MnListDiff => {
+    const old = diff();
+    const bytes = fromHex(old.cbTx);
+    const view = new DataView(bytes.buffer, bytes.byteOffset);
+    let at = -1;
+    for (let i = 0; i + 4 <= bytes.length; i++) if (view.getUint32(i, true) === tip) at = i;
+    expect(at).toBeGreaterThan(0);
+    view.setUint32(at, height, true);
+    expect(parseCoinbase(bytes).height).toBe(height);
+    return { ...old, cbTx: Buffer.from(bytes).toString('hex') };
+  };
+  const stored = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+
   it('drops the list of a seed that is behind, rather than failing the sync', async () => {
     // A list for a block below the headers this sync kept: there is no header to compare it with.
-    const behind = (): MnListDiff => {
-      const old = diff();
-      // The height field of the coinbase payload, found by the height the payload states.
-      const bytes = fromHex(old.cbTx);
-      const view = new DataView(bytes.buffer, bytes.byteOffset);
-      let at = -1;
-      for (let i = 0; i + 4 <= bytes.length; i++) if (view.getUint32(i, true) === tip) at = i;
-      expect(at).toBeGreaterThan(0);
-      view.setUint32(at, tip - 5000, true);
-      expect(parseCoinbase(bytes).height).toBe(tip - 5000);
-      return { ...old, cbTx: Buffer.from(bytes).toString('hex') };
-    };
+    const behind = (): MnListDiff => atHeight(tip - 5000);
     const snapshot = await syncChain({
       network: 'testnet',
       checkpoint,
@@ -320,13 +323,64 @@ describe('syncing from several nodes', () => {
     expect(snapshot.listHeight).toBe(tip);
   });
 
-  it('does not wait for a node that never sends its list', async () => {
-    const started = Date.now();
-    const snapshot = await sync({ slow: { hangs: true }, a: {}, b: {} });
+  it('waits for a seed that never sends its list only until the grace ends', async () => {
+    const base = dapi({ s1: { hangs: true } });
+    let listed = 0;
+    let lastList = 0;
+    let pendingBeforeDeadline = false;
+    let done = false;
+    const attempt = syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: ['s1'],
+      previous: { ...(await sync({ a: {}, b: {} })), nodes: stored },
+      dapi: {
+        ...base,
+        masternodeListDiff: async (address, options) => {
+          const list = await base.masternodeListDiff(address, options);
+          if (address !== 's1' && ++listed === 2) {
+            lastList = Date.now();
+            setTimeout(() => (pendingBeforeDeadline = !done), 4500);
+          }
+          return list;
+        },
+      },
+      random: () => 0.5,
+    }).finally(() => (done = true));
+    const snapshot = await attempt;
     expect(snapshot.listHeight).toBe(tip);
-    // At most the grace a seed's list gets, when the hung node is the seed picked.
-    expect(Date.now() - started).toBeLessThan(8000);
-  });
+    expect(pendingBeforeDeadline).toBe(true);
+    expect(Date.now() - lastList).toBeGreaterThanOrEqual(5000);
+    expect(Date.now() - lastList).toBeLessThan(6500);
+  }, 30000);
+
+  it('does not end the round while a seed\'s list is still being checked', async () => {
+    // The seed's list is for a block past the tip, and the header it then sends, after the grace has
+    // run out, does not follow the chain: the seed is on another branch.
+    const base = dapi({ s1: {} });
+    await expect(
+      syncChain({
+        network: 'testnet',
+        checkpoint,
+        seeds: ['s1'],
+        previous: { ...(await sync({ a: {}, b: {} })), nodes: stored },
+        dapi: {
+          ...base,
+          masternodeListDiff: async (address, options) => {
+            if (address !== 's1') return base.masternodeListDiff(address, options);
+            await new Promise((resolve) => setTimeout(resolve, 300));
+            return atHeight(tip + 1);
+          },
+          blockHeaders: async (address, from, count, options) => {
+            if (address !== 's1' || from <= tip) return base.blockHeaders(address, from, count, options);
+            await new Promise((resolve) => setTimeout(resolve, 5500));
+            return [raws[0] as Uint8Array];
+          },
+        },
+        random: () => 0.5,
+      }),
+    ).rejects.toThrow(/seed is on another branch/);
+  }, 30000);
 
   it('takes a list whose block arrived after the nodes reported their tips', async () => {
     const snapshot = await sync({ a: { reported: tip - 1 }, b: { reported: tip - 1 } });
@@ -463,6 +517,87 @@ describe('syncing from several nodes', () => {
     expect(seedLists.length).toBeGreaterThan(0);
     expect(snapshot.listHeight).toBe(tip);
   }, 30000);
+
+  it('asks again the nodes whose tip request was cancelled when the first round\'s lists fail', async () => {
+    const nodes = Object.fromEntries(['n1', 'n2', 'n3', 'n4', 'n5', 'n6'].map((node) => [node, {}]));
+    const base = dapi(nodes);
+    const tipAsked = new Map<string, number>();
+    let listCalls = 0;
+    const snapshot = await syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: Object.keys(nodes),
+      dapi: {
+        ...base,
+        bestBlockHeight: async (address, options) => {
+          tipAsked.set(address, (tipAsked.get(address) ?? 0) + 1);
+          // Two nodes are slower than the first four the first time they are asked.
+          if ((address === 'n5' || address === 'n6') && tipAsked.get(address) === 1) await new Promise((resolve) => setTimeout(resolve, 100));
+          return base.bestBlockHeight(address, options);
+        },
+        masternodeListDiff: async (address, options) => {
+          if (++listCalls <= 3) throw new Error('unavailable');
+          return base.masternodeListDiff(address, options);
+        },
+      },
+      random: () => 0.5,
+    });
+    expect(snapshot.listHeight).toBe(tip);
+    expect(tipAsked.get('n5')).toBe(2);
+  });
+
+  it('fails when the only seed\'s list fails its proof', async () => {
+    const tampered = (): MnListDiff => {
+      const changed = diff();
+      changed.newQuorums.pop();
+      return changed;
+    };
+    await expect(
+      syncChain({
+        network: 'testnet',
+        checkpoint,
+        seeds: ['s1'],
+        previous: { ...(await sync({ a: {}, b: {} })), nodes: stored },
+        dapi: dapi({ s1: { diff: tampered } }),
+        random: () => 0.5,
+      }),
+    ).rejects.toThrow(/no bundled seed sent its masternode list/);
+  });
+
+  it('keeps the lists that checked out when a round\'s last seed fails, for the next round\'s seed', async () => {
+    const base = dapi({});
+    let seedTips = 0;
+    let seedLists = 0;
+    let otherLists = 0;
+    const snapshot = await syncChain({
+      network: 'testnet',
+      checkpoint,
+      seeds: ['s1', 's2', 's3'],
+      previous: { ...(await sync({ a: {}, b: {} })), nodes: stored },
+      dapi: {
+        ...base,
+        // The first round's second seed does not answer its tip request: its first seed is its last.
+        bestBlockHeight: async (address, options) => {
+          if (address.startsWith('s') && ++seedTips === 2) throw new Error('unavailable');
+          return base.bestBlockHeight(address, options);
+        },
+        // That seed's list request fails at once, before the two other lists of its round arrive; no
+        // other node sends a list after them.
+        masternodeListDiff: async (address, options) => {
+          if (address.startsWith('s')) {
+            if (++seedLists === 1) throw new Error('unavailable');
+            return base.masternodeListDiff(address, options);
+          }
+          if (++otherLists > 2) throw new Error('unavailable');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          return base.masternodeListDiff(address, options);
+        },
+      },
+      random: () => 0.5,
+    });
+    expect(snapshot.listHeight).toBe(tip);
+    expect(seedLists).toBe(2);
+  });
 
   it('waits for another seed\'s list when the seed\'s list request fails', async () => {
     const base = dapi({ s1: {}, s2: {}, a: {} });

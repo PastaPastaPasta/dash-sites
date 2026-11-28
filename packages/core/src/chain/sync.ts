@@ -49,8 +49,6 @@ export interface SyncOptions extends DapiOptions {
   /** Nodes to ask when the snapshot has none: the bundled seeds. */
   seeds: readonly NodeAddress[];
   previous?: ChainSnapshot;
-  /** Nodes asked for their tip at once. */
-  ask?: number;
   onProgress?: (message: string) => void;
   random?: () => number;
   dapi?: Dapi;
@@ -119,13 +117,14 @@ const TIP_GRACE_MS = 2500;
 
 /**
  * The tips of the first nodes to answer, so that one hung node does not hold the sync; the rest are
- * cancelled. A seed's tip is waited for until the grace period ends, so that a stored list that
- * answers fastest cannot keep the seeds out.
+ * cancelled, and returned so the next round can ask them again. A seed's tip is waited for until the
+ * grace period ends, so that a stored list that answers fastest cannot keep the seeds out.
  */
-async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeAddress>, dapi: Dapi, options: DapiOptions): Promise<Tip[]> {
+async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeAddress>, dapi: Dapi, options: DapiOptions): Promise<{ tips: Tip[]; cancelled: NodeAddress[] }> {
   const cancel = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, cancel.signal]) : cancel.signal;
   const tips: Tip[] = [];
+  const failed = new Set<NodeAddress>();
   const seedAsked = nodes.some((node) => seeds.has(node));
   await new Promise<void>((done) => {
     let pending = nodes.length;
@@ -154,7 +153,9 @@ async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeA
         .then((height) => {
           if (!finished) tips.push({ node, height, seed: seeds.has(node) });
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (!finished) failed.add(node);
+        })
         .finally(() => {
           pending--;
           if (!finished && enough()) finish();
@@ -162,7 +163,7 @@ async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeA
     }
   });
   cancel.abort();
-  return [...tips];
+  return { tips: [...tips], cancelled: nodes.filter((node) => !failed.has(node) && !tips.some((tip) => tip.node === node)) };
 }
 
 interface ProvenList {
@@ -240,7 +241,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   let unlinked = 0;
   /** A seed's headers or list did not fit the chain the other nodes served: someone is on another branch. */
   let seedConflict = false;
-  /** A seed's list request failed and no other seed of its round was left to ask. */
+  /** A seed's list request or proof failed and no other seed of its round was left to ask. */
   let seedLost = false;
   const usable = (): Tip[] => tips.filter((tip) => !invalid.has(tip.node));
   const demote = (tip: Tip): void => {
@@ -287,11 +288,14 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   };
 
   const seedListed = (): boolean => lists.some((list) => seeds.has(list.node));
+  let cancelled: NodeAddress[] = [];
   for (let round = 0; round < ROUNDS && (lists.length < CORROBORATING_LISTS || (seedLost && !seedListed())); round++) {
-    const asked = pool.slice(round * ASK, (round + 1) * ASK);
+    const asked = [...cancelled, ...pool.slice(round * ASK, (round + 1) * ASK)];
     if (asked.length > 0) {
       progress(`Asking ${asked.length} nodes for the chain tip`);
-      tips.push(...(await firstTips(asked, seeds, dapi, options)));
+      const answered = await firstTips(asked, seeds, dapi, options);
+      tips.push(...answered.tips);
+      cancelled = answered.cancelled;
     } else if (!usable().some((tip) => !listed.has(tip.node))) break;
     if (tips.length === 0) continue;
     await extendTo(Math.max(...usable().map((tip) => tip.height), state.height));
@@ -307,14 +311,15 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     let seedsPending = 0;
     const listing = new AbortController();
     const roundOptions: DapiOptions = { ...options, signal: options.signal ? AbortSignal.any([options.signal, listing.signal]) : listing.signal };
-    const check = async (tip: Tip, diff: MnListDiff): Promise<void> => {
+    /** False if the list's proof is rejected; a list for a block the sync has no header for still counts as an answer. */
+    const check = async (tip: Tip, diff: MnListDiff): Promise<boolean> => {
       let height: number;
       try {
         height = parseCoinbase(fromHex(diff.cbTx)).height;
       } catch (error) {
         invalid.add(tip.node);
         errors.push(`${tip.node}: ${(error as Error).message}`);
-        return;
+        return false;
       }
       // The node holds the list's block, which may be newer than the tip it reported a moment ago.
       tip.height = Math.max(tip.height, height);
@@ -325,21 +330,24 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
         // the headers this sync kept, and its list is dropped like any other.
         if (tip.seed && header) seedConflict = true;
         errors.push(`${tip.node}: its list's block ${diff.blockHash} is not at height ${height} of the verified chain`);
-        return;
+        return true;
       }
       try {
         const list = verifyDiff(diff, header.merkleRoot);
         const quorums = list.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[options.network]);
         lists.push({ node: tip.node, height, blockHash: list.blockHash, quorums, ...(list.nodes ? { nodes: list.nodes } : {}) });
+        return true;
       } catch (error) {
         invalid.add(tip.node);
         errors.push(`${tip.node}: ${(error as Error).message}`);
+        return false;
       }
     };
     await new Promise<void>((done) => {
       if (picked.length === 0) return done();
       let pending = 0;
       let finished = false;
+      let graceOver = false;
       let seedTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (): void => {
         if (finished) return;
@@ -349,29 +357,38 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       };
       // Lists are checked one at a time, as they arrive: checking can extend the shared chain state.
       let checking = Promise.resolve();
-      const arrive = (tip: Tip, answered: boolean, work: () => Promise<void>): void => {
+      const settle = (): void => {
+        if (finished) return;
+        if (seedConflict || pending === 0 || (lists.length >= CORROBORATING_LISTS && (!seedWaiting || graceOver))) finish();
+        // A seed that does not answer holds the round only so long; lists that arrived are checked first.
+        else if (lists.length >= CORROBORATING_LISTS && !seedTimer)
+          seedTimer = setTimeout(() => {
+            graceOver = true;
+            void checking.then(settle);
+          }, SEED_LIST_GRACE_MS);
+      };
+      const arrive = (tip: Tip, work: () => Promise<boolean>): void => {
         checking = checking
-          .then(() => (finished ? undefined : work()))
-          .catch(() => undefined)
-          .then(() => {
+          .then(() => (finished ? false : work()))
+          .catch(() => false)
+          .then((answered) => {
             pending--;
+            if (finished) return;
             if (tip.seed) {
               seedsPending--;
               if (answered) seedWaiting = false;
             }
-            if (finished) return;
-            // A seed whose request failed has not answered: another seed of the round is asked instead.
+            // A seed that failed has not answered: another seed of the round is asked instead, until the
+            // grace ends. With none, the lists are still checked, for a later round's seed to corroborate.
             if (seedWaiting && seedsPending === 0) {
-              const next = usable().find((candidate) => candidate.seed && !listed.has(candidate.node));
-              if (!next) {
+              const next = graceOver ? undefined : usable().find((candidate) => candidate.seed && !listed.has(candidate.node));
+              if (next) ask(next);
+              else {
                 seedLost = true;
-                return finish();
+                seedWaiting = false;
               }
-              ask(next);
             }
-            if (seedConflict || pending === 0 || (lists.length >= CORROBORATING_LISTS && !seedWaiting)) finish();
-            // A seed that does not answer holds the round only so long.
-            else if (lists.length >= CORROBORATING_LISTS && !seedTimer) seedTimer = setTimeout(finish, SEED_LIST_GRACE_MS);
+            settle();
           });
       };
       const ask = (tip: Tip): void => {
@@ -379,11 +396,12 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
         pending++;
         if (tip.seed) seedsPending++;
         dapi.masternodeListDiff(tip.node, roundOptions).then(
-          (diff) => arrive(tip, true, () => check(tip, diff)),
+          (diff) => arrive(tip, () => check(tip, diff)),
           (error: unknown) =>
-            arrive(tip, false, async () => {
+            arrive(tip, async () => {
               demote(tip);
               errors.push(`${tip.node}: ${(error as Error).message}`);
+              return false;
             }),
         );
       };

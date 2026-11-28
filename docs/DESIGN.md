@@ -736,10 +736,10 @@ gateway's shell. The details are in
   No quorum service is asked. A key is used only if every list holds it: at
   least two, one of them from a bundled seed. A seed's list is left out only
   if no seed sends its tip within 2.5 s, if the seed has not sent its list 5 s
-  after two others checked out, or if the list it sends fails its proofs or is
-  for a block older than the headers the sync kept. A seed whose list request
-  fails is replaced by another seed, from this round or the next; with none
-  left, the sync fails. Every Platform read is then proof-verified as before.
+  after two others checked out, or if its list is for a block older than the
+  headers the sync kept. A seed whose list request or proof fails is replaced
+  by another seed, from this round (while those 5 s last) or the next; with
+  none left, the sync fails. Every Platform read is then proof-verified as before.
   The known gap is that ChainLock and commitment signatures are not checked: the
   model is SPV plus the coinbase commitment, from several nodes. The README covers
   this and the way to close it (DIP 175 proofs over DAPI).
