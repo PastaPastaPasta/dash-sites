@@ -11,6 +11,7 @@ const USAGE = `publish.mjs: put a folder live on a .dash name
   publish.mjs cli                                   print the dash-sites CLI path (builds it once if needed)
   publish.mjs start <dir> --name <label>            show the cost, then (DashPay) the sign-in QR code and link
   publish.mjs finish <dir> --name <label>           (DashPay) wait for wallet approval; publish, verify, print the URL
+  publish.mjs fund <fund-identity args>             run fund-identity.mjs (Dash address or BIP21 QR funding)
 
 Options
   --network mainnet|testnet   default mainnet
@@ -26,6 +27,12 @@ const REPO = 'https://github.com/PastaPastaPasta/dash-sites.git';
 const REQUEST_AGE_MS = 10 * 60_000;
 const LOGIN_GRACE_MS = 4 * 60_000;
 const here = dirname(fileURLToPath(import.meta.url));
+
+if (process.argv[2] === 'fund') {
+  const root = resolve(dirname(cliPath()), '../../..');
+  const run = spawnSync(process.execPath, [join(root, 'skills/dash-sites/scripts/fund-identity.mjs'), ...process.argv.slice(3)], { stdio: 'inherit' });
+  process.exit(run.status ?? 1);
+}
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -146,8 +153,10 @@ function nextFinish(dir, name) {
 
 function fileIdentity() {
   if (!existsSync(identityFile)) fail(`${identityFile} does not exist`);
-  const id = readJson(identityFile)?.identityId;
+  const doc = readJson(identityFile);
+  const id = doc?.identityId;
   if (typeof id !== 'string' || !id) fail(`${identityFile} has no identityId`);
+  if (doc.network && doc.network !== network) fail(`${identityFile} is a ${doc.network} identity; pass --network ${doc.network} or use a ${network} identity`);
   return id;
 }
 
@@ -208,6 +217,7 @@ async function start() {
   const name = label();
   const state = stateDir(name);
 
+  const fileId = identityFile ? fileIdentity() : undefined;
   const plan = estimate(dir, name);
   const now = current(name);
   if (!now) fail(`could not look up ${name}.dash on ${network}; try again`);
@@ -227,7 +237,7 @@ async function start() {
   for (const warning of plan.warnings) say(warning);
 
   if (identityFile) {
-    const id = fileIdentity();
+    const id = fileId;
     if (now.ownerId !== id) fail(`${name}.dash is owned by ${now.ownerId}, not by ${id} from ${identityFile}`);
     say('');
     say(`Signing with ${identityFile} (${id}), which owns ${name}.dash. No QR code: confirm with the user before publishing.`);
@@ -296,7 +306,9 @@ async function finish() {
 
   if (identityFile) {
     const id = fileIdentity();
-    if (current(name)?.ownerId !== id) fail(`${name}.dash is not owned by ${id} from ${identityFile}`);
+    const owner = current(name);
+    if (!owner) fail(`could not look up ${name}.dash on ${network}; try again`);
+    if (owner.ownerId !== id) fail(`${name}.dash is not owned by ${id} from ${identityFile}`);
   } else if (request?.pid) {
     if (ourLogin(request)) console.error(`waiting for wallet approval (code expires at ${clock(request.expiresAt)})…`);
     while (ourLogin(request)) await sleep(500);
