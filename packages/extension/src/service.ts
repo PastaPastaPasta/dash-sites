@@ -1,0 +1,170 @@
+// Runs in the background worker: one chain proof, one SDK and one read of each site for every tab.
+import { cdnSource, httpsFetcher, loadManifest, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
+import { EvoReader } from '@dash-sites/core/evo';
+import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
+import { ChainKeeper } from './chain.js';
+import { respondingNodes } from './nodes.js';
+import type { OpenResult } from './protocol.js';
+import { ipfsThrough, loadFiles, mergeRetry, outsidePaths, PER_PLACE_MS, planCheck, RETRY_OUTSIDE_MS } from './files.js';
+
+declare global {
+  var dashSitesSdk: WebAssembly.Module | undefined;
+}
+
+const NODES = 16;
+
+/** Public IPFS gateways for `ipfs://` places. They are relied on to answer: every file is checked against its SHA-256. */
+const IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://dweb.link/ipfs/'];
+const https = httpsFetcher({ idleMs: PER_PLACE_MS });
+/** Files a site keeps outside Platform load from where it keeps them, as a browser would load them, and must match the manifest. */
+const outside: Outside = {
+  external: cdnSource(undefined, { headersMs: PER_PLACE_MS, idleMs: PER_PLACE_MS }),
+  elsewhere: (path, file) => readElsewhere(path, file, { https, ipfs: ipfsThrough(IPFS_GATEWAYS, https, file) }),
+};
+
+type Progress = (message: string) => void;
+
+let verifier: Promise<WebAssembly.Module> | undefined;
+function compileVerifier(): Promise<WebAssembly.Module> {
+  verifier ??= WebAssembly.compileStreaming(fetch(chrome.runtime.getURL('verifier.wasm')));
+  verifier.catch(() => {
+    verifier = undefined;
+  });
+  return verifier;
+}
+
+class NetworkService {
+  readonly keeper: ChainKeeper;
+  /** Set once the user removed what was proven: work still running then writes nothing. */
+  private disposed = false;
+  private reader?: Promise<PlatformReader>;
+  private readonly inflight = new Map<string, { result: Promise<OpenResult>; listeners: Set<Progress> }>();
+
+  constructor(private readonly network: Network) {
+    this.keeper = new ChainKeeper(network);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.keeper.dispose();
+  }
+
+  private connect(progress: Progress): Promise<PlatformReader> {
+    this.reader ??= (async () => {
+      progress('Loading the verifier and the proven chain state');
+      const [snapshot, module] = await Promise.all([this.keeper.get(progress), compileVerifier()]);
+      globalThis.dashSitesSdk = module;
+      // The SDK asks for the keys once as it connects, then again only for a quorum it has none for.
+      let connected = false;
+      const quorums = () => {
+        if (!connected) {
+          connected = true;
+          return this.keeper.get();
+        }
+        return this.keeper.refresh();
+      };
+      progress('Finding Dash Platform nodes that answer');
+      const addresses = await respondingNodes(snapshot.nodes, NODES);
+      return EvoReader.connect(readerConfig(this.network), { addresses, quorums });
+    })();
+    this.reader.catch(() => {
+      this.reader = undefined;
+    });
+    return this.reader;
+  }
+
+  /** Resolves a name and makes sure the site it shows is in the cache. One run per name at a time. */
+  open(label: string, progress: Progress): Promise<OpenResult> {
+    const key = siteKey(this.network, label);
+    let entry = this.inflight.get(key);
+    if (!entry) {
+      const listeners = new Set<Progress>();
+      const fanOut: Progress = (message) => {
+        for (const listener of listeners) listener(message);
+      };
+      const result = this.load(label, key, fanOut).finally(() => this.inflight.delete(key));
+      entry = { result, listeners };
+      this.inflight.set(key, entry);
+    }
+    entry.listeners.add(progress);
+    return entry.result;
+  }
+
+  private async load(label: string, key: string, progress: Progress): Promise<OpenResult> {
+    const reader = await this.connect(progress);
+    try {
+      return await this.read(reader, label, key, progress);
+    } catch (error) {
+      // Every node the SDK holds failed: probe again on the next open rather than keep them.
+      if (/no available addresses/i.test((error as Error)?.message ?? '')) this.reader = undefined;
+      throw error;
+    }
+  }
+
+  private async read(reader: PlatformReader, label: string, key: string, progress: Progress): Promise<OpenResult> {
+    progress('Reading the name and its site from Dash Platform, with proofs');
+    const resolution = await resolveName(reader, label, { preload: true });
+    // A name with no site here any more (taken down, moved, or changed hands) leaves nothing cached to show.
+    if (resolution.status !== 'ok') {
+      if (!this.disposed) await deleteSite(key).catch((error: unknown) => console.warn('Dash Sites: could not remove a stale site', error));
+      return { kind: 'unavailable', resolution };
+    }
+    if (resolution.content.scheme !== 'dash-manifest') {
+      if (!this.disposed) await deleteSite(key).catch((error: unknown) => console.warn('Dash Sites: could not remove a stale site', error));
+      return { kind: 'external', content: resolution.site.content };
+    }
+    const now = Date.now();
+    const cached = await getMeta(key);
+    const plan = planCheck(cached, resolution, now);
+    // A copy evicted since `getMeta` is read again rather than reported as current.
+    if (plan === 'current' && (this.disposed || (await touchSite(key, resolution, now)))) return { kind: 'site', key, changed: false };
+    const source = siteChunks(reader, resolution);
+    if (plan === 'retry-outside') {
+      const changed = await this.retryOutside(key, resolution, label, source, now, progress);
+      if (changed !== undefined) return { kind: 'site', key, changed };
+    }
+    const manifest = await loadManifest(resolution.content, source);
+    const loaded = await loadFiles(manifest, Object.keys(manifest.files), source, { label, outside, progress });
+    if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
+    const retryAt = loaded.missingOutside ? Date.now() + RETRY_OUTSIDE_MS : undefined;
+    await putSite({ key, network: this.network, resolution, manifest, files: loaded.files, skipped: loaded.skipped, retryAt, checkedAt: now, usedAt: now });
+    return { kind: 'site', key, changed: Boolean(cached) };
+  }
+
+  /** Asks again for the stored site's files kept outside Platform. Changed only if one of them loaded; undefined when nothing is stored. */
+  private async retryOutside(
+    key: string,
+    resolution: Extract<Resolution, { status: 'ok' }>,
+    label: string,
+    source: ReturnType<typeof siteChunks>,
+    now: number,
+    progress: Progress,
+  ): Promise<boolean | undefined> {
+    const site = await getSite(key);
+    if (!site) return undefined;
+    const retry = outsidePaths(site.manifest, site.skipped);
+    const loadedBytes = site.files.reduce((sum, file) => sum + file.bytes.length, 0);
+    const loaded = await loadFiles(site.manifest, retry, source, { label, outside, progress, loadedBytes });
+    if (this.disposed) throw new Error('The verified chain was just forgotten. Open the site again.');
+    const { files, skipped, changed } = mergeRetry(site, retry, loaded);
+    const retryAt = loaded.missingOutside ? Date.now() + RETRY_OUTSIDE_MS : undefined;
+    await putSite({ ...site, resolution, files, skipped, retryAt, checkedAt: now, usedAt: now });
+    return changed;
+  }
+}
+
+const services = new Map<Network, NetworkService>();
+export const serviceFor = (network: Network): NetworkService => {
+  let service = services.get(network);
+  if (!service) {
+    service = new NetworkService(network);
+    services.set(network, service);
+  }
+  return service;
+};
+
+/** Forgets everything proven in memory, after the stored proof was removed. Work still running writes nothing. */
+export const resetServices = (): void => {
+  for (const service of services.values()) service.dispose();
+  services.clear();
+};
