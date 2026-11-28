@@ -1,0 +1,87 @@
+name: Extension release
+
+on:
+  push:
+    tags: ['ext-v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. ext-v0.2.0. An existing tag is built as it is; a new one is created at the commit this run builds.
+        required: true
+      notes_from:
+        description: Tag the release notes start from. Defaults to the latest official release.
+        required: false
+      prerelease:
+        description: Publish as a prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: extension-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      NOTES_FROM: ${{ inputs.notes_from }}
+      PRERELEASE: ${{ inputs.prerelease || false }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out an existing tag
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            git checkout --detach "refs/tags/$TAG"
+          fi
+      - name: Check the tag against the extension version
+        run: |
+          version=$(node -p "require('./packages/extension/package.json').version")
+          if [ "$TAG" != "ext-v$version" ]; then
+            echo "::error::tag $TAG does not match packages/extension version $version (expected ext-v$version)"
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node packages/extension/build.mjs
+      - name: Checksums
+        working-directory: packages/extension/build
+        run: sha256sum dash-sites-extension-*.zip | tee SHA256SUMS
+      - name: Publish
+        run: |
+          if [ -z "$NOTES_FROM" ]; then
+            NOTES_FROM=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[0].tagName // ""')
+          fi
+          {
+            echo "Dash Sites browser extension $VERSION, built from \`$SHA\`."
+            echo
+            echo "**Chrome:** unzip \`dash-sites-extension-chrome-$VERSION.zip\`, open \`chrome://extensions\`, turn on Developer mode, choose \"Load unpacked\" and pick the unzipped folder."
+            echo
+            echo "**Firefox:** open \`about:debugging#/runtime/this-firefox\`, choose \"Load Temporary Add-on…\" and pick \`dash-sites-extension-firefox-$VERSION.zip\`."
+            echo
+            echo "SHA256 sums are in \`SHA256SUMS\`."
+          } > notes.md
+          args=(--target "$SHA" --title "Dash Sites extension $VERSION" --notes-file notes.md --generate-notes)
+          [ -n "$NOTES_FROM" ] && args+=(--notes-start-tag "$NOTES_FROM")
+          if [ "$PRERELEASE" = true ]; then args+=(--prerelease --latest=false); else args+=(--latest); fi
+          gh release create "$TAG" "${args[@]}" \
+            packages/extension/build/dash-sites-extension-*.zip \
+            packages/extension/build/SHA256SUMS
