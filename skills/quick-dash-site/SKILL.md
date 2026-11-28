@@ -14,7 +14,7 @@ Work fast. The goal is a live site within a couple of minutes of the request, wi
 1. **The description** (one line is enough).
 2. **The `.dash` name** to publish on. It must already be registered to the identity in their DashPay wallet. This skill never registers names. If they don't give one, ask for it in one short question. Publishing replaces whatever site that name serves now; say so in the same line as the cost.
 
-Requirements: Node.js 22 or later, `git` and `npm`, and network access to Dash Platform. The first run builds the dash-sites CLI once, which takes about a minute.
+Requirements: Node.js 22 or later, `git`, `npm` and a POSIX `ps` (macOS or Linux), and network access to Dash Platform. The first run builds the dash-sites CLI once, which takes about a minute.
 
 ## Steps
 

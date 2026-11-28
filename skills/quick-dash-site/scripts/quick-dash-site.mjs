@@ -23,7 +23,7 @@ Environment
 
 const REPO = 'https://github.com/PastaPastaPasta/dash-sites.git';
 const REQUEST_AGE_MS = 10 * 60_000;
-const LOGIN_GRACE_MS = 2 * 60_000;
+const LOGIN_GRACE_MS = 4 * 60_000;
 const here = dirname(fileURLToPath(import.meta.url));
 
 const { values, positionals } = parseArgs({
@@ -89,6 +89,7 @@ function cliPath() {
     ['npm', ['run', 'bundle', '-w', '@dash-sites/cli'], root],
   ];
   if (inRepo || existsSync(join(root, '.git'))) steps.shift();
+  if (existsSync(join(root, 'node_modules'))) steps.splice(steps.findIndex(([, args]) => args[0] === 'ci'), 1);
   for (const [cmd, args, cwd] of steps) {
     const run = spawnSync(cmd, args, { cwd, stdio: ['ignore', 'ignore', 'inherit'] });
     if (run.status !== 0) fail(`${cmd} ${args.join(' ')} failed`);
@@ -120,7 +121,7 @@ function alive(pid) {
 function ourLogin(request) {
   if (!request?.pid || !alive(request.pid) || Date.now() > request.expiresAt + LOGIN_GRACE_MS) return false;
   const ps = spawnSync('ps', ['-o', 'command=', '-p', String(request.pid)], { encoding: 'utf8' });
-  return /dash-sites/.test(ps.stdout) && /\blogin\b/.test(ps.stdout);
+  return Boolean(request.svg) && ps.stdout.includes(` login --name ${request.name} --qr ${request.svg} `);
 }
 
 function readJson(path) {
@@ -170,7 +171,7 @@ async function waitForRequest(logFile, pid) {
   const deadline = Date.now() + 90_000;
   const giveUp = (message) => {
     try {
-      process.kill(pid, 'SIGINT');
+      process.kill(pid, 'SIGTERM');
     } catch {
       // Already gone.
     }
@@ -208,7 +209,7 @@ async function start() {
 
   const previous = readJson(join(state, 'request.json'));
   if (ourLogin(previous)) {
-    process.kill(previous.pid, 'SIGINT');
+    process.kill(previous.pid, 'SIGTERM');
     const deadline = Date.now() + 5_000;
     while (alive(previous.pid) && Date.now() < deadline) await sleep(100);
   }
@@ -240,7 +241,7 @@ async function start() {
   closeSync(errFd);
   closeSync(outFd);
   const expiresAt = Date.now() + REQUEST_AGE_MS;
-  writeFileSync(join(state, 'request.json'), `${JSON.stringify({ pid: child.pid, expiresAt, name, network, dir })}\n`, { mode: 0o600 });
+  writeFileSync(join(state, 'request.json'), `${JSON.stringify({ pid: child.pid, expiresAt, name, network, dir, svg: svgFile })}\n`, { mode: 0o600 });
 
   const { uri, qr } = await waitForRequest(logFile, child.pid);
 
