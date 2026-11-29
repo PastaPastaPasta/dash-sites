@@ -50,3 +50,26 @@ export async function respondingNodes(nodes: readonly string[], fallback: number
   stop.abort();
   return answered.length >= MIN_NODES ? answered.slice(0, keep) : shuffle(nodes).slice(0, fallback);
 }
+
+/** A node race that can answer the SDK's first requests to the nodes it raced. */
+export interface Race {
+  race: { readonly raced: readonly string[] };
+  fetch: typeof fetch;
+}
+
+const originOf = (url: string): string | undefined => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Sends a request for a node one of `races` raced through that race, and every other request to `inner`. */
+export function raceRouter(races: () => Iterable<Race | undefined>, inner: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const origin = originOf(input instanceof Request ? input.url : String(input));
+    if (origin) for (const race of races()) if (race?.race.raced.some((node) => originOf(node) === origin)) return race.fetch(input, init);
+    return inner(input, init);
+  };
+}

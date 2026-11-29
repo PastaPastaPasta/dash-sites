@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { respondingNodes } from '../src/nodes.js';
+import { raceRouter, respondingNodes } from '../src/nodes.js';
 
 const nodes = Array.from({ length: 10 }, (_, i) => `https://10.0.0.${i}:443`);
 /** Nodes 0–3 answer at once, 4–5 answer UNAVAILABLE, the rest never answer until cancelled. */
@@ -28,5 +28,17 @@ describe('picking nodes that answer', () => {
   it('falls back to a random pick when too few answer', async () => {
     const picked = await respondingNodes(nodes.slice(6), 3, { fetch: fake, deadlineMs: 100 });
     expect(picked).toHaveLength(3);
+  });
+});
+
+describe('routing the SDK to the node race', () => {
+  it('sends requests for raced nodes, written with or without the default port, through their race', async () => {
+    const answer = (text: string): typeof fetch => (async () => new Response(text)) as typeof fetch;
+    const races = [undefined, { race: { raced: ['https://10.0.0.1:443', 'https://10.0.0.2:1443'] }, fetch: answer('race') }];
+    const route = raceRouter(() => races, answer('direct'));
+    expect(await (await route('https://10.0.0.1/org.dash.platform.dapi.v0.Platform/getDocuments')).text()).toBe('race');
+    expect(await (await route(new Request('https://10.0.0.2:1443/x'))).text()).toBe('race');
+    expect(await (await route('https://10.0.0.2/x')).text()).toBe('direct');
+    expect(await (await route('chrome-extension://abc/verifier.wasm')).text()).toBe('direct');
   });
 });
