@@ -91,12 +91,12 @@ describe('PlatformPrefetch', () => {
       contractId: MAINNET.contractId,
       normalizedLabel: 'd4shhq',
       preload: true,
-      deadlineMs: 30_000,
+      deadlineMs: 15_000,
     });
     prefetch.start();
 
     // Both nodes answer, so this returns once they have; the grace is only a backstop on a loaded machine.
-    const addresses = await prefetch.takeAddresses(30_000, 2);
+    const addresses = await prefetch.takeAddresses(15_000, 2);
     expect(addresses).toEqual(['https://1.1.1.1:443', 'https://2.2.2.2:443']);
 
     let liveCalls = 0;
