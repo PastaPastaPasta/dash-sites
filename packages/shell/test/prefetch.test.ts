@@ -91,10 +91,12 @@ describe('PlatformPrefetch', () => {
       contractId: MAINNET.contractId,
       normalizedLabel: 'd4shhq',
       preload: true,
+      deadlineMs: 15_000,
     });
     prefetch.start();
 
-    const addresses = await prefetch.takeAddresses(500, 2);
+    // Both nodes answer, so this returns once they have; the grace is only a backstop on a loaded machine.
+    const addresses = await prefetch.takeAddresses(15_000, 2);
     expect(addresses).toEqual(['https://1.1.1.1:443', 'https://2.2.2.2:443']);
 
     let liveCalls = 0;
@@ -150,8 +152,13 @@ describe('PlatformPrefetch', () => {
       });
     }) as typeof fetch;
 
-    const prefetch = new PlatformPrefetch({ quorumUrl: QUORUMS, fetch: mockFetch });
+    // A probe deadline past the test timeout: only the grace can end the wait.
+    const prefetch = new PlatformPrefetch({ quorumUrl: QUORUMS, fetch: mockFetch, deadlineMs: 60_000 });
     prefetch.start();
+    // The prefetched epoch answer is served once the first node has answered, however slow the machine.
+    const wrapped = prefetch.wrapFetch((async () => new Response('live')) as typeof fetch);
+    const epoch = await wrapped(new Request(`https://1.1.1.1:443${GET_EPOCHS_INFO_PATH}`, { method: 'POST', body: GET_EPOCHS_INFO_BODY }));
+    expect(new Uint8Array(await epoch.arrayBuffer())).toEqual(epochBytes);
     const addresses = await prefetch.takeAddresses(60, 2);
     expect(addresses).toEqual(['https://1.1.1.1:443']);
   });
