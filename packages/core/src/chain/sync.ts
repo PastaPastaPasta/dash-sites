@@ -32,6 +32,8 @@ export interface ChainSnapshot {
   quorums: StoredQuorum[];
   /** Platform endpoints from the chain-verified masternode list. */
   nodes: NodeAddress[];
+  /** What the latest lists read in full proved, by their roots, so a later list with the same roots is proven by its head alone. */
+  bodies?: ProvenBody[];
   /** Wall-clock time of the sync, ms. */
   syncedAt: number;
 }
@@ -173,6 +175,36 @@ async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeA
   return { tips: [...tips], cancelled: nodes.filter((node) => !failed.has(node) && !tips.some((tip) => tip.node === node)) };
 }
 
+/** The Platform quorums and nodes of a list proven in full, and the roots its coinbase commits to. */
+export interface ProvenBody {
+  /** {@link BODY_FORMAT} of the build that derived it: a build that derives bodies differently ignores older ones. */
+  format: number;
+  roots: string;
+  quorums: VerifiedQuorum[];
+  nodes?: NodeAddress[];
+}
+/** Bodies kept in a snapshot: honest lists at nearby tips share at most a few sets of roots. */
+const KEEP_BODIES = 4;
+/** Raise when what a body holds, or how it is derived from a list, changes. */
+export const BODY_FORMAT = 1;
+
+/** Stored bodies this build can use; anything else is dropped, at the cost of one list read in full. */
+function storedBodies(network: ChainNetwork, value: unknown): [string, Pick<ProvenList, 'quorums' | 'nodes'>][] {
+  if (!Array.isArray(value)) return [];
+  const isQuorum = (q: unknown): q is VerifiedQuorum => {
+    const quorum = q as Partial<VerifiedQuorum> | null;
+    return typeof quorum === 'object' && quorum !== null && Number.isInteger(quorum.llmqType) && Number.isInteger(quorum.validMembers) && typeof quorum.quorumHash === 'string' && typeof quorum.publicKey === 'string';
+  };
+  return value.flatMap((item: unknown) => {
+    const body = item as Partial<ProvenBody> | null;
+    if (typeof body !== 'object' || body === null || body.format !== BODY_FORMAT || typeof body.roots !== 'string') return [];
+    if (!Array.isArray(body.quorums) || !body.quorums.every(isQuorum)) return [];
+    if (body.nodes !== undefined && !(Array.isArray(body.nodes) && body.nodes.every((node) => typeof node === 'string'))) return [];
+    const quorums = body.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[network]);
+    return [[body.roots, { quorums, ...(body.nodes ? { nodes: body.nodes } : {}) }]];
+  });
+}
+
 interface ProvenList {
   node: NodeAddress;
   height: number;
@@ -245,7 +277,12 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   const listed = new Set<string>();
   const lists: ProvenList[] = [];
   /** What lists read in full proved, by the roots their coinbase commits to. */
-  const bodies = new Map<string, Pick<ProvenList, 'quorums' | 'nodes'>>();
+  const bodies = new Map(storedBodies(options.network, previous?.bodies));
+  /** Moves a body to the end, so the ones used last are kept. */
+  const touch = (roots: string, body: Pick<ProvenList, 'quorums' | 'nodes'>): void => {
+    bodies.delete(roots);
+    bodies.set(roots, body);
+  };
   const errors: string[] = [];
   let unlinked = 0;
   /** A seed's headers or list did not fit the chain the other nodes served: someone is on another branch. */
@@ -393,18 +430,22 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       }
       try {
         if (!('mnList' in diff)) {
-          const body = bodies.get(verifyHead(diff, header.merkleRoot).roots);
+          const { roots } = verifyHead(diff, header.merkleRoot);
+          const body = bodies.get(roots);
           if (!body) {
             errors.push(`${tip.node}: no list with the roots of its head was proven`);
             return false;
           }
+          touch(roots, body);
           lists.push({ node: tip.node, height, blockHash: diff.blockHash.toLowerCase(), ...body });
           return true;
         }
         const list = verifyDiff(diff, header.merkleRoot);
         const body = { quorums: list.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[options.network]), ...(list.nodes ? { nodes: list.nodes } : {}) };
         // A list whose entries did not hash proves no nodes; one that did is not replaced by it.
-        if (!bodies.get(list.roots)?.nodes) bodies.set(list.roots, body);
+        // The list just read replaces a stored body, unless that one proves nodes and this one does not.
+        const known = bodies.get(list.roots);
+        touch(list.roots, known?.nodes && !body.nodes ? known : body);
         lists.push({ node: tip.node, height, blockHash: list.blockHash, ...body });
         return true;
       } catch (error) {
@@ -577,6 +618,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     listBlockHash: oldest.blockHash,
     quorums: [...quorums.map((q) => ({ ...q, provenAt: oldest.height, provenBlockHash: oldest.blockHash })), ...kept].slice(0, KEEP_QUORUMS),
     nodes: nodes.length >= 8 ? nodes : previous && previous.nodes.length > 0 ? previous.nodes : [...options.seeds],
+    bodies: [...bodies].slice(-KEEP_BODIES).map(([roots, body]) => ({ format: BODY_FORMAT, roots, ...body })),
     syncedAt: Date.now(),
   };
 }
