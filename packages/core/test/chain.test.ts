@@ -132,6 +132,14 @@ describe('masternode list', () => {
     }
     expect(JSON.stringify(padded)).toMatch(/"00\d\./);
     expect(verifyDiff(padded, block.merkleRoot).nodes).toEqual(honest);
+    const mapped = diff();
+    for (const entry of mapped.mnList) {
+      if (entry.nVersion !== 2) continue;
+      entry.service = entry.service.replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+):/, (_, a, b, c, d) => `[::ffff:${((+a << 8) | +b).toString(16)}:${((+c << 8) | +d).toString(16)}]:`);
+    }
+    expect(JSON.stringify(mapped)).toMatch(/::ffff:/);
+    expect(verifyDiff(mapped, block.merkleRoot).roots).toBe(verifyDiff(diff(), block.merkleRoot).roots);
+    expect(verifyDiff(mapped, block.merkleRoot).nodes).toEqual(honest);
     const changes: ((entry: MnListDiff['mnList'][number]) => void)[] = [
       (e) => (e.platformHTTPPort = (e.platformHTTPPort ?? 0) + 65536),
       (e) => (e.nType = 1 + 65536),
@@ -396,7 +404,10 @@ describe('syncing from several nodes', () => {
     it('gives the same nodes when the list read is written differently but hashes alike', async () => {
       const padded = (): MnListDiff => {
         const changed = diff();
-        for (const entry of changed.mnList) if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/^(\d{1,2})\./, '0$1.'));
+        for (const entry of changed.mnList) {
+          if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/^(\d{1,2})\./, '0$1.'));
+          if (entry.nVersion === 2) entry.service = entry.service.replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+):/, (_, a, b, c, d) => `[::ffff:${((+a << 8) | +b).toString(16)}:${((+c << 8) | +d).toString(16)}]:`);
+        }
         return changed;
       };
       const reads: string[] = [];

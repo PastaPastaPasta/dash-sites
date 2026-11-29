@@ -332,9 +332,11 @@ function nodeAddresses(entries: readonly MnListEntry[]): NodeAddress[] {
     if (entry.nVersion < 2 || entry.nType !== 1 || !entry.isValid) continue;
     for (const address of httpsAddresses(entry)) {
       try {
-        const parsed = parseAddress(address);
-        if (parsed.port === 0 || (parsed.v4 && parsed.v4.every((b) => b === 0)) || (parsed.v6 && parsed.v6.every((b) => b === 0))) continue;
-        out.push(`https://${parsed.v4 ? parsed.v4.join('.') : `[${formatIpv6(parsed.v6 as Uint8Array)}]`}:${parsed.port}`);
+        const { v4: plain, v6, port } = parseAddress(address);
+        // A version 2 service hashes IPv4 as IPv4-mapped IPv6, so both spellings are written as IPv4.
+        const v4 = plain ?? (v6 && v6.subarray(0, 10).every((b) => b === 0) && v6[10] === 0xff && v6[11] === 0xff ? v6.subarray(12) : undefined);
+        if (port === 0 || (v4 ?? (v6 as Uint8Array)).every((b) => b === 0)) continue;
+        out.push(`https://${v4 ? v4.join('.') : `[${formatIpv6(v6 as Uint8Array)}]`}:${port}`);
       } catch {
         // An address form this version does not know: the node is skipped.
       }
