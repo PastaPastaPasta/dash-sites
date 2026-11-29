@@ -388,6 +388,33 @@ describe('syncing from several nodes', () => {
     expect(snapshot.chain.height).toBe(tip - STORED_DEPTH);
   });
 
+  it('asks for the lists while the headers stream, and proves them once the headers reach their block', async () => {
+    const events: string[] = [];
+    let listsAsked!: () => void;
+    const asked = new Promise<void>((resolve) => (listsAsked = resolve));
+    const base = dapi({ a: {}, b: {} });
+    const slow: Dapi = {
+      ...base,
+      blockHeaders: async (address, from, count, options) => {
+        // The headers come only once both lists were asked for, or never, if lists wait for headers.
+        await Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 2000))]);
+        events.push('headers');
+        return base.blockHeaders(address, from, count, options);
+      },
+      masternodeListDiff: async (address, options) => {
+        events.push('list');
+        if (events.filter((event) => event === 'list').length === 2) listsAsked();
+        return base.masternodeListDiff(address, options);
+      },
+    };
+    const started = Date.now();
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], dapi: slow, random: () => 0.5 });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(events.slice(0, 2)).toEqual(['list', 'list']);
+    expect(snapshot.listHeight).toBe(tip);
+    expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+  });
+
   it('does not restart from the checkpoint when nodes are only unreachable', async () => {
     const good = await sync({ a: {}, b: {} });
     const down = (): never => {

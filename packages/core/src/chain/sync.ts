@@ -286,6 +286,9 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       if (!extended) return;
     }
   };
+  /** Extensions run one at a time, in the order asked: lists are fetched while the headers stream. */
+  let extending = Promise.resolve();
+  const extendInTurn = (target: number): Promise<void> => (extending = extending.then(() => extendTo(target)));
 
   const seedListed = (): boolean => lists.some((list) => seeds.has(list.node));
   let cancelled: NodeAddress[] = [];
@@ -298,7 +301,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       cancelled = answered.cancelled;
     } else if (!usable().some((tip) => !listed.has(tip.node))) break;
     if (tips.length === 0) continue;
-    await extendTo(Math.max(...usable().map((tip) => tip.height), state.height));
+    const headers = extendInTurn(Math.max(...usable().map((tip) => tip.height), state.height));
 
     progress('Proving the masternode lists and quorum keys');
     // One list comes from a seed, the rest from nodes picked at random, not by speed, plus a spare.
@@ -323,7 +326,12 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       }
       // The node holds the list's block, which may be newer than the tip it reported a moment ago.
       tip.height = Math.max(tip.height, height);
-      if (height > state.height) await extendTo(height);
+      // The list is proven only against headers verified up to its block.
+      await extendInTurn(height);
+      if (invalid.has(tip.node)) {
+        errors.push(`${tip.node}: sent invalid headers`);
+        return false;
+      }
       const header = recent.get(height);
       if (!header || toDisplay(header.hash) !== diff.blockHash.toLowerCase()) {
         // Another block at that height is a conflict; no header there only means the seed is behind
@@ -408,6 +416,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       picked.forEach(ask);
     });
     listing.abort();
+    await headers;
     // The seed's list is what keeps fast nodes from deciding the keys alone. If it does not fit the
     // chain they served, nothing is proven this time; the stored keys stay in use.
     if (seedConflict) throw new ChainError(`a bundled seed is on another branch than the nodes that answered first: ${errors.join('; ')}`);
