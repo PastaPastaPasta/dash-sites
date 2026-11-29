@@ -1,9 +1,10 @@
 // Refreshes the chain checkpoints and seed nodes the extension starts from.
-//   npm run build -w @dash-sites/core && node scripts/chain-checkpoint.mjs [mainnet|testnet ...]
+//   npm run build -w @dash-sites/core && node scripts/chain-checkpoint.mjs [--extend-only] [mainnet|testnet ...]
 //
 // With a checkpoint already in the file, the new one is reached by verifying every header from the
 // old one, so a release can only move a checkpoint along the chain the previous release trusted.
-// Without one (first run), the 24 headers are taken from three nodes that must agree byte for byte.
+// Without one (first run), the 24 headers are taken from three nodes that must agree byte for byte;
+// `--extend-only`, as the release workflow runs it, refuses that and only moves an existing one.
 // Seeds are evonode HTTPS endpoints from a masternode list proven at the new tip.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,7 +17,10 @@ const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'co
 const current = await import(`${file.replace(/\.ts$/, '.js').replace('/src/', '/dist/')}?${Date.now()}`).catch(() => ({ CHECKPOINTS: {}, SEEDS: {} }));
 // Bootstrap nodes for a network with no seeds yet; replace with any reachable evonodes.
 const BOOT = { mainnet: ['https://37.60.244.87:443', 'https://216.238.75.46:443'], testnet: ['https://85.209.243.14:1443'] };
-const networks = process.argv.slice(2).length ? process.argv.slice(2) : ['mainnet', 'testnet'];
+const args = process.argv.slice(2);
+const extendOnly = args.includes('--extend-only');
+const named = args.filter((arg) => !arg.startsWith('--'));
+const networks = named.length ? named : ['mainnet', 'testnet'];
 const toHex = (bytes) => Buffer.from(bytes).toString('hex');
 const fromHex = (hex) => Uint8Array.from(Buffer.from(hex, 'hex'));
 
@@ -26,6 +30,7 @@ for (const network of networks) {
   const nodes = seeds[network]?.length ? seeds[network] : BOOT[network];
   let checkpoint = checkpoints[network];
   if (!checkpoint) {
+    if (extendOnly) throw new Error(`${network}: no checkpoint to extend`);
     const answers = await Promise.allSettled(nodes.slice(0, 6).map(async (node) => ({ node, height: await chain.bestBlockHeight(node) })));
     const tips = answers.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
     const height = Math.min(...tips.map((t) => t.height)) - DEPTH;
@@ -37,24 +42,30 @@ for (const network of networks) {
     chain.stateFromHeaders(network, height, first);
   }
   const snapshot = await chain.syncChain({ network, checkpoint, seeds: nodes, onProgress: (m) => console.error(`${network}: ${m}`) });
-  // Step back DEPTH blocks from the verified tip by re-verifying the last stretch from the old checkpoint's chain.
+  // Step back DEPTH blocks from the stored chain (itself STORED_DEPTH below the verified tip), re-verifying
+  // every header from the old checkpoint; the header there must be the one in the synced window.
   const tip = snapshot.chain.height;
   const target = tip - DEPTH;
   if (target > checkpoint.height) {
-    let state = chain.stateFromHeaders(network, checkpoint.height, checkpoint.headers.map(fromHex));
+    let verified;
     for (const node of snapshot.nodes.slice(0, 8)) {
       try {
+        let state = chain.stateFromHeaders(network, checkpoint.height, checkpoint.headers.map(fromHex));
         while (state.height < target) {
           const count = Math.min(2000, target - state.height);
           state = chain.extend(state, await chain.blockHeaders(node, state.height + 1, count)).state;
         }
+        // The chain the lists were proven on, not just any chain with valid work.
+        const serialized = chain.serializeState(state);
+        if (serialized.headers.at(-1) !== snapshot.chain.headers.at(-1 - DEPTH)) throw new Error(`its header at ${target} is not the synced chain's`);
+        verified = serialized;
         break;
       } catch (error) {
         console.error(`${network}: ${node}: ${error.message}`);
       }
     }
-    if (state.height !== target) throw new Error(`${network}: could not verify headers to ${target}`);
-    checkpoint = chain.serializeState(state);
+    if (!verified) throw new Error(`${network}: could not verify headers to ${target}`);
+    checkpoint = verified;
   }
   checkpoints[network] = checkpoint;
   const pool = chain.shuffle([...new Set(snapshot.nodes)]);

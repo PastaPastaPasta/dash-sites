@@ -63,6 +63,25 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # The checkpoint in the source only moves along the chain it already trusts: every header from it
+      # to the new one is verified. A network the nodes cannot be reached for keeps its checkpoint.
+      - name: Move the chain checkpoints to a recent block
+        run: |
+          file=packages/core/src/chain/checkpoints.ts
+          status=()
+          for network in mainnet testnet; do
+            if timeout 600 node scripts/chain-checkpoint.mjs --extend-only "$network"; then
+              status+=("$network moved")
+            else
+              status+=("$network kept from the source")
+              echo "::warning::could not move the $network checkpoint; the release keeps the one in the source"
+            fi
+            npx tsc -b packages/core
+          done
+          heights=$(node --input-type=module -e "const { CHECKPOINTS } = await import('./packages/core/dist/chain/checkpoints.js'); console.log(Object.values(CHECKPOINTS).map((c) => c.network + ' ' + c.height).join(', '))")
+          echo "CHECKPOINTS=$heights ($(IFS=,; echo "${status[*]}" | sed 's/,/, /g'))" >> "$GITHUB_ENV"
+          git diff --stat -- "$file"
+          cp "$file" "$RUNNER_TEMP/checkpoints.ts"
       - run: npm test
       - run: node packages/extension/build.mjs
       - name: Checksums
@@ -83,10 +102,13 @@ jobs:
             echo "**Firefox:** open \`about:debugging#/runtime/this-firefox\`, choose \"Load Temporary Add-on…\" and pick \`dash-sites-extension-firefox-$VERSION.zip\`."
             echo
             echo "SHA256 sums are in \`SHA256SUMS\`."
+            echo
+            echo "Chain checkpoints: $CHECKPOINTS. A moved checkpoint was reached from the one in \`$SHA\` by verifying every header in between, and its seed nodes were taken from a masternode list proven at the new tip. The \`checkpoints.ts\` this build used is attached."
           } > notes.md
           args=(--target "$SHA" --title "Dash Sites extension $VERSION" --notes-file notes.md --generate-notes)
           [ -n "$NOTES_FROM" ] && args+=(--notes-start-tag "$NOTES_FROM")
           if [ "$PRERELEASE" = true ]; then args+=(--prerelease --latest=false); else args+=(--latest); fi
           gh release create "$TAG" "${args[@]}" \
             packages/extension/build/dash-sites-extension-*.zip \
-            packages/extension/build/SHA256SUMS
+            packages/extension/build/SHA256SUMS \
+            "$RUNNER_TEMP/checkpoints.ts"

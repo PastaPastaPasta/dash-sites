@@ -55,6 +55,11 @@ export interface SyncOptions extends DapiOptions {
 }
 
 const RANGE = 2000;
+/** Nodes asked for the same headers at once: the fastest to stream them decides how long a sync waits. */
+const HEADER_RACE = 3;
+const HEADER_HEDGE_MS = 1000;
+/** Racers the hedge adds up to; a racer that failed is still replaced past it. */
+const HEADER_RACE_MAX = 5;
 const KEEP_QUORUMS = 64;
 const KEEP_HEADERS = 2048;
 /** How far below the verified tip the stored chain stays, so a reorg of the last blocks does not strand it. */
@@ -250,30 +255,36 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   };
 
   /** Extends the verified chain toward `target` as far as nodes that claim those heights serve valid headers. */
-  const extendTo = async (target: number): Promise<void> => {
-    while (state.height < target) {
-      const from = state.height + 1;
-      const to = Math.min(state.height + RANGE, target);
-      let extended = false;
-      for (const tip of usable().filter((candidate) => candidate.height >= to)) {
-        let raws: Uint8Array[];
-        try {
-          progress(`Verifying block headers ${from}–${to}`);
-          raws = await dapi.blockHeaders(tip.node, from, to - from + 1, options);
-        } catch {
-          demote(tip);
-          continue;
-        }
-        if (raws.length !== to - from + 1) {
-          demote(tip);
-          continue;
-        }
+  /**
+   * Asks `HEADER_RACE` of `candidates` for the same headers at once and takes the first answer that
+   * verifies; the others are cancelled. A node that fails or answers short is moved back and the next
+   * candidate asked in its place, one whose headers break the rules is dropped, and while none has
+   * answered another candidate joins every `HEADER_HEDGE_MS`, up to `HEADER_RACE_MAX` at once. True
+   * if the chain was extended.
+   */
+  const race = (candidates: Tip[], from: number, to: number): Promise<boolean> =>
+    new Promise((done) => {
+      const cancel = new AbortController();
+      const raceOptions: DapiOptions = { ...options, signal: options.signal ? AbortSignal.any([options.signal, cancel.signal]) : cancel.signal };
+      let next = 0;
+      let running = 0;
+      let settled = false;
+      let checking = Promise.resolve();
+      const end = (extended: boolean): void => {
+        if (settled) return;
+        settled = true;
+        clearInterval(hedge);
+        cancel.abort();
+        done(extended);
+      };
+      const accept = (tip: Tip, raws: Uint8Array[]): void => {
+        if (settled) return;
+        if (raws.length !== to - from + 1) return demote(tip);
         try {
           const result = extend(state, raws);
           state = result.state;
           recent.add(result.headers, state.height);
-          extended = true;
-          break;
+          end(true);
         } catch (error) {
           invalid.add(tip.node);
           if (error instanceof LinkError && from === start.height + 1) unlinked++;
@@ -282,8 +293,41 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
           if (error instanceof LinkError && tip.seed && from !== start.height + 1) seedConflict = true;
           progress(`${tip.node} sent invalid headers: ${(error as Error).message}`);
         }
-      }
-      if (!extended) return;
+      };
+      const launch = (): void => {
+        if (settled) return;
+        const tip = candidates[next++];
+        if (!tip) {
+          if (running === 0) end(false);
+          return;
+        }
+        running++;
+        Promise.resolve()
+          .then(() => dapi.blockHeaders(tip.node, from, to - from + 1, raceOptions))
+          .then(
+            (raws) => (checking = checking.then(() => accept(tip, raws)).catch(() => undefined)),
+            () => {
+              if (!settled) demote(tip);
+            },
+          )
+          .finally(() => {
+            running--;
+            launch();
+          });
+      };
+      const hedge = setInterval(() => {
+        if (running < HEADER_RACE_MAX) launch();
+      }, HEADER_HEDGE_MS);
+      for (let i = 0; i < HEADER_RACE; i++) launch();
+    });
+
+  /** Extends the verified chain toward `target` as far as nodes that claim those heights serve valid headers. */
+  const extendTo = async (target: number): Promise<void> => {
+    while (state.height < target) {
+      const from = state.height + 1;
+      const to = Math.min(state.height + RANGE, target);
+      progress(`Verifying block headers ${from}–${to}`);
+      if (!(await race(usable().filter((candidate) => candidate.height >= to), from, to))) return;
     }
   };
   /** Extensions run one at a time, in the order asked: lists are fetched while the headers stream. */
