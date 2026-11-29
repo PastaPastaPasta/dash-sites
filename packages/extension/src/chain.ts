@@ -33,7 +33,8 @@ export class ChainKeeper {
     this.disposed = true;
   }
 
-  private async current(): Promise<ChainSnapshot | undefined> {
+  /** What was proven last, without syncing. */
+  async current(): Promise<ChainSnapshot | undefined> {
     if (!this.snapshot) {
       const read = await stored(this.network);
       this.snapshot ??= read;

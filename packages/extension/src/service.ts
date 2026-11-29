@@ -1,9 +1,11 @@
 // Runs in the background worker: one chain proof, one SDK and one read of each site for every tab.
-import { cdnSource, httpsFetcher, loadManifest, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
+import { cdnSource, httpsFetcher, loadManifest, normalizeLabel, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
+import { SEEDS, shuffle } from '@dash-sites/core/chain';
 import { EvoReader } from '@dash-sites/core/evo';
+import { CACHE_TTL_MS, PlatformPrefetch } from '@dash-sites/core/prefetch';
 import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
 import { ChainKeeper } from './chain.js';
-import { respondingNodes } from './nodes.js';
+import { raceRouter, respondingNodes, type Race } from './nodes.js';
 import type { OpenResult } from './protocol.js';
 import { ipfsThrough, loadFiles, mergeRetry, outsidePaths, PER_PLACE_MS, planCheck, RETRY_OUTSIDE_MS } from './files.js';
 
@@ -11,7 +13,13 @@ declare global {
   var dashSitesSdk: WebAssembly.Module | undefined;
 }
 
+const nativeFetch = globalThis.fetch.bind(globalThis);
 const NODES = 16;
+/** Nodes raced with the chain proof, and how many of those that answer the SDK is given. */
+const RACED = 10;
+const KEEP = 6;
+const NODE_GRACE_MS = 400;
+const MIN_RACED = 2;
 
 /** Public IPFS gateways for `ipfs://` places. They are relied on to answer: every file is checked against its SHA-256. */
 const IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://dweb.link/ipfs/'];
@@ -38,6 +46,8 @@ class NetworkService {
   /** Set once the user removed what was proven: work still running then writes nothing. */
   private disposed = false;
   private reader?: Promise<PlatformReader>;
+  /** The node race and name read sent with the chain proof; the SDK's first requests are answered from it. */
+  prefetch?: Race;
   private readonly inflight = new Map<string, { result: Promise<OpenResult>; listeners: Set<Progress> }>();
 
   constructor(private readonly network: Network) {
@@ -49,8 +59,34 @@ class NetworkService {
     this.keeper.dispose();
   }
 
-  private connect(progress: Progress): Promise<PlatformReader> {
+  /**
+   * Starts the node race and the read of `label` from untrusted nodes while the chain is proven. The
+   * SDK, once it has the proven keys, gets their answers as responses to its own requests and checks
+   * their proofs like any other, so nothing they hold is used unverified. Before the first proof the
+   * nodes raced are the bundled seeds: they only have to answer, as any node the SDK asks.
+   */
+  private startPrefetch(label: string): PlatformPrefetch {
+    const config = readerConfig(this.network);
+    const prefetch = new PlatformPrefetch({
+      fetch: nativeFetch,
+      candidates: async () => shuffle((await this.keeper.current())?.nodes ?? SEEDS[this.network] ?? []).slice(0, RACED),
+      contractId: config.contractId,
+      normalizedLabel: normalizeLabel(label),
+      preload: true,
+      keep: KEEP,
+    });
+    const entry = { race: prefetch, fetch: prefetch.wrapFetch(nativeFetch) };
+    this.prefetch = entry;
+    setTimeout(() => {
+      if (this.prefetch === entry) this.prefetch = undefined;
+    }, CACHE_TTL_MS);
+    prefetch.start();
+    return prefetch;
+  }
+
+  private connect(label: string, progress: Progress): Promise<PlatformReader> {
     this.reader ??= (async () => {
+      const prefetch = this.startPrefetch(label);
       progress('Loading the verifier and the proven chain state');
       const [snapshot, module] = await Promise.all([this.keeper.get(progress), compileVerifier()]);
       globalThis.dashSitesSdk = module;
@@ -64,7 +100,8 @@ class NetworkService {
         return this.keeper.refresh();
       };
       progress('Finding Dash Platform nodes that answer');
-      const addresses = await respondingNodes(snapshot.nodes, NODES);
+      const raced = await prefetch.takeAddresses(NODE_GRACE_MS, KEEP);
+      const addresses = raced && raced.length >= MIN_RACED ? raced : await respondingNodes(snapshot.nodes, NODES);
       return EvoReader.connect(readerConfig(this.network), { addresses, quorums });
     })();
     this.reader.catch(() => {
@@ -91,7 +128,7 @@ class NetworkService {
   }
 
   private async load(label: string, key: string, progress: Progress): Promise<OpenResult> {
-    const reader = await this.connect(progress);
+    const reader = await this.connect(label, progress);
     try {
       return await this.read(reader, label, key, progress);
     } catch (error) {
@@ -154,6 +191,9 @@ class NetworkService {
 }
 
 const services = new Map<Network, NetworkService>();
+
+// Through the read deadline and the local quorum service the SDK installs on top of this.
+globalThis.fetch = raceRouter(() => [...services.values()].map((service) => service.prefetch), nativeFetch);
 export const serviceFor = (network: Network): NetworkService => {
   let service = services.get(network);
   if (!service) {

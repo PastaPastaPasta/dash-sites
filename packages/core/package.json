@@ -24,6 +24,10 @@
     "./chain": {
       "types": "./dist/chain/index.d.ts",
       "import": "./dist/chain/index.js"
+    },
+    "./prefetch": {
+      "types": "./dist/prefetch.d.ts",
+      "import": "./dist/prefetch.js"
     }
   },
   "files": [
