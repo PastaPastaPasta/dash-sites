@@ -1,9 +1,11 @@
-import { decodeCbor } from './cbor.js';
-import { asDiff, type MnListDiff } from './mnlist.js';
+import { decodeCbor, decodeCborMapHead } from './cbor.js';
+import { LIST_HEAD_KEYS, asDiff, asHead, type ListHead, type MnListDiff } from './mnlist.js';
 import { ChainError } from './wire.js';
 
 const CORE = '/org.dash.platform.dapi.v0.Core/';
 const MAX_MESSAGE = 16 << 20;
+/** How much of a message is looked into before it has arrived whole. */
+const PEEK_LIMIT = 64 << 10;
 
 function varint(value: number): number[] {
   const out: number[] = [];
@@ -65,8 +67,11 @@ function grpcError(headers: Headers | Map<string, string>, where: string): Chain
   return new ChainError(`${where}: gRPC status ${status}${message ? ` (${message})` : ''}`);
 }
 
-/** Messages of a gRPC-web response, in order, as they arrive. Throws on a gRPC error status. */
-async function* messages(response: Response, where: string): AsyncGenerator<Uint8Array> {
+/**
+ * Messages of a gRPC-web response, in order, as they arrive. Throws on a gRPC error status.
+ * `peek` sees the start (up to `PEEK_LIMIT` bytes) of a message still arriving; if it returns true, the response is cancelled.
+ */
+async function* messages(response: Response, where: string, peek?: (partial: Uint8Array) => boolean): AsyncGenerator<Uint8Array> {
   if (!response.ok) throw new ChainError(`${where}: HTTP ${response.status}`);
   const early = grpcError(response.headers, where);
   if (early) throw early;
@@ -78,7 +83,10 @@ async function* messages(response: Response, where: string): AsyncGenerator<Uint
       while (buffer.length >= 5) {
         const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(1);
         if (length > MAX_MESSAGE) throw new ChainError(`${where}: message too large`);
-        if (buffer.length < 5 + length) break;
+        if (buffer.length < 5 + length) {
+          if (peek?.(buffer.subarray(5, 5 + PEEK_LIMIT))) return;
+          break;
+        }
         const flag = buffer[0] as number;
         const body = buffer.slice(5, 5 + length);
         buffer = buffer.slice(5 + length);
@@ -152,12 +160,40 @@ export async function blockHeaders(node: string, fromHeight: number, count: numb
   return out;
 }
 
-/** The masternode list and quorums at the node's tip, as a diff from genesis. */
-export async function masternodeListDiff(node: string, options: DapiOptions = {}): Promise<MnListDiff> {
+/** The head of a diff from the start of a `MasternodeListResponse`, once it has arrived. */
+function listHead(partial: Uint8Array): ListHead | undefined {
+  if (partial[0] !== 0x0a) return undefined;
+  let offset = 1;
+  while (offset < partial.length && (partial[offset] as number) & 128) offset++;
+  if (++offset > partial.length) return undefined;
+  const head = decodeCborMapHead(partial.subarray(offset), LIST_HEAD_KEYS);
+  return head && asHead(head);
+}
+
+export interface ListOptions extends DapiOptions {
+  /** Called with the list's head if it arrives before the rest: false stops the download, and only the head is returned. */
+  wantList?: (head: ListHead) => boolean;
+}
+
+/** The masternode list and quorums at the node's tip, as a diff from genesis, or only its head (see {@link ListOptions}). */
+export async function masternodeListDiff(node: string, options: ListOptions = {}): Promise<MnListDiff | ListHead> {
   const where = `${node} masternode list`;
-  for await (const message of messages(await call(node, 'subscribeToMasternodeList', [], options), where)) {
+  const { wantList } = options;
+  let head: ListHead | undefined;
+  let peeking = wantList !== undefined;
+  let stopped = false;
+  const peek = (partial: Uint8Array): boolean => {
+    if (!peeking || !wantList) return false;
+    head = listHead(partial);
+    // A list whose head is not in its first bytes is read whole.
+    if (head || partial.length >= PEEK_LIMIT) peeking = false;
+    stopped = head !== undefined && !wantList(head);
+    return stopped;
+  };
+  for await (const message of messages(await call(node, 'subscribeToMasternodeList', [], options), where, peek)) {
     const diff = fields(message).find((f) => f.number === 1)?.value;
     if (diff instanceof Uint8Array) return asDiff(decodeCbor(diff));
   }
+  if (stopped && head) return head;
   throw new ChainError(`${where}: no list`);
 }

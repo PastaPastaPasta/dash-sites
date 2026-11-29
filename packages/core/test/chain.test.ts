@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.js';
-import { decodeCbor } from '../src/chain/cbor.js';
-import { fields } from '../src/chain/dapi.js';
+import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
+import { fields, masternodeListDiff } from '../src/chain/dapi.js';
 import { bitsFromTarget, extend, parseHeader, stateFromHeaders, targetFromBits, type ChainNetwork } from '../src/chain/header.js';
-import { asDiff, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, type MnListDiff } from '../src/chain/mnlist.js';
+import { asDiff, formatIpv6, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
 import { agreed, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
 import { toDisplay } from '../src/chain/wire.js';
@@ -16,6 +16,27 @@ const headers = (network: ChainNetwork): { height: number; raws: Uint8Array[] } 
   return { height: json.height, raws: json.headers.map(fromHex) };
 };
 const diff = (): MnListDiff => asDiff(JSON.parse(gunzipSync(fixture('testnet-diff.json.gz')).toString()));
+const headOf = (list: MnListDiff): ListHead => ({ baseBlockHash: list.baseBlockHash, blockHash: list.blockHash, cbTxMerkleTree: list.cbTxMerkleTree, cbTx: list.cbTx });
+
+/** CBOR for the JSON values DAPI wraps, in key order. */
+function encodeCbor(value: unknown): number[] {
+  const head = (major: number, n: number): number[] => {
+    if (n < 24) return [(major << 5) | n];
+    if (n < 256) return [(major << 5) | 24, n];
+    if (n < 65536) return [(major << 5) | 25, n >> 8, n & 255];
+    return [(major << 5) | 26, (n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  if (value === null) return [0xf6];
+  if (typeof value === 'boolean') return [value ? 0xf5 : 0xf4];
+  if (typeof value === 'number') return value >= 0 ? head(0, value) : head(1, -1 - value);
+  if (typeof value === 'string') {
+    const bytes = [...Buffer.from(value)];
+    return [...head(3, bytes.length), ...bytes];
+  }
+  if (Array.isArray(value)) return [...head(4, value.length), ...value.flatMap(encodeCbor)];
+  const entries = Object.entries(value as Record<string, unknown>);
+  return [...head(5, entries.length), ...entries.flatMap(([key, item]) => [...encodeCbor(key), ...encodeCbor(item)])];
+}
 // Header times are checked against the clock; the fixtures are from November 2026.
 const NOW = 1_800_000_000;
 
@@ -98,6 +119,49 @@ describe('masternode list', () => {
     expect(verifyDiff(legacy, block.merkleRoot).nodes).toBeUndefined();
   });
 
+  it('proves a head alone into the block, with the roots of the whole list', () => {
+    expect(verifyHead(headOf(diff()), block.merkleRoot).roots).toBe(verifyDiff(diff(), block.merkleRoot).roots);
+    expect(() => verifyHead(headOf(diff()), parseHeader(raws[raws.length - 2] as Uint8Array).merkleRoot)).toThrow(/not in the block/);
+  });
+
+  it('writes nodes from the hashed bytes, and refuses fields that would hash as other values', () => {
+    const honest = verifyDiff(diff(), block.merkleRoot).nodes;
+    const padded = diff();
+    for (const entry of padded.mnList) {
+      if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/(^|\.)(\d)(?=[.:])/g, '$100$2').replace(/:(\d+)$/, ':0$1'));
+    }
+    expect(JSON.stringify(padded)).toMatch(/"00\d\./);
+    expect(verifyDiff(padded, block.merkleRoot).nodes).toEqual(honest);
+    const mapped = diff();
+    for (const entry of mapped.mnList) {
+      if (entry.nVersion !== 2) continue;
+      entry.service = entry.service.replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+):/, (_, a, b, c, d) => `[::ffff:${((+a << 8) | +b).toString(16)}:${((+c << 8) | +d).toString(16)}]:`);
+    }
+    expect(JSON.stringify(mapped)).toMatch(/::ffff:/);
+    expect(verifyDiff(mapped, block.merkleRoot).roots).toBe(verifyDiff(diff(), block.merkleRoot).roots);
+    expect(verifyDiff(mapped, block.merkleRoot).nodes).toEqual(honest);
+    const changes: ((entry: MnListDiff['mnList'][number]) => void)[] = [
+      (e) => (e.platformHTTPPort = (e.platformHTTPPort ?? 0) + 65536),
+      (e) => (e.nType = 1 + 65536),
+      (e) => ((e as { isValid: unknown }).isValid = 1),
+    ];
+    for (const change of changes) {
+      const changed = diff();
+      const legacy = changed.mnList.find((m) => m.nType === 1 && m.nVersion === 2);
+      if (!legacy) throw new Error('no version 2 evonode');
+      change(legacy);
+      expect(verifyDiff(changed, block.merkleRoot).nodes).toBeUndefined();
+    }
+  });
+
+  it('writes IPv6 addresses in RFC 5952 form', () => {
+    expect(formatIpv6(ipv6('2001:0db8:0000:0000:0000:0000:0000:0001') as Uint8Array)).toBe('2001:db8::1');
+    expect(formatIpv6(ipv6('2001:db8:0:0:1:0:0:1') as Uint8Array)).toBe('2001:db8::1:0:0:1');
+    expect(formatIpv6(ipv6('2001:db8:0:1:1:1:1:1') as Uint8Array)).toBe('2001:db8:0:1:1:1:1:1');
+    expect(formatIpv6(ipv6('::1') as Uint8Array)).toBe('::1');
+    expect(formatIpv6(ipv6('fe80::') as Uint8Array)).toBe('fe80::');
+  });
+
   it('parses IPv6 addresses', () => {
     expect(Array.from(ipv6('2001:db8::1') ?? [])).toEqual([0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     expect(ipv6('::')).toEqual(new Uint8Array(16));
@@ -113,6 +177,91 @@ describe('wire formats', () => {
     expect(() => decodeCbor(Uint8Array.from([0x82, 0x01]))).toThrow(/longer than its input|truncated/);
     expect(() => decodeCbor(Uint8Array.from([0x63, 0x61]))).toThrow(/truncated/);
     expect(() => decodeCbor(Uint8Array.from([0x01, 0x02]))).toThrow(/trailing/);
+  });
+
+  it('reads the head of a CBOR map before the rest has arrived', () => {
+    const bytes = Uint8Array.from(encodeCbor({ a: 1, b: 'two', c: [1, 2, 3] }));
+    expect(decodeCborMapHead(bytes, ['a', 'b'])).toEqual({ a: 1, b: 'two' });
+    expect(decodeCborMapHead(bytes.subarray(0, 10), ['a', 'b'])).toEqual({ a: 1, b: 'two' });
+    expect(decodeCborMapHead(bytes.subarray(0, 9), ['a', 'b'])).toBeUndefined();
+    expect(decodeCborMapHead(bytes.subarray(0, 14), ['a', 'b', 'c'])).toBeUndefined();
+    expect(decodeCborMapHead(bytes, ['d'])).toBeUndefined();
+    expect(() => decodeCborMapHead(Uint8Array.from([0x82, 0x01, 0x02]), ['a'])).toThrow(/not a map/);
+    const repeated = Uint8Array.from(encodeCbor({ a: 1 }).concat());
+    repeated[0] = 0xa2;
+    const twice = Uint8Array.from([...repeated, 0x61, 0x61, 0x02]);
+    expect(() => decodeCbor(twice)).toThrow(/repeats the key/);
+    expect(() => decodeCborMapHead(twice, ['a', 'b'])).toThrow(/repeats the key/);
+  });
+
+  describe('a masternode list streamed in parts', () => {
+    const list = diff();
+    const answerWith = (value: unknown): Uint8Array => {
+      const cbor = encodeCbor(value);
+      const length = [(cbor.length & 127) | 128, ((cbor.length >> 7) & 127) | 128, cbor.length >> 14];
+      const message = Uint8Array.from([0x0a, ...length, ...cbor]);
+      const out = new Uint8Array(5 + message.length);
+      new DataView(out.buffer).setUint32(1, message.length);
+      out.set(message, 5);
+      return out;
+    };
+    const body = answerWith(list);
+    /** A gRPC-web answer sent in chunks of `sizes` (the last one repeats); `sent` counts what the reader pulled. */
+    const stream = (sizes: number[] = [4096], bytes = body) => {
+      let sent = 0;
+      let chunk = 0;
+      const fetch = (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent >= bytes.length) return controller.close();
+              const size = sizes[Math.min(chunk++, sizes.length - 1)] as number;
+              controller.enqueue(bytes.slice(sent, sent + size));
+              sent += size;
+            },
+          }),
+          { headers: { 'content-type': 'application/grpc-web+proto' } },
+        )) as typeof globalThis.fetch;
+      return { fetch, sent: () => sent };
+    };
+    const unwanted = { wantList: () => false };
+
+    it('stops after the head when the rest is not wanted', async () => {
+      const { fetch, sent } = stream();
+      let seen: ListHead | undefined;
+      const answer = await masternodeListDiff('https://node', {
+        fetch,
+        wantList: (head) => {
+          seen = head;
+          return false;
+        },
+      });
+      expect(answer).toEqual(headOf(list));
+      expect(seen).toBe(answer);
+      expect(sent()).toBeLessThan(16384);
+    });
+
+    it('finds the head in large chunks and across a split length', async () => {
+      for (const sizes of [[70_000], [7, 1, 4096]]) {
+        const { fetch, sent } = stream(sizes);
+        expect(await masternodeListDiff('https://node', { fetch, ...unwanted })).toEqual(headOf(list));
+        expect(sent()).toBeLessThan(body.length);
+      }
+    });
+
+    it('reads a list whole when its head is not at its start, and refuses a malformed head', async () => {
+      const { mnList, ...rest } = list;
+      expect(await masternodeListDiff('https://node', { fetch: stream([4096], answerWith({ mnList, ...rest })).fetch, ...unwanted })).toEqual(list);
+      const notFromGenesis = answerWith({ ...list, baseBlockHash: '11'.repeat(32) });
+      await expect(masternodeListDiff('https://node', { fetch: stream([4096], notFromGenesis).fetch, ...unwanted })).rejects.toThrow(/not from genesis/);
+    });
+
+    it('reads the whole list when it is wanted, or no one asks', async () => {
+      const wanted = stream();
+      expect(await masternodeListDiff('https://node', { fetch: wanted.fetch, wantList: () => true })).toEqual(list);
+      expect(wanted.sent()).toBeGreaterThanOrEqual(body.length);
+      expect(await masternodeListDiff('https://node', { fetch: stream().fetch })).toEqual(list);
+    });
   });
 
   it('reads protobuf fields', () => {
@@ -183,6 +332,30 @@ describe('syncing from several nodes', () => {
     hangs?: boolean;
     /** Never answers a tip request until it is cancelled. */
     silent?: boolean;
+    /** What happens after the head of its list, when the rest is wanted. */
+    body?: 'fails' | 'hangs';
+  }
+  const cancelled = (signal?: AbortSignal): Promise<never> => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
+  /** Nodes that send a list's head first, as a real stream does, and log each read whole as `node:list` and each stopped after the head as `node:head`. */
+  function streaming(nodes: Record<string, FakeNode>, reads: string[]): Dapi {
+    const base = dapi(nodes);
+    return {
+      ...base,
+      masternodeListDiff: async (address, options) => {
+        const node = nodes[address] ?? {};
+        if (node.hangs) return cancelled(options?.signal);
+        const list = (node.diff ?? diff)();
+        if (options?.wantList && !options.wantList(headOf(list))) {
+          reads.push(`${address}:head`);
+          return headOf(list);
+        }
+        reads.push(`${address}:list`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (node.body === 'fails') throw new Error('connection reset');
+        if (node.body === 'hangs') return cancelled(options?.signal);
+        return list;
+      },
+    };
   }
   function dapi(nodes: Record<string, FakeNode>): Dapi {
     const node = (address: string): FakeNode => nodes[address] ?? {};
@@ -212,6 +385,115 @@ describe('syncing from several nodes', () => {
     expect(snapshot.chain.height).toBe(tip - STORED_DEPTH);
     expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
     expect(snapshot.nodes.length).toBeGreaterThan(10);
+  });
+
+  describe('reading each list once', () => {
+    const run = (nodes: Record<string, FakeNode>, reads: string[]) =>
+      syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: streaming(nodes, reads), random: () => 0.5 });
+
+    it('reads one list and proves the others by their heads, with the same result', async () => {
+      const reads: string[] = [];
+      const snapshot = await run({ a: {}, b: {}, c: {} }, reads);
+      expect(reads.filter((read) => read.endsWith(':list'))).toHaveLength(1);
+      expect(reads.filter((read) => read.endsWith(':head'))).toHaveLength(2);
+      const whole = await sync({ a: {}, b: {}, c: {} });
+      expect(snapshot.quorums).toEqual(whole.quorums);
+      expect(snapshot.nodes).toEqual(whole.nodes);
+    });
+
+    it('gives the same nodes when the list read is written differently but hashes alike', async () => {
+      const padded = (): MnListDiff => {
+        const changed = diff();
+        for (const entry of changed.mnList) {
+          if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/^(\d{1,2})\./, '0$1.'));
+          if (entry.nVersion === 2) entry.service = entry.service.replace(/^(\d+)\.(\d+)\.(\d+)\.(\d+):/, (_, a, b, c, d) => `[::ffff:${((+a << 8) | +b).toString(16)}:${((+c << 8) | +d).toString(16)}]:`);
+        }
+        return changed;
+      };
+      const reads: string[] = [];
+      const snapshot = await run({ a: { diff: padded }, b: {}, c: {} }, reads);
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
+      expect(snapshot.nodes).toEqual((await sync({ a: {}, b: {} })).nodes);
+    });
+
+    it('reads another node’s list for the nodes when the list read proves only quorums', async () => {
+      const reads: string[] = [];
+      const snapshot = await run({ a: { diff: withoutNodes }, b: {}, c: {} }, reads);
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list']);
+      // Two lists counted, one with nodes: as with every list read in full, the nodes fall back to the seeds.
+      expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      expect(snapshot.nodes).toEqual(['a', 'b', 'c']);
+    });
+
+    it('does not count a head whose coinbase is not in the block', async () => {
+      const elsewhere = (): MnListDiff => ({ ...diff(), cbTxMerkleTree: diff().cbTxMerkleTree.replace(/^(.{20})../, '$1ff') });
+      const reads: string[] = [];
+      await expect(run({ a: {}, b: { diff: elsewhere } }, reads)).rejects.toThrow(/1 of the 2 masternode lists/);
+      expect(reads).toEqual(['a:list', 'b:head']);
+    });
+
+    it('reads another node’s list when the one being read fails or does not check out', async () => {
+      const tampered = (): MnListDiff => {
+        const changed = diff();
+        changed.newQuorums.pop();
+        return changed;
+      };
+      for (const reader of [{ body: 'fails' as const }, { diff: tampered }]) {
+        const reads: string[] = [];
+        const snapshot = await run({ a: reader, b: {}, c: {} }, reads);
+        expect(reads.slice(0, 3)).toEqual(['a:list', 'b:head', 'c:head']);
+        expect(reads.filter((read) => read.endsWith(':list'))).toHaveLength(2);
+        expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      }
+    });
+
+    it('does not read another list while the one that arrived waits for headers', async () => {
+      const reads: string[] = [];
+      const nodes: Record<string, FakeNode> = { a: {}, b: {}, c: {} };
+      const base = streaming(nodes, reads);
+      const slowHeaders: Dapi = {
+        ...base,
+        blockHeaders: async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          return base.blockHeaders(...args);
+        },
+      };
+      await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5 });
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
+    }, 20000);
+
+    it('keeps reading others’ lists while the one read after a failure is slow', async () => {
+      const tampered = (): MnListDiff => {
+        const changed = diff();
+        changed.newQuorums.pop();
+        return changed;
+      };
+      const reads: string[] = [];
+      const nodes: Record<string, FakeNode> = { a: { diff: tampered }, b: { body: 'hangs' }, c: {} };
+      const base = streaming(nodes, reads);
+      const slowHeaders: Dapi = {
+        ...base,
+        blockHeaders: async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return base.blockHeaders(...args);
+        },
+      };
+      // Only c's list checks out, so the round waits on b until its request times out; it is cancelled here.
+      const cancel = new AbortController();
+      const syncing = syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal });
+      await vi.waitFor(() => expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list', 'c:list']), { timeout: 15000, interval: 100 });
+      cancel.abort();
+      await expect(syncing).rejects.toThrow();
+    }, 20000);
+
+    it('reads another node’s list when the one being read is slow', async () => {
+      const reads: string[] = [];
+      const started = Date.now();
+      const snapshot = await run({ a: { body: 'hangs' }, b: {}, c: {} }, reads);
+      expect(reads.filter((read) => read.endsWith(':list'))).toEqual(['a:list', 'b:list']);
+      expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      expect(Date.now() - started).toBeLessThan(10000);
+    }, 20000);
   });
 
   it('needs a second node whose list checks out', async () => {

@@ -65,6 +65,8 @@ export interface VerifiedMnList {
   blockHash: string;
   /** Core height the coinbase states. */
   height: number;
+  /** The roots its coinbase commits to, from {@link listRoots}. */
+  roots: string;
   quorums: VerifiedQuorum[];
   /** HTTPS endpoints of valid evonodes. Undefined if an entry has a form this version cannot hash, so the list is not proven. */
   nodes?: NodeAddress[];
@@ -81,12 +83,25 @@ const sizedHex = (value: unknown, length: number, what: string, error = `${what}
   return bytes;
 };
 
+/** The fields a diff starts with: enough to prove its coinbase, and with it the roots of the whole list. */
+export const LIST_HEAD_KEYS = ['baseBlockHash', 'blockHash', 'cbTxMerkleTree', 'cbTx'] as const;
+export type ListHead = Pick<MnListDiff, (typeof LIST_HEAD_KEYS)[number]>;
+
+/** Checks the shape of a diff's head before anything reads it. */
+export function asHead(value: unknown): ListHead {
+  if (!isObject(value)) throw new ChainError('masternode list diff is not an object');
+  for (const key of LIST_HEAD_KEYS) hex(value[key], key);
+  if (!/^0{64}$/.test(value.baseBlockHash as string)) throw new ChainError('masternode list diff is not from genesis');
+  const { baseBlockHash, blockHash, cbTxMerkleTree, cbTx } = value as unknown as ListHead;
+  return { baseBlockHash, blockHash, cbTxMerkleTree, cbTx };
+}
+
 /** Checks the shape of a diff before anything reads it. Only the fields this module uses are checked. */
 export function asDiff(value: unknown): MnListDiff {
-  if (!isObject(value)) throw new ChainError('masternode list diff is not an object');
-  for (const key of ['baseBlockHash', 'blockHash', 'cbTxMerkleTree', 'cbTx', 'merkleRootMNList', 'merkleRootQuorums']) hex(value[key], key);
-  if (!Array.isArray(value.mnList) || !Array.isArray(value.newQuorums)) throw new ChainError('masternode list diff has no lists');
-  if (!/^0{64}$/.test(value.baseBlockHash as string)) throw new ChainError('masternode list diff is not from genesis');
+  asHead(value);
+  const diff = value as Record<string, unknown>;
+  for (const key of ['merkleRootMNList', 'merkleRootQuorums']) hex(diff[key], key);
+  if (!Array.isArray(diff.mnList) || !Array.isArray(diff.newQuorums)) throw new ChainError('masternode list diff has no lists');
   return value as unknown as MnListDiff;
 }
 
@@ -185,7 +200,16 @@ function extNetInfo(addresses: Record<string, string[]>): Uint8Array {
 
 const votingKey = base58check(sha256);
 
+/** A field Core serializes as a uint16: anything else would be hashed as some other value. */
+const u16Field = (value: unknown, what: string): number => {
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 0xffff) throw new ChainError(`${what} is not a 16-bit integer`);
+  return value as number;
+};
+
 export function serializeEntry(entry: MnListEntry): Uint8Array {
+  u16Field(entry.nVersion, 'nVersion');
+  if (entry.nVersion >= 2) u16Field(entry.nType, 'nType');
+  if (typeof entry.isValid !== 'boolean') throw new ChainError('isValid is not a boolean');
   const w = new Writer().bytes(fromDisplay(entry.proRegTxHash)).bytes(fromDisplay(entry.confirmedHash));
   w.bytes(entry.nVersion >= 3 ? extNetInfo(entry.addresses ?? {}) : legacyService(entry.service));
   const operator = sizedHex(entry.pubKeyOperator, 48, 'pubKeyOperator', 'operator key has the wrong length');
@@ -195,7 +219,7 @@ export function serializeEntry(entry: MnListEntry): Uint8Array {
   if (entry.nVersion >= 2) {
     w.u16(entry.nType);
     if (entry.nType === 1) {
-      if (entry.nVersion < 3) w.u16(entry.platformHTTPPort ?? 0);
+      if (entry.nVersion < 3) w.u16(u16Field(entry.platformHTTPPort ?? 0, 'platformHTTPPort'));
       w.bytes(sizedHex(entry.platformNodeID, 20, 'platformNodeID', 'platform node id has the wrong length').reverse());
     }
   }
@@ -284,6 +308,23 @@ function httpsAddresses(entry: MnListEntry): string[] {
   return host && entry.platformHTTPPort ? [`${host}:${entry.platformHTTPPort}`] : [];
 }
 
+/** An IPv6 address in RFC 5952 form: lowercase, no leading zeros, the longest run of two or more zero groups as `::`. */
+export function formatIpv6(bytes: Uint8Array): string {
+  const groups = Array.from({ length: 8 }, (_, i) => (((bytes[i * 2] as number) << 8) | (bytes[i * 2 + 1] as number)).toString(16));
+  let best = { at: -1, length: 1 };
+  for (let i = 0; i < 8; i++) {
+    let j = i;
+    while (j < 8 && groups[j] === '0') j++;
+    if (j - i > best.length) best = { at: i, length: j - i };
+  }
+  if (best.at < 0) return groups.join(':');
+  return `${groups.slice(0, best.at).join(':')}::${groups.slice(best.at + best.length).join(':')}`;
+}
+
+/**
+ * Nodes are written from the bytes the list's root covers, not from the diff's text: texts that hash
+ * alike (`010.0.0.1` and `10.0.0.1`) give one address, so lists with the same root give the same nodes.
+ */
 function nodeAddresses(entries: readonly MnListEntry[]): NodeAddress[] {
   const out: NodeAddress[] = [];
   for (const entry of entries) {
@@ -291,9 +332,11 @@ function nodeAddresses(entries: readonly MnListEntry[]): NodeAddress[] {
     if (entry.nVersion < 2 || entry.nType !== 1 || !entry.isValid) continue;
     for (const address of httpsAddresses(entry)) {
       try {
-        const parsed = parseAddress(address);
-        if (parsed.port === 0 || (parsed.v4 && parsed.v4.every((b) => b === 0)) || (parsed.v6 && parsed.v6.every((b) => b === 0))) continue;
-        out.push(`https://${address}`);
+        const { v4: plain, v6, port } = parseAddress(address);
+        // A version 2 service hashes IPv4 as IPv4-mapped IPv6, so both spellings are written as IPv4.
+        const v4 = plain ?? (v6 && v6.subarray(0, 10).every((b) => b === 0) && v6[10] === 0xff && v6[11] === 0xff ? v6.subarray(12) : undefined);
+        if (port === 0 || (v4 ?? (v6 as Uint8Array)).every((b) => b === 0)) continue;
+        out.push(`https://${v4 ? v4.join('.') : `[${formatIpv6(v6 as Uint8Array)}]`}:${port}`);
       } catch {
         // An address form this version does not know: the node is skipped.
       }
@@ -323,6 +366,19 @@ function mnListRoot(entries: MnListEntry[]): Uint8Array | undefined {
   }
 }
 
+/** Both roots a coinbase commits to, as one key: two lists with the same key hold the same quorums and entries. */
+export const listRoots = (coinbase: Pick<Coinbase, 'merkleRootMNList' | 'merkleRootQuorums'>): string => `${toDisplay(coinbase.merkleRootMNList)}:${toDisplay(coinbase.merkleRootQuorums)}`;
+
+/**
+ * Proves a diff's coinbase into a block's merkle root, and returns the roots it commits to. A list
+ * whose head proves the same roots as a list verified in full holds the same quorums and entries.
+ */
+export function verifyHead(head: ListHead, headerMerkleRoot: Uint8Array): { height: number; roots: string } {
+  const coinbase = parseCoinbase(fromHex(hex(head.cbTx, 'cbTx')));
+  if (!equalBytes(partialMerkleRoot(fromHex(head.cbTxMerkleTree), coinbase.txid), headerMerkleRoot)) throw new ChainError('the coinbase is not in the block');
+  return { height: coinbase.height, roots: listRoots(coinbase) };
+}
+
 /**
  * Verifies a full masternode list diff against a block's merkle root: the coinbase must be the
  * block's first transaction, and the quorum list must hash to the root the coinbase commits to.
@@ -332,7 +388,7 @@ function mnListRoot(entries: MnListEntry[]): Uint8Array | undefined {
  */
 export function verifyDiff(diff: MnListDiff, headerMerkleRoot: Uint8Array): VerifiedMnList {
   const coinbase = parseCoinbase(fromHex(hex(diff.cbTx, 'cbTx')));
-  if (!equalBytes(partialMerkleRoot(fromHex(diff.cbTxMerkleTree), coinbase.txid), headerMerkleRoot)) throw new ChainError('the coinbase is not in the block');
+  verifyHead(diff, headerMerkleRoot);
   if (toDisplay(coinbase.merkleRootQuorums) !== diff.merkleRootQuorums.toLowerCase()) throw new ChainError('the diff states another quorum root than its coinbase');
   const commitments = diff.newQuorums.map((q) => sha256d(serializeCommitment(q))).sort(compareBytes);
   if (!equalBytes(merkleRoot(commitments), coinbase.merkleRootQuorums)) throw new ChainError('the quorum list does not match the root in the coinbase');
@@ -341,5 +397,5 @@ export function verifyDiff(diff: MnListDiff, headerMerkleRoot: Uint8Array): Veri
   const entries = [...diff.mnList];
   const listRoot = mnListRoot(entries);
   const nodes = listRoot && equalBytes(listRoot, coinbase.merkleRootMNList) ? nodeAddresses(entries) : undefined;
-  return { blockHash: diff.blockHash.toLowerCase(), height: coinbase.height, quorums, ...(nodes ? { nodes } : {}) };
+  return { blockHash: diff.blockHash.toLowerCase(), height: coinbase.height, roots: listRoots(coinbase), quorums, ...(nodes ? { nodes } : {}) };
 }

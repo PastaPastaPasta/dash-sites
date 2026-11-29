@@ -1,7 +1,7 @@
 import { fromHex } from '../bytes.js';
 import { bestBlockHeight, blockHeaders, masternodeListDiff, type DapiOptions } from './dapi.js';
 import { DGW_WINDOW, extend, serializeState, stateFromHeaders, type BlockHeader, type ChainNetwork, type ChainState } from './header.js';
-import { PLATFORM_LLMQ, parseCoinbase, verifyDiff, type MnListDiff, type NodeAddress, type VerifiedQuorum } from './mnlist.js';
+import { PLATFORM_LLMQ, listRoots, parseCoinbase, verifyDiff, verifyHead, type ListHead, type MnListDiff, type NodeAddress, type VerifiedQuorum } from './mnlist.js';
 import { ChainError, LinkError, toDisplay } from './wire.js';
 
 export interface Checkpoint {
@@ -72,6 +72,8 @@ const SEEDS_PER_ROUND = 2;
 const LISTS_ASKED = 2;
 const SPARE_LISTS = 1;
 const SEED_LIST_GRACE_MS = 5000;
+/** How long nodes whose list heads match one being read wait for it before one of them reads its own. */
+const LIST_HEDGE_MS = 2500;
 const ROUNDS = 2;
 
 export const SNAPSHOT_VERSION = 1;
@@ -242,6 +244,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   const invalid = new Set<string>();
   const listed = new Set<string>();
   const lists: ProvenList[] = [];
+  /** What lists read in full proved, by the roots their coinbase commits to. */
+  const bodies = new Map<string, Pick<ProvenList, 'quorums' | 'nodes'>>();
   const errors: string[] = [];
   let unlinked = 0;
   /** A seed's headers or list did not fit the chain the other nodes served: someone is on another branch. */
@@ -358,8 +362,11 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     let seedsPending = 0;
     const listing = new AbortController();
     const roundOptions: DapiOptions = { ...options, signal: options.signal ? AbortSignal.any([options.signal, listing.signal]) : listing.signal };
-    /** False if the list's proof is rejected; a list for a block the sync has no header for still counts as an answer. */
-    const check = async (tip: Tip, diff: MnListDiff): Promise<boolean> => {
+    /**
+     * False if the list's proof is rejected; a list for a block the sync has no header for still counts as an answer.
+     * A head alone counts as the list read in full whose roots its coinbase proves.
+     */
+    const check = async (tip: Tip, diff: MnListDiff | ListHead): Promise<boolean> => {
       let height: number;
       try {
         height = parseCoinbase(fromHex(diff.cbTx)).height;
@@ -385,9 +392,20 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
         return true;
       }
       try {
+        if (!('mnList' in diff)) {
+          const body = bodies.get(verifyHead(diff, header.merkleRoot).roots);
+          if (!body) {
+            errors.push(`${tip.node}: no list with the roots of its head was proven`);
+            return false;
+          }
+          lists.push({ node: tip.node, height, blockHash: diff.blockHash.toLowerCase(), ...body });
+          return true;
+        }
         const list = verifyDiff(diff, header.merkleRoot);
-        const quorums = list.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[options.network]);
-        lists.push({ node: tip.node, height, blockHash: list.blockHash, quorums, ...(list.nodes ? { nodes: list.nodes } : {}) });
+        const body = { quorums: list.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[options.network]), ...(list.nodes ? { nodes: list.nodes } : {}) };
+        // A list whose entries did not hash proves no nodes; one that did is not replaced by it.
+        if (!bodies.get(list.roots)?.nodes) bodies.set(list.roots, body);
+        lists.push({ node: tip.node, height, blockHash: list.blockHash, ...body });
         return true;
       } catch (error) {
         invalid.add(tip.node);
@@ -401,10 +419,14 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       let finished = false;
       let graceOver = false;
       let seedTimer: ReturnType<typeof setTimeout> | undefined;
+      /** Lists being read, by their roots: whether one has arrived, and the heads waiting for it. */
+      const reading = new Map<string, { arrived: boolean; waiting: { tip: Tip; head: ListHead }[] }>();
+      const hedges: ReturnType<typeof setTimeout>[] = [];
       const finish = (): void => {
         if (finished) return;
         finished = true;
         clearTimeout(seedTimer);
+        hedges.forEach(clearTimeout);
         done();
       };
       // Lists are checked one at a time, as they arrive: checking can extend the shared chain state.
@@ -443,19 +465,79 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
             settle();
           });
       };
-      const ask = (tip: Tip): void => {
-        listed.add(tip.node);
-        pending++;
-        if (tip.seed) seedsPending++;
-        dapi.masternodeListDiff(tip.node, roundOptions).then(
-          (diff) => arrive(tip, () => check(tip, diff)),
+      // One node reads the list for each set of roots; the others stop after the head, whose coinbase
+      // proves the same roots, and count once that list is proven. If it is not, one of them reads its own.
+      const read = (tip: Tip, roots?: string): void => {
+        const wantList = (head: ListHead): boolean => {
+          try {
+            roots = listRoots(parseCoinbase(fromHex(head.cbTx)));
+          } catch {
+            return true;
+          }
+          if (bodies.get(roots)?.nodes || reading.has(roots)) return false;
+          reading.set(roots, { waiting: [], arrived: false });
+          return true;
+        };
+        const settleRoots = (): void => {
+          const entry = roots === undefined ? undefined : reading.get(roots);
+          if (roots === undefined || !entry || finished) return;
+          // A list whose entries did not hash proves only quorums: a waiting node reads its own for the nodes.
+          if (bodies.get(roots)?.nodes) {
+            reading.delete(roots);
+            for (const parked of entry.waiting) arrive(parked.tip, () => check(parked.tip, parked.head));
+            return;
+          }
+          const next = entry.waiting.shift();
+          if (!next) return void reading.delete(roots);
+          entry.arrived = false;
+          read(next.tip, roots);
+          if (entry.waiting.length > 0) hedge(roots);
+        };
+        dapi.masternodeListDiff(tip.node, roots === undefined ? { ...roundOptions, wantList } : roundOptions).then(
+          (diff) => {
+            if ('mnList' in diff) {
+              const entry = roots === undefined ? undefined : reading.get(roots);
+              if (entry) entry.arrived = true;
+              return arrive(tip, () => check(tip, diff).finally(settleRoots));
+            }
+            const key = roots as string;
+            const entry = reading.get(key);
+            if (entry) {
+              entry.waiting.push({ tip, head: diff });
+              if (entry.waiting.length === 1) hedge(key);
+            } else if (bodies.get(key)?.nodes) arrive(tip, () => check(tip, diff));
+            else if (!finished) {
+              // The list it waited for failed before this head came back: it reads its own.
+              reading.set(key, { waiting: [], arrived: false });
+              read(tip, key);
+            }
+          },
           (error: unknown) =>
             arrive(tip, async () => {
               demote(tip);
               errors.push(`${tip.node}: ${(error as Error).message}`);
+              settleRoots();
               return false;
             }),
         );
+      };
+      /** While the list with these roots is still arriving, one more waiting node reads its own every `LIST_HEDGE_MS`. */
+      const hedge = (key: string): void => {
+        hedges.push(
+          setTimeout(() => {
+            const entry = reading.get(key);
+            if (finished || !entry || entry.arrived) return;
+            const next = entry.waiting.shift();
+            if (next) read(next.tip, key);
+            if (entry.waiting.length > 0) hedge(key);
+          }, LIST_HEDGE_MS),
+        );
+      };
+      const ask = (tip: Tip): void => {
+        listed.add(tip.node);
+        pending++;
+        if (tip.seed) seedsPending++;
+        read(tip);
       };
       picked.forEach(ask);
     });
