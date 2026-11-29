@@ -152,7 +152,8 @@ describe('PlatformPrefetch', () => {
       });
     }) as typeof fetch;
 
-    const prefetch = new PlatformPrefetch({ quorumUrl: QUORUMS, fetch: mockFetch });
+    // A probe deadline past the test timeout: only the grace can end the wait.
+    const prefetch = new PlatformPrefetch({ quorumUrl: QUORUMS, fetch: mockFetch, deadlineMs: 60_000 });
     prefetch.start();
     // The prefetched epoch answer is served once the first node has answered, however slow the machine.
     const wrapped = prefetch.wrapFetch((async () => new Response('live')) as typeof fetch);
