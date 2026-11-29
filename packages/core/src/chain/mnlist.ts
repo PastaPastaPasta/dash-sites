@@ -92,7 +92,8 @@ export function asHead(value: unknown): ListHead {
   if (!isObject(value)) throw new ChainError('masternode list diff is not an object');
   for (const key of LIST_HEAD_KEYS) hex(value[key], key);
   if (!/^0{64}$/.test(value.baseBlockHash as string)) throw new ChainError('masternode list diff is not from genesis');
-  return value as unknown as ListHead;
+  const { baseBlockHash, blockHash, cbTxMerkleTree, cbTx } = value as unknown as ListHead;
+  return { baseBlockHash, blockHash, cbTxMerkleTree, cbTx };
 }
 
 /** Checks the shape of a diff before anything reads it. Only the fields this module uses are checked. */

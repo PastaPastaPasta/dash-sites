@@ -394,13 +394,17 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       try {
         if (!('mnList' in diff)) {
           const body = bodies.get(verifyHead(diff, header.merkleRoot).roots);
-          if (!body) return false;
+          if (!body) {
+            errors.push(`${tip.node}: no list with the roots of its head was proven`);
+            return false;
+          }
           lists.push({ node: tip.node, height, blockHash: diff.blockHash.toLowerCase(), ...body });
           return true;
         }
         const list = verifyDiff(diff, header.merkleRoot);
         const body = { quorums: list.quorums.filter((q) => q.llmqType === PLATFORM_LLMQ[options.network]), ...(list.nodes ? { nodes: list.nodes } : {}) };
-        bodies.set(list.roots, body);
+        // A list whose entries did not hash proves no nodes; one that did is not replaced by it.
+        if (!bodies.get(list.roots)?.nodes) bodies.set(list.roots, body);
         lists.push({ node: tip.node, height, blockHash: list.blockHash, ...body });
         return true;
       } catch (error) {
@@ -415,8 +419,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       let finished = false;
       let graceOver = false;
       let seedTimer: ReturnType<typeof setTimeout> | undefined;
-      /** Heads waiting for the list being read with their roots. */
-      const reading = new Map<string, { tip: Tip; head: ListHead }[]>();
+      /** Lists being read, by their roots: whether one has arrived, and the heads waiting for it. */
+      const reading = new Map<string, { arrived: boolean; waiting: { tip: Tip; head: ListHead }[] }>();
       const hedges: ReturnType<typeof setTimeout>[] = [];
       const finish = (): void => {
         if (finished) return;
@@ -471,35 +475,40 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
             return true;
           }
           if (bodies.has(roots) || reading.has(roots)) return false;
-          reading.set(roots, []);
+          reading.set(roots, { waiting: [], arrived: false });
           return true;
         };
         const settleRoots = (): void => {
-          if (roots === undefined || finished) return;
-          const waiting = reading.get(roots) ?? [];
+          const entry = roots === undefined ? undefined : reading.get(roots);
+          if (roots === undefined || !entry || finished) return;
           if (bodies.has(roots)) {
             reading.delete(roots);
-            for (const parked of waiting) arrive(parked.tip, () => check(parked.tip, parked.head));
-          } else {
-            const next = waiting.shift();
-            if (next) read(next.tip, roots);
-            else reading.delete(roots);
+            for (const parked of entry.waiting) arrive(parked.tip, () => check(parked.tip, parked.head));
+            return;
           }
+          const next = entry.waiting.shift();
+          if (!next) return void reading.delete(roots);
+          entry.arrived = false;
+          read(next.tip, roots);
         };
         dapi.masternodeListDiff(tip.node, roots === undefined ? { ...roundOptions, wantList } : roundOptions).then(
           (diff) => {
-            if ('mnList' in diff) return arrive(tip, () => check(tip, diff).finally(settleRoots));
+            if ('mnList' in diff) {
+              const entry = roots === undefined ? undefined : reading.get(roots);
+              if (entry) entry.arrived = true;
+              return arrive(tip, () => check(tip, diff).finally(settleRoots));
+            }
             const key = roots as string;
-            const waiting = reading.get(key);
-            if (!waiting) return bodies.has(key) ? arrive(tip, () => check(tip, diff)) : read(tip, key);
-            waiting.push({ tip, head: diff });
-            if (waiting.length === 1)
-              hedges.push(
-                setTimeout(() => {
-                  const next = finished ? undefined : reading.get(key)?.shift();
-                  if (next) read(next.tip, key);
-                }, LIST_HEDGE_MS),
-              );
+            const entry = reading.get(key);
+            if (entry) {
+              entry.waiting.push({ tip, head: diff });
+              if (entry.waiting.length === 1) hedge(key);
+            } else if (bodies.has(key)) arrive(tip, () => check(tip, diff));
+            else if (!finished) {
+              // The list it waited for failed before this head came back: it reads its own.
+              reading.set(key, { waiting: [], arrived: false });
+              read(tip, key);
+            }
           },
           (error: unknown) =>
             arrive(tip, async () => {
@@ -508,6 +517,18 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
               settleRoots();
               return false;
             }),
+        );
+      };
+      /** While the list with these roots is still arriving, one more waiting node reads its own every `LIST_HEDGE_MS`. */
+      const hedge = (key: string): void => {
+        hedges.push(
+          setTimeout(() => {
+            const entry = reading.get(key);
+            if (finished || !entry || entry.arrived) return;
+            const next = entry.waiting.shift();
+            if (next) read(next.tip, key);
+            if (entry.waiting.length > 0) hedge(key);
+          }, LIST_HEDGE_MS),
         );
       };
       const ask = (tip: Tip): void => {

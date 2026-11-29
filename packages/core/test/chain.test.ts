@@ -153,28 +153,35 @@ describe('wire formats', () => {
 
   describe('a masternode list streamed in parts', () => {
     const list = diff();
-    const cbor = encodeCbor(list);
-    const length = [cbor.length & 127 | 128, (cbor.length >> 7) & 127 | 128, cbor.length >> 14];
-    const message = Uint8Array.from([0x0a, ...length, ...cbor]);
-    const body = new Uint8Array(5 + message.length);
-    new DataView(body.buffer).setUint32(1, message.length);
-    body.set(message, 5);
-    /** A gRPC-web answer sent 4 KiB at a time; `sent` counts what the reader pulled. */
-    const stream = () => {
+    const answerWith = (value: unknown): Uint8Array => {
+      const cbor = encodeCbor(value);
+      const length = [(cbor.length & 127) | 128, ((cbor.length >> 7) & 127) | 128, cbor.length >> 14];
+      const message = Uint8Array.from([0x0a, ...length, ...cbor]);
+      const out = new Uint8Array(5 + message.length);
+      new DataView(out.buffer).setUint32(1, message.length);
+      out.set(message, 5);
+      return out;
+    };
+    const body = answerWith(list);
+    /** A gRPC-web answer sent in chunks of `sizes` (the last one repeats); `sent` counts what the reader pulled. */
+    const stream = (sizes: number[] = [4096], bytes = body) => {
       let sent = 0;
+      let chunk = 0;
       const fetch = (async () =>
         new Response(
           new ReadableStream<Uint8Array>({
             pull(controller) {
-              if (sent >= body.length) return controller.close();
-              controller.enqueue(body.slice(sent, sent + 4096));
-              sent += 4096;
+              if (sent >= bytes.length) return controller.close();
+              const size = sizes[Math.min(chunk++, sizes.length - 1)] as number;
+              controller.enqueue(bytes.slice(sent, sent + size));
+              sent += size;
             },
           }),
           { headers: { 'content-type': 'application/grpc-web+proto' } },
         )) as typeof globalThis.fetch;
       return { fetch, sent: () => sent };
     };
+    const unwanted = { wantList: () => false };
 
     it('stops after the head when the rest is not wanted', async () => {
       const { fetch, sent } = stream();
@@ -186,10 +193,24 @@ describe('wire formats', () => {
           return false;
         },
       });
-      expect(answer).toMatchObject(headOf(list));
+      expect(answer).toEqual(headOf(list));
       expect(seen).toBe(answer);
-      expect('mnList' in answer).toBe(false);
       expect(sent()).toBeLessThan(16384);
+    });
+
+    it('finds the head in large chunks and across a split length', async () => {
+      for (const sizes of [[70_000], [7, 1, 4096]]) {
+        const { fetch, sent } = stream(sizes);
+        expect(await masternodeListDiff('https://node', { fetch, ...unwanted })).toEqual(headOf(list));
+        expect(sent()).toBeLessThan(body.length);
+      }
+    });
+
+    it('reads a list whole when its head is not at its start, and refuses a malformed head', async () => {
+      const { mnList, ...rest } = list;
+      expect(await masternodeListDiff('https://node', { fetch: stream([4096], answerWith({ mnList, ...rest })).fetch, ...unwanted })).toEqual(list);
+      const notFromGenesis = answerWith({ ...list, baseBlockHash: '11'.repeat(32) });
+      await expect(masternodeListDiff('https://node', { fetch: stream([4096], notFromGenesis).fetch, ...unwanted })).rejects.toThrow(/not from genesis/);
     });
 
     it('reads the whole list when it is wanted, or no one asks', async () => {
@@ -358,6 +379,21 @@ describe('syncing from several nodes', () => {
         expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
       }
     });
+
+    it('does not read another list while the one that arrived waits for headers', async () => {
+      const reads: string[] = [];
+      const nodes: Record<string, FakeNode> = { a: {}, b: {}, c: {} };
+      const base = streaming(nodes, reads);
+      const slowHeaders: Dapi = {
+        ...base,
+        blockHeaders: async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 4000));
+          return base.blockHeaders(...args);
+        },
+      };
+      await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5 });
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
+    }, 20000);
 
     it('reads another node’s list when the one being read is slow', async () => {
       const reads: string[] = [];

@@ -69,7 +69,7 @@ function grpcError(headers: Headers | Map<string, string>, where: string): Chain
 
 /**
  * Messages of a gRPC-web response, in order, as they arrive. Throws on a gRPC error status.
- * `peek` sees the start of a message still arriving; if it returns true, the response is cancelled.
+ * `peek` sees the start (up to `PEEK_LIMIT` bytes) of a message still arriving; if it returns true, the response is cancelled.
  */
 async function* messages(response: Response, where: string, peek?: (partial: Uint8Array) => boolean): AsyncGenerator<Uint8Array> {
   if (!response.ok) throw new ChainError(`${where}: HTTP ${response.status}`);
@@ -84,7 +84,7 @@ async function* messages(response: Response, where: string, peek?: (partial: Uin
         const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(1);
         if (length > MAX_MESSAGE) throw new ChainError(`${where}: message too large`);
         if (buffer.length < 5 + length) {
-          if (peek && buffer.length <= PEEK_LIMIT && peek(buffer.subarray(5))) return;
+          if (peek?.(buffer.subarray(5, 5 + PEEK_LIMIT))) return;
           break;
         }
         const flag = buffer[0] as number;
@@ -180,10 +180,13 @@ export async function masternodeListDiff(node: string, options: ListOptions = {}
   const where = `${node} masternode list`;
   const { wantList } = options;
   let head: ListHead | undefined;
+  let peeking = wantList !== undefined;
   let stopped = false;
   const peek = (partial: Uint8Array): boolean => {
-    if (head || !wantList) return false;
+    if (!peeking || !wantList) return false;
     head = listHead(partial);
+    // A list whose head is not in its first bytes is read whole.
+    if (head || partial.length >= PEEK_LIMIT) peeking = false;
     stopped = head !== undefined && !wantList(head);
     return stopped;
   };
