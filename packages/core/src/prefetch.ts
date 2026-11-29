@@ -13,7 +13,8 @@ const GRPC_HEADERS = {
   'Content-Type': 'application/grpc-web+proto',
   'X-Grpc-Web': '1',
 };
-const CACHE_TTL_MS = 30_000;
+/** How long after it arrived a prefetched answer is still handed to the SDK. */
+export const CACHE_TTL_MS = 30_000;
 export const LIST_LIMIT_MS = 1500;
 const DOC_HEDGE_DELAY_MS = 180;
 const DOC_TIMEOUT_MS = 3500;

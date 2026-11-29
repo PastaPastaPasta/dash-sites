@@ -2,7 +2,7 @@
 import { cdnSource, httpsFetcher, loadManifest, normalizeLabel, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
 import { SEEDS, shuffle } from '@dash-sites/core/chain';
 import { EvoReader } from '@dash-sites/core/evo';
-import { PlatformPrefetch } from '@dash-sites/core/prefetch';
+import { CACHE_TTL_MS, PlatformPrefetch } from '@dash-sites/core/prefetch';
 import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
 import { ChainKeeper } from './chain.js';
 import { raceRouter, respondingNodes, type Race } from './nodes.js';
@@ -18,8 +18,6 @@ const NODES = 16;
 /** Nodes raced with the chain proof, and how many of those that answer the SDK is given. */
 const RACED = 10;
 const KEEP = 6;
-/** How long a prefetched answer can be handed to the SDK. */
-const PREFETCH_LIFE_MS = 30_000;
 const NODE_GRACE_MS = 400;
 const MIN_RACED = 2;
 
@@ -64,7 +62,8 @@ class NetworkService {
   /**
    * Starts the node race and the read of `label` from untrusted nodes while the chain is proven. The
    * SDK, once it has the proven keys, gets their answers as responses to its own requests and checks
-   * their proofs like any other, so nothing they hold is used unverified.
+   * their proofs like any other, so nothing they hold is used unverified. Before the first proof the
+   * nodes raced are the bundled seeds: they only have to answer, as any node the SDK asks.
    */
   private startPrefetch(label: string): PlatformPrefetch {
     const config = readerConfig(this.network);
@@ -80,7 +79,7 @@ class NetworkService {
     this.prefetch = entry;
     setTimeout(() => {
       if (this.prefetch === entry) this.prefetch = undefined;
-    }, PREFETCH_LIFE_MS);
+    }, CACHE_TTL_MS);
     prefetch.start();
     return prefetch;
   }
@@ -101,7 +100,7 @@ class NetworkService {
         return this.keeper.refresh();
       };
       progress('Finding Dash Platform nodes that answer');
-      const raced = await prefetch.takeAddresses(NODE_GRACE_MS, MIN_RACED);
+      const raced = await prefetch.takeAddresses(NODE_GRACE_MS, KEEP);
       const addresses = raced && raced.length >= MIN_RACED ? raced : await respondingNodes(snapshot.nodes, NODES);
       return EvoReader.connect(readerConfig(this.network), { addresses, quorums });
     })();
