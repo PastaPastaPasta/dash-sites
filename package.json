@@ -25,6 +25,7 @@
     "e2e:extension-static": "node e2e/extension-static.mjs",
     "e2e:resolve": "node e2e/resolve.mjs",
     "chain:checkpoint": "node scripts/chain-checkpoint.mjs",
+    "e2e:extension-cold": "node e2e/extension-cold.mjs packages/extension/build/chrome",
     "e2e:extension-errors": "node e2e/extension-errors.mjs packages/extension/build/chrome"
   },
   "devDependencies": {

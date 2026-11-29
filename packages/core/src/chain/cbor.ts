@@ -4,13 +4,15 @@ const MAX_DEPTH = 16;
 /** Bytes of the argument that follows an initial byte with additional info 24 to 27. */
 const ARGUMENT_SIZE: Record<number, number> = { 24: 1, 25: 2, 26: 4, 27: 8 };
 
-/** Decodes the CBOR DAPI wraps Core's JSON answers in: maps, arrays, strings, numbers, booleans, null. */
-export function decodeCbor(bytes: Uint8Array): unknown {
+/** The input ends inside an item: the rest has not arrived yet, or never will. */
+class Truncated extends ChainError {}
+
+function decoder(bytes: Uint8Array) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const text = new TextDecoder('utf-8', { fatal: true });
   let offset = 0;
   const need = (n: number): void => {
-    if (offset + n > bytes.length) throw new ChainError('truncated CBOR');
+    if (offset + n > bytes.length) throw new Truncated('truncated CBOR');
   };
   const argument = (info: number): number => {
     if (info < 24) return info;
@@ -78,13 +80,13 @@ export function decodeCbor(bytes: Uint8Array): unknown {
         return major === 2 ? slice : text.decode(slice);
       }
       case 4: {
-        if (value > bytes.length - offset) throw new ChainError('CBOR array longer than its input');
+        if (value > bytes.length - offset) throw new Truncated('CBOR array longer than its input');
         const out: unknown[] = [];
         for (let i = 0; i < value; i++) out.push(item(depth + 1));
         return out;
       }
       case 5: {
-        if (value > bytes.length - offset) throw new ChainError('CBOR map longer than its input');
+        if (value > bytes.length - offset) throw new Truncated('CBOR map longer than its input');
         const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
         for (let i = 0; i < value; i++) {
           const key = item(depth + 1);
@@ -97,7 +99,41 @@ export function decodeCbor(bytes: Uint8Array): unknown {
         throw new ChainError('unsupported CBOR tag');
     }
   };
-  const result = item(0);
-  if (offset !== bytes.length) throw new ChainError('trailing bytes after CBOR');
+  /** The entries of a top-level map, in order, until `wanted` are all read. */
+  const mapHead = (wanted: readonly string[]): Record<string, unknown> => {
+    need(1);
+    const initial = bytes[offset++] as number;
+    if (initial >> 5 !== 5) throw new ChainError('CBOR is not a map');
+    const count = argument(initial & 31);
+    const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (let i = 0; i < count && !wanted.every((key) => key in out); i++) {
+      const key = item(1);
+      if (typeof key !== 'string') throw new ChainError('CBOR map key is not a string');
+      out[key] = item(1);
+    }
+    return out;
+  };
+  return { item, mapHead, done: () => offset === bytes.length };
+}
+
+/** Decodes the CBOR DAPI wraps Core's JSON answers in: maps, arrays, strings, numbers, booleans, null. */
+export function decodeCbor(bytes: Uint8Array): unknown {
+  const reader = decoder(bytes);
+  const result = reader.item(0);
+  if (!reader.done()) throw new ChainError('trailing bytes after CBOR');
   return result;
+}
+
+/**
+ * The leading entries of a CBOR map, read from the start of it, up to the last of `wanted`.
+ * Undefined if the input ends before they have all been read.
+ */
+export function decodeCborMapHead(prefix: Uint8Array, wanted: readonly string[]): Record<string, unknown> | undefined {
+  try {
+    const head = decoder(prefix).mapHead(wanted);
+    return wanted.every((key) => key in head) ? head : undefined;
+  } catch (error) {
+    if (error instanceof Truncated) return undefined;
+    throw error;
+  }
 }

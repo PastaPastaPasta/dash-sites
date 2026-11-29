@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { fromHex } from '../src/bytes.js';
-import { decodeCbor } from '../src/chain/cbor.js';
-import { fields } from '../src/chain/dapi.js';
+import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
+import { fields, masternodeListDiff } from '../src/chain/dapi.js';
 import { bitsFromTarget, extend, parseHeader, stateFromHeaders, targetFromBits, type ChainNetwork } from '../src/chain/header.js';
-import { asDiff, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, type MnListDiff } from '../src/chain/mnlist.js';
+import { asDiff, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
 import { agreed, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
 import { toDisplay } from '../src/chain/wire.js';
@@ -16,6 +16,27 @@ const headers = (network: ChainNetwork): { height: number; raws: Uint8Array[] } 
   return { height: json.height, raws: json.headers.map(fromHex) };
 };
 const diff = (): MnListDiff => asDiff(JSON.parse(gunzipSync(fixture('testnet-diff.json.gz')).toString()));
+const headOf = (list: MnListDiff): ListHead => ({ baseBlockHash: list.baseBlockHash, blockHash: list.blockHash, cbTxMerkleTree: list.cbTxMerkleTree, cbTx: list.cbTx });
+
+/** CBOR for the JSON values DAPI wraps, in key order. */
+function encodeCbor(value: unknown): number[] {
+  const head = (major: number, n: number): number[] => {
+    if (n < 24) return [(major << 5) | n];
+    if (n < 256) return [(major << 5) | 24, n];
+    if (n < 65536) return [(major << 5) | 25, n >> 8, n & 255];
+    return [(major << 5) | 26, (n >>> 24) & 255, (n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  if (value === null) return [0xf6];
+  if (typeof value === 'boolean') return [value ? 0xf5 : 0xf4];
+  if (typeof value === 'number') return value >= 0 ? head(0, value) : head(1, -1 - value);
+  if (typeof value === 'string') {
+    const bytes = [...Buffer.from(value)];
+    return [...head(3, bytes.length), ...bytes];
+  }
+  if (Array.isArray(value)) return [...head(4, value.length), ...value.flatMap(encodeCbor)];
+  const entries = Object.entries(value as Record<string, unknown>);
+  return [...head(5, entries.length), ...entries.flatMap(([key, item]) => [...encodeCbor(key), ...encodeCbor(item)])];
+}
 // Header times are checked against the clock; the fixtures are from November 2026.
 const NOW = 1_800_000_000;
 
@@ -98,6 +119,11 @@ describe('masternode list', () => {
     expect(verifyDiff(legacy, block.merkleRoot).nodes).toBeUndefined();
   });
 
+  it('proves a head alone into the block, with the roots of the whole list', () => {
+    expect(verifyHead(headOf(diff()), block.merkleRoot).roots).toBe(verifyDiff(diff(), block.merkleRoot).roots);
+    expect(() => verifyHead(headOf(diff()), parseHeader(raws[raws.length - 2] as Uint8Array).merkleRoot)).toThrow(/not in the block/);
+  });
+
   it('parses IPv6 addresses', () => {
     expect(Array.from(ipv6('2001:db8::1') ?? [])).toEqual([0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     expect(ipv6('::')).toEqual(new Uint8Array(16));
@@ -113,6 +139,65 @@ describe('wire formats', () => {
     expect(() => decodeCbor(Uint8Array.from([0x82, 0x01]))).toThrow(/longer than its input|truncated/);
     expect(() => decodeCbor(Uint8Array.from([0x63, 0x61]))).toThrow(/truncated/);
     expect(() => decodeCbor(Uint8Array.from([0x01, 0x02]))).toThrow(/trailing/);
+  });
+
+  it('reads the head of a CBOR map before the rest has arrived', () => {
+    const bytes = Uint8Array.from(encodeCbor({ a: 1, b: 'two', c: [1, 2, 3] }));
+    expect(decodeCborMapHead(bytes, ['a', 'b'])).toEqual({ a: 1, b: 'two' });
+    expect(decodeCborMapHead(bytes.subarray(0, 10), ['a', 'b'])).toEqual({ a: 1, b: 'two' });
+    expect(decodeCborMapHead(bytes.subarray(0, 9), ['a', 'b'])).toBeUndefined();
+    expect(decodeCborMapHead(bytes.subarray(0, 14), ['a', 'b', 'c'])).toBeUndefined();
+    expect(decodeCborMapHead(bytes, ['d'])).toBeUndefined();
+    expect(() => decodeCborMapHead(Uint8Array.from([0x82, 0x01, 0x02]), ['a'])).toThrow(/not a map/);
+  });
+
+  describe('a masternode list streamed in parts', () => {
+    const list = diff();
+    const cbor = encodeCbor(list);
+    const length = [cbor.length & 127 | 128, (cbor.length >> 7) & 127 | 128, cbor.length >> 14];
+    const message = Uint8Array.from([0x0a, ...length, ...cbor]);
+    const body = new Uint8Array(5 + message.length);
+    new DataView(body.buffer).setUint32(1, message.length);
+    body.set(message, 5);
+    /** A gRPC-web answer sent 4 KiB at a time; `sent` counts what the reader pulled. */
+    const stream = () => {
+      let sent = 0;
+      const fetch = (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent >= body.length) return controller.close();
+              controller.enqueue(body.slice(sent, sent + 4096));
+              sent += 4096;
+            },
+          }),
+          { headers: { 'content-type': 'application/grpc-web+proto' } },
+        )) as typeof globalThis.fetch;
+      return { fetch, sent: () => sent };
+    };
+
+    it('stops after the head when the rest is not wanted', async () => {
+      const { fetch, sent } = stream();
+      let seen: ListHead | undefined;
+      const answer = await masternodeListDiff('https://node', {
+        fetch,
+        wantList: (head) => {
+          seen = head;
+          return false;
+        },
+      });
+      expect(answer).toMatchObject(headOf(list));
+      expect(seen).toBe(answer);
+      expect('mnList' in answer).toBe(false);
+      expect(sent()).toBeLessThan(16384);
+    });
+
+    it('reads the whole list when it is wanted, or no one asks', async () => {
+      const wanted = stream();
+      expect(await masternodeListDiff('https://node', { fetch: wanted.fetch, wantList: () => true })).toEqual(list);
+      expect(wanted.sent()).toBeGreaterThanOrEqual(body.length);
+      expect(await masternodeListDiff('https://node', { fetch: stream().fetch })).toEqual(list);
+    });
   });
 
   it('reads protobuf fields', () => {
@@ -183,6 +268,30 @@ describe('syncing from several nodes', () => {
     hangs?: boolean;
     /** Never answers a tip request until it is cancelled. */
     silent?: boolean;
+    /** What happens after the head of its list, when the rest is wanted. */
+    body?: 'fails' | 'hangs';
+  }
+  const cancelled = (signal?: AbortSignal): Promise<never> => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
+  /** Nodes that send a list's head first, as a real stream does, and log each read whole as `node:list` and each stopped after the head as `node:head`. */
+  function streaming(nodes: Record<string, FakeNode>, reads: string[]): Dapi {
+    const base = dapi(nodes);
+    return {
+      ...base,
+      masternodeListDiff: async (address, options) => {
+        const node = nodes[address] ?? {};
+        if (node.hangs) return cancelled(options?.signal);
+        const list = (node.diff ?? diff)();
+        if (options?.wantList && !options.wantList(headOf(list))) {
+          reads.push(`${address}:head`);
+          return headOf(list);
+        }
+        reads.push(`${address}:list`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        if (node.body === 'fails') throw new Error('connection reset');
+        if (node.body === 'hangs') return cancelled(options?.signal);
+        return list;
+      },
+    };
   }
   function dapi(nodes: Record<string, FakeNode>): Dapi {
     const node = (address: string): FakeNode => nodes[address] ?? {};
@@ -212,6 +321,52 @@ describe('syncing from several nodes', () => {
     expect(snapshot.chain.height).toBe(tip - STORED_DEPTH);
     expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
     expect(snapshot.nodes.length).toBeGreaterThan(10);
+  });
+
+  describe('reading each list once', () => {
+    const run = (nodes: Record<string, FakeNode>, reads: string[]) =>
+      syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: streaming(nodes, reads), random: () => 0.5 });
+
+    it('reads one list and proves the others by their heads, with the same result', async () => {
+      const reads: string[] = [];
+      const snapshot = await run({ a: {}, b: {}, c: {} }, reads);
+      expect(reads.filter((read) => read.endsWith(':list'))).toHaveLength(1);
+      expect(reads.filter((read) => read.endsWith(':head'))).toHaveLength(2);
+      const whole = await sync({ a: {}, b: {}, c: {} });
+      expect(snapshot.quorums).toEqual(whole.quorums);
+      expect(snapshot.nodes).toEqual(whole.nodes);
+    });
+
+    it('does not count a head whose coinbase is not in the block', async () => {
+      const elsewhere = (): MnListDiff => ({ ...diff(), cbTxMerkleTree: diff().cbTxMerkleTree.replace(/^(.{20})../, '$1ff') });
+      const reads: string[] = [];
+      await expect(run({ a: {}, b: { diff: elsewhere } }, reads)).rejects.toThrow(/1 of the 2 masternode lists/);
+      expect(reads).toEqual(['a:list', 'b:head']);
+    });
+
+    it('reads another node’s list when the one being read fails or does not check out', async () => {
+      const tampered = (): MnListDiff => {
+        const changed = diff();
+        changed.newQuorums.pop();
+        return changed;
+      };
+      for (const reader of [{ body: 'fails' as const }, { diff: tampered }]) {
+        const reads: string[] = [];
+        const snapshot = await run({ a: reader, b: {}, c: {} }, reads);
+        expect(reads.slice(0, 3)).toEqual(['a:list', 'b:head', 'c:head']);
+        expect(reads.filter((read) => read.endsWith(':list'))).toHaveLength(2);
+        expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      }
+    });
+
+    it('reads another node’s list when the one being read is slow', async () => {
+      const reads: string[] = [];
+      const started = Date.now();
+      const snapshot = await run({ a: { body: 'hangs' }, b: {}, c: {} }, reads);
+      expect(reads.filter((read) => read.endsWith(':list'))).toEqual(['a:list', 'b:list']);
+      expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      expect(Date.now() - started).toBeLessThan(10000);
+    }, 20000);
   });
 
   it('needs a second node whose list checks out', async () => {

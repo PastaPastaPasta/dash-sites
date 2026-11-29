@@ -93,6 +93,14 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   trust model below lists). Quorums proven by earlier syncs are kept as
   "previous" quorums, so responses signed by a quorum that just rotated out
   still verify.
+- **Each list is read once.** A list starts with its coinbase and the coinbase's
+  merkle branch, about 1.4 KB of the 1.36 MB. The first node whose list heads a
+  set of roots sends the rest; the others stop after the head. Each of their
+  heads still has to prove its coinbase into a block of the verified chain, and
+  it counts as a list once a list with the same roots is proven in full, since
+  the same roots mean the same quorums and entries. If the list being read
+  fails or does not check out, or is not done 2.5 s after a head waits on it,
+  a waiting node sends its whole list.
 - **Into the SDK.** evo-sdk 5.1.0 in trusted mode is pointed at
   `https://quorums.dash-sites.invalid`. A `fetch` hook (`withLocalQuorums`)
   answers `/quorums` and `/previous` from the proven list, so that request
@@ -109,8 +117,9 @@ The background worker does all of this once, for every tab:
   10 minutes old, and when the SDK meets a quorum it has no key for (at most
   every 30 s). A sync already running is joined, not repeated. Each sync starts
   from the stored chain and checks only the new headers; DAPI serves the
-  masternode list only as a diff from genesis, so two lists of about 1.3 MB are
-  read each time.
+  masternode list only as a diff from genesis, so a list of about 1.36 MB is
+  read each time, and only the heads of the others (more when nodes sit at
+  blocks whose roots differ).
 - **One SDK**, with the verifier compiled once, connected to nodes of the proven
   list that answered a probe within 2.5 s (probed again if all of them fail).
 - **Nothing runs for ordinary browsing.** The worker proves the chain only when

@@ -65,6 +65,8 @@ export interface VerifiedMnList {
   blockHash: string;
   /** Core height the coinbase states. */
   height: number;
+  /** The roots its coinbase commits to, from {@link listRoots}. */
+  roots: string;
   quorums: VerifiedQuorum[];
   /** HTTPS endpoints of valid evonodes. Undefined if an entry has a form this version cannot hash, so the list is not proven. */
   nodes?: NodeAddress[];
@@ -81,12 +83,24 @@ const sizedHex = (value: unknown, length: number, what: string, error = `${what}
   return bytes;
 };
 
+/** The fields a diff starts with: enough to prove its coinbase, and with it the roots of the whole list. */
+export const LIST_HEAD_KEYS = ['baseBlockHash', 'blockHash', 'cbTxMerkleTree', 'cbTx'] as const;
+export type ListHead = Pick<MnListDiff, (typeof LIST_HEAD_KEYS)[number]>;
+
+/** Checks the shape of a diff's head before anything reads it. */
+export function asHead(value: unknown): ListHead {
+  if (!isObject(value)) throw new ChainError('masternode list diff is not an object');
+  for (const key of LIST_HEAD_KEYS) hex(value[key], key);
+  if (!/^0{64}$/.test(value.baseBlockHash as string)) throw new ChainError('masternode list diff is not from genesis');
+  return value as unknown as ListHead;
+}
+
 /** Checks the shape of a diff before anything reads it. Only the fields this module uses are checked. */
 export function asDiff(value: unknown): MnListDiff {
-  if (!isObject(value)) throw new ChainError('masternode list diff is not an object');
-  for (const key of ['baseBlockHash', 'blockHash', 'cbTxMerkleTree', 'cbTx', 'merkleRootMNList', 'merkleRootQuorums']) hex(value[key], key);
-  if (!Array.isArray(value.mnList) || !Array.isArray(value.newQuorums)) throw new ChainError('masternode list diff has no lists');
-  if (!/^0{64}$/.test(value.baseBlockHash as string)) throw new ChainError('masternode list diff is not from genesis');
+  asHead(value);
+  const diff = value as Record<string, unknown>;
+  for (const key of ['merkleRootMNList', 'merkleRootQuorums']) hex(diff[key], key);
+  if (!Array.isArray(diff.mnList) || !Array.isArray(diff.newQuorums)) throw new ChainError('masternode list diff has no lists');
   return value as unknown as MnListDiff;
 }
 
@@ -323,6 +337,19 @@ function mnListRoot(entries: MnListEntry[]): Uint8Array | undefined {
   }
 }
 
+/** Both roots a coinbase commits to, as one key: two lists with the same key hold the same quorums and entries. */
+export const listRoots = (coinbase: Pick<Coinbase, 'merkleRootMNList' | 'merkleRootQuorums'>): string => `${toDisplay(coinbase.merkleRootMNList)}:${toDisplay(coinbase.merkleRootQuorums)}`;
+
+/**
+ * Proves a diff's coinbase into a block's merkle root, and returns the roots it commits to. A list
+ * whose head proves the same roots as a list verified in full holds the same quorums and entries.
+ */
+export function verifyHead(head: ListHead, headerMerkleRoot: Uint8Array): { height: number; roots: string } {
+  const coinbase = parseCoinbase(fromHex(hex(head.cbTx, 'cbTx')));
+  if (!equalBytes(partialMerkleRoot(fromHex(head.cbTxMerkleTree), coinbase.txid), headerMerkleRoot)) throw new ChainError('the coinbase is not in the block');
+  return { height: coinbase.height, roots: listRoots(coinbase) };
+}
+
 /**
  * Verifies a full masternode list diff against a block's merkle root: the coinbase must be the
  * block's first transaction, and the quorum list must hash to the root the coinbase commits to.
@@ -332,7 +359,7 @@ function mnListRoot(entries: MnListEntry[]): Uint8Array | undefined {
  */
 export function verifyDiff(diff: MnListDiff, headerMerkleRoot: Uint8Array): VerifiedMnList {
   const coinbase = parseCoinbase(fromHex(hex(diff.cbTx, 'cbTx')));
-  if (!equalBytes(partialMerkleRoot(fromHex(diff.cbTxMerkleTree), coinbase.txid), headerMerkleRoot)) throw new ChainError('the coinbase is not in the block');
+  verifyHead(diff, headerMerkleRoot);
   if (toDisplay(coinbase.merkleRootQuorums) !== diff.merkleRootQuorums.toLowerCase()) throw new ChainError('the diff states another quorum root than its coinbase');
   const commitments = diff.newQuorums.map((q) => sha256d(serializeCommitment(q))).sort(compareBytes);
   if (!equalBytes(merkleRoot(commitments), coinbase.merkleRootQuorums)) throw new ChainError('the quorum list does not match the root in the coinbase');
@@ -341,5 +368,5 @@ export function verifyDiff(diff: MnListDiff, headerMerkleRoot: Uint8Array): Veri
   const entries = [...diff.mnList];
   const listRoot = mnListRoot(entries);
   const nodes = listRoot && equalBytes(listRoot, coinbase.merkleRootMNList) ? nodeAddresses(entries) : undefined;
-  return { blockHash: diff.blockHash.toLowerCase(), height: coinbase.height, quorums, ...(nodes ? { nodes } : {}) };
+  return { blockHash: diff.blockHash.toLowerCase(), height: coinbase.height, roots: listRoots(coinbase), quorums, ...(nodes ? { nodes } : {}) };
 }
