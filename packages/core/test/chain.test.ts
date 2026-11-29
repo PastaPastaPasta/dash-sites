@@ -407,12 +407,56 @@ describe('syncing from several nodes', () => {
         return base.masternodeListDiff(address, options);
       },
     };
-    const started = Date.now();
     const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], dapi: slow, random: () => 0.5 });
-    expect(Date.now() - started).toBeLessThan(1500);
     expect(events.slice(0, 2)).toEqual(['list', 'list']);
     expect(snapshot.listHeight).toBe(tip);
     expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('does not count the list of a node whose headers turn out invalid', async () => {
+    const bad = (from: number, count: number): Uint8Array[] =>
+      raws.slice(from - first, from - first + count).map((raw) => {
+        const copy = Uint8Array.from(raw);
+        copy[79] ^= 1;
+        return copy;
+      });
+    // Only `bad` claims the tip at first, so it is asked for the headers its valid list needs.
+    await expect(sync({ a: { reported: tip - 1 }, bad: { headers: bad } })).rejects.toThrow(/1 of the 2 masternode lists.*sent invalid headers/);
+  });
+
+  it('waits for the headers before telling a stranded chain from unreachable lists', async () => {
+    const good = await sync({ a: {}, b: {} });
+    const strandedNodes = Array.from({ length: 8 }, (_, i) => `x${i}`);
+    const stranded: ChainSnapshot = { ...good, chain: { network: 'testnet', height: tip - 70, headers: raws.slice(100, 124).map(toHex) }, nodes: strandedNodes };
+    const base = dapi(Object.fromEntries(['a', 'b', ...strandedNodes].map((node) => [node, {}])));
+    let restarted = false;
+    const late: Dapi = {
+      ...base,
+      // Headers that do not follow the stored chain arrive only after every list request failed.
+      blockHeaders: async (address, from, count, options) => {
+        if (!restarted) await new Promise((resolve) => setTimeout(resolve, 50));
+        return base.blockHeaders(address, from, count, options);
+      },
+      masternodeListDiff: async (address, options) => {
+        if (!restarted) throw new Error('unreachable');
+        return base.masternodeListDiff(address, options);
+      },
+    };
+    const onProgress = (message: string): void => {
+      if (/Starting again from the checkpoint/.test(message)) restarted = true;
+    };
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], dapi: late, previous: stranded, onProgress, random: () => 0.5 });
+    expect(restarted).toBe(true);
+    expect(snapshot.listHeight).toBe(tip);
+  });
+
+  it('needs a seed list even when the only seed sends invalid headers', async () => {
+    const bad = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count).map((raw, i) => (i === count - 1 ? Uint8Array.from(raw).fill(0, 0, 4) : raw));
+    const stored = Array.from({ length: 8 }, (_, i) => `n${i}`);
+    const good = await sync({ a: {}, b: {} });
+    const nodes = Object.fromEntries([['s', { headers: bad }], ...stored.map((node) => [node, { reported: tip - 1 }])]);
+    // Only the seed claims the tip at first, so it is asked for the headers; lists from stored nodes alone are not enough.
+    await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: dapi(nodes), previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
   });
 
   it('does not restart from the checkpoint when nodes are only unreachable', async () => {

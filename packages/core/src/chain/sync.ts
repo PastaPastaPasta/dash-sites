@@ -288,7 +288,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   };
   /** Extensions run one at a time, in the order asked: lists are fetched while the headers stream. */
   let extending = Promise.resolve();
-  const extendInTurn = (target: number): Promise<void> => (extending = extending.then(() => extendTo(target)));
+  const extendInTurn = (target: number): Promise<void> => (extending = extending.catch(() => undefined).then(() => extendTo(target)));
 
   const seedListed = (): boolean => lists.some((list) => seeds.has(list.node));
   let cancelled: NodeAddress[] = [];
