@@ -118,8 +118,12 @@ The background worker does all of this once, for every tab:
   every 30 s). A sync already running is joined, not repeated. Each sync starts
   from the stored chain and checks only the new headers; DAPI serves the
   masternode list only as a diff from genesis, so a list of about 1.36 MB is
-  read each time, and only the heads of the others (more when nodes sit at
-  blocks whose roots differ).
+  read whenever the roots changed, and only the heads of the others (more when
+  nodes sit at blocks whose roots differ). The quorums and nodes of the last
+  few lists read in full are stored with their roots, so a sync whose heads
+  prove roots seen before reads no list in full. Roots change when a quorum
+  is mined or a masternode entry changes, so a refresh soon after reads only
+  the heads: for example 32–48 KB, instead of 1.4 MB, in syncs 90 s apart.
 - **One SDK**, with the verifier compiled once, connected to nodes of the proven
   list that answered a probe within 2.5 s (probed again if all of them fail).
 - **Nothing runs for ordinary browsing.** The worker proves the chain only when

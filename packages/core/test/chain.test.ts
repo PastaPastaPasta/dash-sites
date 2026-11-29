@@ -425,6 +425,40 @@ describe('syncing from several nodes', () => {
       expect(snapshot.nodes).toEqual(['a', 'b', 'c']);
     });
 
+    it('proves a later sync’s lists by their heads alone when their roots were proven before', async () => {
+      const reads: string[] = [];
+      const first = await run({ a: {}, b: {}, c: {} }, reads);
+      expect(first.bodies).toHaveLength(1);
+      reads.length = 0;
+      const nodes: Record<string, FakeNode> = { a: {}, b: {}, c: {} };
+      const again = await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: streaming(nodes, reads), previous: first, random: () => 0.5 });
+      expect(reads).toHaveLength(3);
+      expect(reads.every((read) => read.endsWith(':head'))).toBe(true);
+      expect(again.quorums).toEqual(first.quorums);
+      expect(again.nodes).toEqual(first.nodes);
+      const resync = async (bodies: unknown): Promise<ChainSnapshot> => {
+        reads.length = 0;
+        return syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: streaming(nodes, reads), previous: { ...first, bodies } as ChainSnapshot, random: () => 0.5 });
+      };
+      const body = first.bodies?.[0] as NonNullable<ChainSnapshot['bodies']>[number];
+      // A stored body is used only for the roots a head proves, and only in the format this build writes.
+      for (const stored of [[{ ...body, roots: 'ff:ff', quorums: [] }], [{ ...body, format: 0 }], [{ roots: body.roots }], [{ ...body, quorums: [null] }], [{ ...body, nodes: [1] }], [null], 'garbage', undefined]) {
+        const snapshot = await resync(stored);
+        expect(reads.filter((read) => read.endsWith(':list'))).toEqual(['a:list']);
+        expect(snapshot.quorums).toEqual(first.quorums);
+      }
+    });
+
+    it('keeps the bodies used last', async () => {
+      const reads: string[] = [];
+      const first = await run({ a: {}, b: {}, c: {} }, reads);
+      const used = first.bodies?.[0] as NonNullable<ChainSnapshot['bodies']>[number];
+      const others = ['1', '2', '3', '4'].map((n) => ({ ...used, roots: `${n}:${n}` }));
+      const nodes: Record<string, FakeNode> = { a: {}, b: {}, c: {} };
+      const again = await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: streaming(nodes, reads), previous: { ...first, bodies: [used, ...others] }, random: () => 0.5 });
+      expect(again.bodies?.map((b) => b.roots)).toEqual(['2:2', '3:3', '4:4', used.roots]);
+    });
+
     it('does not count a head whose coinbase is not in the block', async () => {
       const elsewhere = (): MnListDiff => ({ ...diff(), cbTxMerkleTree: diff().cbTxMerkleTree.replace(/^(.{20})../, '$1ff') });
       const reads: string[] = [];
