@@ -42,7 +42,8 @@ for (const network of networks) {
     chain.stateFromHeaders(network, height, first);
   }
   const snapshot = await chain.syncChain({ network, checkpoint, seeds: nodes, onProgress: (m) => console.error(`${network}: ${m}`) });
-  // Step back DEPTH blocks from the verified tip by re-verifying the last stretch from the old checkpoint's chain.
+  // Step back DEPTH blocks from the stored chain (itself STORED_DEPTH below the verified tip), re-verifying
+  // every header from the old checkpoint; the header there must be the one in the synced window.
   const tip = snapshot.chain.height;
   const target = tip - DEPTH;
   if (target > checkpoint.height) {
@@ -56,7 +57,7 @@ for (const network of networks) {
         }
         // The chain the lists were proven on, not just any chain with valid work.
         const serialized = chain.serializeState(state);
-        if (snapshot.chain.height === target && serialized.headers.at(-1) !== snapshot.chain.headers.at(-1)) throw new Error(`its header at ${target} is not the synced chain's`);
+        if (serialized.headers.at(-1) !== snapshot.chain.headers.at(-1 - DEPTH)) throw new Error(`its header at ${target} is not the synced chain's`);
         verified = serialized;
         break;
       } catch (error) {
