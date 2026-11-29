@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.js';
 import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
 import { fields, masternodeListDiff } from '../src/chain/dapi.js';
@@ -393,6 +393,30 @@ describe('syncing from several nodes', () => {
       };
       await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5 });
       expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
+    }, 20000);
+
+    it('keeps reading others’ lists while the one read after a failure is slow', async () => {
+      const tampered = (): MnListDiff => {
+        const changed = diff();
+        changed.newQuorums.pop();
+        return changed;
+      };
+      const reads: string[] = [];
+      const nodes: Record<string, FakeNode> = { a: { diff: tampered }, b: { body: 'hangs' }, c: {} };
+      const base = streaming(nodes, reads);
+      const slowHeaders: Dapi = {
+        ...base,
+        blockHeaders: async (...args) => {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          return base.blockHeaders(...args);
+        },
+      };
+      // Only c's list checks out, so the round waits on b until its request times out; it is cancelled here.
+      const cancel = new AbortController();
+      const syncing = syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal });
+      await vi.waitFor(() => expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list', 'c:list']), { timeout: 15000, interval: 100 });
+      cancel.abort();
+      await expect(syncing).rejects.toThrow();
     }, 20000);
 
     it('reads another node’s list when the one being read is slow', async () => {

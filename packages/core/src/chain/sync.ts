@@ -490,6 +490,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
           if (!next) return void reading.delete(roots);
           entry.arrived = false;
           read(next.tip, roots);
+          if (entry.waiting.length > 0) hedge(roots);
         };
         dapi.masternodeListDiff(tip.node, roots === undefined ? { ...roundOptions, wantList } : roundOptions).then(
           (diff) => {
