@@ -1,9 +1,10 @@
 // Refreshes the chain checkpoints and seed nodes the extension starts from.
-//   npm run build -w @dash-sites/core && node scripts/chain-checkpoint.mjs [mainnet|testnet ...]
+//   npm run build -w @dash-sites/core && node scripts/chain-checkpoint.mjs [--extend-only] [mainnet|testnet ...]
 //
 // With a checkpoint already in the file, the new one is reached by verifying every header from the
 // old one, so a release can only move a checkpoint along the chain the previous release trusted.
-// Without one (first run), the 24 headers are taken from three nodes that must agree byte for byte.
+// Without one (first run), the 24 headers are taken from three nodes that must agree byte for byte;
+// `--extend-only`, as the release workflow runs it, refuses that and only moves an existing one.
 // Seeds are evonode HTTPS endpoints from a masternode list proven at the new tip.
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -16,7 +17,10 @@ const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'co
 const current = await import(`${file.replace(/\.ts$/, '.js').replace('/src/', '/dist/')}?${Date.now()}`).catch(() => ({ CHECKPOINTS: {}, SEEDS: {} }));
 // Bootstrap nodes for a network with no seeds yet; replace with any reachable evonodes.
 const BOOT = { mainnet: ['https://37.60.244.87:443', 'https://216.238.75.46:443'], testnet: ['https://85.209.243.14:1443'] };
-const networks = process.argv.slice(2).length ? process.argv.slice(2) : ['mainnet', 'testnet'];
+const args = process.argv.slice(2);
+const extendOnly = args.includes('--extend-only');
+const named = args.filter((arg) => !arg.startsWith('--'));
+const networks = named.length ? named : ['mainnet', 'testnet'];
 const toHex = (bytes) => Buffer.from(bytes).toString('hex');
 const fromHex = (hex) => Uint8Array.from(Buffer.from(hex, 'hex'));
 
@@ -26,6 +30,7 @@ for (const network of networks) {
   const nodes = seeds[network]?.length ? seeds[network] : BOOT[network];
   let checkpoint = checkpoints[network];
   if (!checkpoint) {
+    if (extendOnly) throw new Error(`${network}: no checkpoint to extend`);
     const answers = await Promise.allSettled(nodes.slice(0, 6).map(async (node) => ({ node, height: await chain.bestBlockHeight(node) })));
     const tips = answers.flatMap((a) => (a.status === 'fulfilled' ? [a.value] : []));
     const height = Math.min(...tips.map((t) => t.height)) - DEPTH;

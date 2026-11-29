@@ -459,6 +459,27 @@ describe('syncing from several nodes', () => {
     await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: dapi(nodes), previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
   });
 
+  it('takes the headers of whichever node streams them first', async () => {
+    const base = dapi({});
+    const slow = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count);
+    const nodes = { s1: {}, s2: {}, fast: {} };
+    const racing: Dapi = {
+      ...base,
+      blockHeaders: async (address, from, count, options) => {
+        if (address !== 'fast')
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(resolve, 3000);
+            options?.signal?.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('cancelled'))), { once: true });
+          });
+        return slow(from, count);
+      },
+    };
+    const started = Date.now();
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: racing, random: () => 0.5 });
+    expect(Date.now() - started).toBeLessThan(1500);
+    expect(snapshot.listHeight).toBe(tip);
+  });
+
   it('does not restart from the checkpoint when nodes are only unreachable', async () => {
     const good = await sync({ a: {}, b: {} });
     const down = (): never => {
