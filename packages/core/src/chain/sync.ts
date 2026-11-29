@@ -474,14 +474,15 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
           } catch {
             return true;
           }
-          if (bodies.has(roots) || reading.has(roots)) return false;
+          if (bodies.get(roots)?.nodes || reading.has(roots)) return false;
           reading.set(roots, { waiting: [], arrived: false });
           return true;
         };
         const settleRoots = (): void => {
           const entry = roots === undefined ? undefined : reading.get(roots);
           if (roots === undefined || !entry || finished) return;
-          if (bodies.has(roots)) {
+          // A list whose entries did not hash proves only quorums: a waiting node reads its own for the nodes.
+          if (bodies.get(roots)?.nodes) {
             reading.delete(roots);
             for (const parked of entry.waiting) arrive(parked.tip, () => check(parked.tip, parked.head));
             return;
@@ -504,7 +505,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
             if (entry) {
               entry.waiting.push({ tip, head: diff });
               if (entry.waiting.length === 1) hedge(key);
-            } else if (bodies.has(key)) arrive(tip, () => check(tip, diff));
+            } else if (bodies.get(key)?.nodes) arrive(tip, () => check(tip, diff));
             else if (!finished) {
               // The list it waited for failed before this head came back: it reads its own.
               reading.set(key, { waiting: [], arrived: false });

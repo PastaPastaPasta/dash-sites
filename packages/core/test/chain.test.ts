@@ -5,7 +5,7 @@ import { fromHex } from '../src/bytes.js';
 import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
 import { fields, masternodeListDiff } from '../src/chain/dapi.js';
 import { bitsFromTarget, extend, parseHeader, stateFromHeaders, targetFromBits, type ChainNetwork } from '../src/chain/header.js';
-import { asDiff, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
+import { asDiff, formatIpv6, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
 import { agreed, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
 import { toDisplay } from '../src/chain/wire.js';
@@ -124,6 +124,36 @@ describe('masternode list', () => {
     expect(() => verifyHead(headOf(diff()), parseHeader(raws[raws.length - 2] as Uint8Array).merkleRoot)).toThrow(/not in the block/);
   });
 
+  it('writes nodes from the hashed bytes, and refuses fields that would hash as other values', () => {
+    const honest = verifyDiff(diff(), block.merkleRoot).nodes;
+    const padded = diff();
+    for (const entry of padded.mnList) {
+      if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/(^|\.)(\d)(?=[.:])/g, '$100$2').replace(/:(\d+)$/, ':0$1'));
+    }
+    expect(JSON.stringify(padded)).toMatch(/"00\d\./);
+    expect(verifyDiff(padded, block.merkleRoot).nodes).toEqual(honest);
+    const changes: ((entry: MnListDiff['mnList'][number]) => void)[] = [
+      (e) => (e.platformHTTPPort = (e.platformHTTPPort ?? 0) + 65536),
+      (e) => (e.nType = 1 + 65536),
+      (e) => ((e as { isValid: unknown }).isValid = 1),
+    ];
+    for (const change of changes) {
+      const changed = diff();
+      const legacy = changed.mnList.find((m) => m.nType === 1 && m.nVersion === 2);
+      if (!legacy) throw new Error('no version 2 evonode');
+      change(legacy);
+      expect(verifyDiff(changed, block.merkleRoot).nodes).toBeUndefined();
+    }
+  });
+
+  it('writes IPv6 addresses in RFC 5952 form', () => {
+    expect(formatIpv6(ipv6('2001:0db8:0000:0000:0000:0000:0000:0001') as Uint8Array)).toBe('2001:db8::1');
+    expect(formatIpv6(ipv6('2001:db8:0:0:1:0:0:1') as Uint8Array)).toBe('2001:db8::1:0:0:1');
+    expect(formatIpv6(ipv6('2001:db8:0:1:1:1:1:1') as Uint8Array)).toBe('2001:db8:0:1:1:1:1:1');
+    expect(formatIpv6(ipv6('::1') as Uint8Array)).toBe('::1');
+    expect(formatIpv6(ipv6('fe80::') as Uint8Array)).toBe('fe80::');
+  });
+
   it('parses IPv6 addresses', () => {
     expect(Array.from(ipv6('2001:db8::1') ?? [])).toEqual([0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     expect(ipv6('::')).toEqual(new Uint8Array(16));
@@ -149,6 +179,11 @@ describe('wire formats', () => {
     expect(decodeCborMapHead(bytes.subarray(0, 14), ['a', 'b', 'c'])).toBeUndefined();
     expect(decodeCborMapHead(bytes, ['d'])).toBeUndefined();
     expect(() => decodeCborMapHead(Uint8Array.from([0x82, 0x01, 0x02]), ['a'])).toThrow(/not a map/);
+    const repeated = Uint8Array.from(encodeCbor({ a: 1 }).concat());
+    repeated[0] = 0xa2;
+    const twice = Uint8Array.from([...repeated, 0x61, 0x61, 0x02]);
+    expect(() => decodeCbor(twice)).toThrow(/repeats the key/);
+    expect(() => decodeCborMapHead(twice, ['a', 'b'])).toThrow(/repeats the key/);
   });
 
   describe('a masternode list streamed in parts', () => {
@@ -356,6 +391,27 @@ describe('syncing from several nodes', () => {
       const whole = await sync({ a: {}, b: {}, c: {} });
       expect(snapshot.quorums).toEqual(whole.quorums);
       expect(snapshot.nodes).toEqual(whole.nodes);
+    });
+
+    it('gives the same nodes when the list read is written differently but hashes alike', async () => {
+      const padded = (): MnListDiff => {
+        const changed = diff();
+        for (const entry of changed.mnList) if (entry.addresses?.platform_https) entry.addresses.platform_https = entry.addresses.platform_https.map((a) => a.replace(/^(\d{1,2})\./, '0$1.'));
+        return changed;
+      };
+      const reads: string[] = [];
+      const snapshot = await run({ a: { diff: padded }, b: {}, c: {} }, reads);
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
+      expect(snapshot.nodes).toEqual((await sync({ a: {}, b: {} })).nodes);
+    });
+
+    it('reads another node’s list for the nodes when the list read proves only quorums', async () => {
+      const reads: string[] = [];
+      const snapshot = await run({ a: { diff: withoutNodes }, b: {}, c: {} }, reads);
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list']);
+      // Two lists counted, one with nodes: as with every list read in full, the nodes fall back to the seeds.
+      expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
+      expect(snapshot.nodes).toEqual(['a', 'b', 'c']);
     });
 
     it('does not count a head whose coinbase is not in the block', async () => {

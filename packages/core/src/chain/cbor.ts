@@ -91,6 +91,7 @@ function decoder(bytes: Uint8Array) {
         for (let i = 0; i < value; i++) {
           const key = item(depth + 1);
           if (typeof key !== 'string') throw new ChainError('CBOR map key is not a string');
+          if (key in out) throw new ChainError(`CBOR map repeats the key ${key}`);
           out[key] = item(depth + 1);
         }
         return out;
@@ -109,6 +110,7 @@ function decoder(bytes: Uint8Array) {
     for (let i = 0; i < count && !wanted.every((key) => key in out); i++) {
       const key = item(1);
       if (typeof key !== 'string') throw new ChainError('CBOR map key is not a string');
+      if (key in out) throw new ChainError(`CBOR map repeats the key ${key}`);
       out[key] = item(1);
     }
     return out;

@@ -200,7 +200,16 @@ function extNetInfo(addresses: Record<string, string[]>): Uint8Array {
 
 const votingKey = base58check(sha256);
 
+/** A field Core serializes as a uint16: anything else would be hashed as some other value. */
+const u16Field = (value: unknown, what: string): number => {
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 0xffff) throw new ChainError(`${what} is not a 16-bit integer`);
+  return value as number;
+};
+
 export function serializeEntry(entry: MnListEntry): Uint8Array {
+  u16Field(entry.nVersion, 'nVersion');
+  if (entry.nVersion >= 2) u16Field(entry.nType, 'nType');
+  if (typeof entry.isValid !== 'boolean') throw new ChainError('isValid is not a boolean');
   const w = new Writer().bytes(fromDisplay(entry.proRegTxHash)).bytes(fromDisplay(entry.confirmedHash));
   w.bytes(entry.nVersion >= 3 ? extNetInfo(entry.addresses ?? {}) : legacyService(entry.service));
   const operator = sizedHex(entry.pubKeyOperator, 48, 'pubKeyOperator', 'operator key has the wrong length');
@@ -210,7 +219,7 @@ export function serializeEntry(entry: MnListEntry): Uint8Array {
   if (entry.nVersion >= 2) {
     w.u16(entry.nType);
     if (entry.nType === 1) {
-      if (entry.nVersion < 3) w.u16(entry.platformHTTPPort ?? 0);
+      if (entry.nVersion < 3) w.u16(u16Field(entry.platformHTTPPort ?? 0, 'platformHTTPPort'));
       w.bytes(sizedHex(entry.platformNodeID, 20, 'platformNodeID', 'platform node id has the wrong length').reverse());
     }
   }
@@ -299,6 +308,23 @@ function httpsAddresses(entry: MnListEntry): string[] {
   return host && entry.platformHTTPPort ? [`${host}:${entry.platformHTTPPort}`] : [];
 }
 
+/** An IPv6 address in RFC 5952 form: lowercase, no leading zeros, the longest run of two or more zero groups as `::`. */
+export function formatIpv6(bytes: Uint8Array): string {
+  const groups = Array.from({ length: 8 }, (_, i) => (((bytes[i * 2] as number) << 8) | (bytes[i * 2 + 1] as number)).toString(16));
+  let best = { at: -1, length: 1 };
+  for (let i = 0; i < 8; i++) {
+    let j = i;
+    while (j < 8 && groups[j] === '0') j++;
+    if (j - i > best.length) best = { at: i, length: j - i };
+  }
+  if (best.at < 0) return groups.join(':');
+  return `${groups.slice(0, best.at).join(':')}::${groups.slice(best.at + best.length).join(':')}`;
+}
+
+/**
+ * Nodes are written from the bytes the list's root covers, not from the diff's text: texts that hash
+ * alike (`010.0.0.1` and `10.0.0.1`) give one address, so lists with the same root give the same nodes.
+ */
 function nodeAddresses(entries: readonly MnListEntry[]): NodeAddress[] {
   const out: NodeAddress[] = [];
   for (const entry of entries) {
@@ -308,7 +334,7 @@ function nodeAddresses(entries: readonly MnListEntry[]): NodeAddress[] {
       try {
         const parsed = parseAddress(address);
         if (parsed.port === 0 || (parsed.v4 && parsed.v4.every((b) => b === 0)) || (parsed.v6 && parsed.v6.every((b) => b === 0))) continue;
-        out.push(`https://${address}`);
+        out.push(`https://${parsed.v4 ? parsed.v4.join('.') : `[${formatIpv6(parsed.v6 as Uint8Array)}]`}:${parsed.port}`);
       } catch {
         // An address form this version does not know: the node is skipped.
       }
