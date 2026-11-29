@@ -68,14 +68,18 @@ jobs:
       - name: Move the chain checkpoints to a recent block
         run: |
           file=packages/core/src/chain/checkpoints.ts
+          status=()
           for network in mainnet testnet; do
-            if ! node scripts/chain-checkpoint.mjs --extend-only "$network"; then
+            if timeout 600 node scripts/chain-checkpoint.mjs --extend-only "$network"; then
+              status+=("$network moved")
+            else
+              status+=("$network kept from the source")
               echo "::warning::could not move the $network checkpoint; the release keeps the one in the source"
             fi
             npx tsc -b packages/core
           done
           heights=$(node --input-type=module -e "const { CHECKPOINTS } = await import('./packages/core/dist/chain/checkpoints.js'); console.log(Object.values(CHECKPOINTS).map((c) => c.network + ' ' + c.height).join(', '))")
-          echo "CHECKPOINTS=$heights" >> "$GITHUB_ENV"
+          echo "CHECKPOINTS=$heights ($(IFS=,; echo "${status[*]}" | sed 's/,/, /g'))" >> "$GITHUB_ENV"
           git diff --stat -- "$file"
           cp "$file" "$RUNNER_TEMP/checkpoints.ts"
       - run: npm test
@@ -99,7 +103,7 @@ jobs:
             echo
             echo "SHA256 sums are in \`SHA256SUMS\`."
             echo
-            echo "Chain checkpoints: $CHECKPOINTS. They were moved past the ones in \`$SHA\` by verifying every header in between; the \`checkpoints.ts\` this build used is attached."
+            echo "Chain checkpoints: $CHECKPOINTS. A moved checkpoint was reached from the one in \`$SHA\` by verifying every header in between, and its seed nodes were taken from a masternode list proven at the new tip. The \`checkpoints.ts\` this build used is attached."
           } > notes.md
           args=(--target "$SHA" --title "Dash Sites extension $VERSION" --notes-file notes.md --generate-notes)
           [ -n "$NOTES_FROM" ] && args+=(--notes-start-tag "$NOTES_FROM")

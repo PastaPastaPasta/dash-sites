@@ -499,6 +499,31 @@ describe('syncing from several nodes', () => {
     expect(snapshot.listHeight).toBe(tip);
   });
 
+  it('settles when a progress listener throws while headers are raced', async () => {
+    const bad = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count).map((raw) => Uint8Array.from(raw).fill(0, 0, 4));
+    const nodes = { bad: { headers: bad }, a: {}, b: {} };
+    const onProgress = (message: string): void => {
+      if (/invalid headers/.test(message)) throw new Error('port closed');
+    };
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: dapi(nodes), onProgress, random: () => 0.5 });
+    expect(snapshot.listHeight).toBe(tip);
+  });
+
+  it('takes an honest racer when a faster one sends invalid headers', async () => {
+    const base = dapi({});
+    const racing: Dapi = {
+      ...base,
+      blockHeaders: async (address, from, count, options) => {
+        const honest = await base.blockHeaders(address, from, count, options);
+        if (address === 'bad') return honest.map((raw) => Uint8Array.from(raw).fill(0, 0, 4));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return honest;
+      },
+    };
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['bad', 'a', 'b'], dapi: racing, random: () => 0.5 });
+    expect(snapshot.listHeight).toBe(tip);
+  });
+
   it('does not restart from the checkpoint when nodes are only unreachable', async () => {
     const good = await sync({ a: {}, b: {} });
     const down = (): never => {

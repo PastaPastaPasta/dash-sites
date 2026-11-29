@@ -46,20 +46,25 @@ for (const network of networks) {
   const tip = snapshot.chain.height;
   const target = tip - DEPTH;
   if (target > checkpoint.height) {
-    let state = chain.stateFromHeaders(network, checkpoint.height, checkpoint.headers.map(fromHex));
+    let verified;
     for (const node of snapshot.nodes.slice(0, 8)) {
       try {
+        let state = chain.stateFromHeaders(network, checkpoint.height, checkpoint.headers.map(fromHex));
         while (state.height < target) {
           const count = Math.min(2000, target - state.height);
           state = chain.extend(state, await chain.blockHeaders(node, state.height + 1, count)).state;
         }
+        // The chain the lists were proven on, not just any chain with valid work.
+        const serialized = chain.serializeState(state);
+        if (snapshot.chain.height === target && serialized.headers.at(-1) !== snapshot.chain.headers.at(-1)) throw new Error(`its header at ${target} is not the synced chain's`);
+        verified = serialized;
         break;
       } catch (error) {
         console.error(`${network}: ${node}: ${error.message}`);
       }
     }
-    if (state.height !== target) throw new Error(`${network}: could not verify headers to ${target}`);
-    checkpoint = chain.serializeState(state);
+    if (!verified) throw new Error(`${network}: could not verify headers to ${target}`);
+    checkpoint = verified;
   }
   checkpoints[network] = checkpoint;
   const pool = chain.shuffle([...new Set(snapshot.nodes)]);

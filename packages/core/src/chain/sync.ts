@@ -58,6 +58,8 @@ const RANGE = 2000;
 /** Nodes asked for the same headers at once: the fastest to stream them decides how long a sync waits. */
 const HEADER_RACE = 3;
 const HEADER_HEDGE_MS = 1000;
+/** Racers the hedge adds up to; a racer that failed is still replaced past it. */
+const HEADER_RACE_MAX = 5;
 const KEEP_QUORUMS = 64;
 const KEEP_HEADERS = 2048;
 /** How far below the verified tip the stored chain stays, so a reorg of the last blocks does not strand it. */
@@ -257,7 +259,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
    * Asks `HEADER_RACE` of `candidates` for the same headers at once and takes the first answer that
    * verifies; the others are cancelled. A node that fails or answers short is moved back and the next
    * candidate asked in its place, one whose headers break the rules is dropped, and while none has
-   * answered another candidate joins every `HEADER_HEDGE_MS`. True if the chain was extended.
+   * answered another candidate joins every `HEADER_HEDGE_MS`, up to `HEADER_RACE_MAX` at once. True
+   * if the chain was extended.
    */
   const race = (candidates: Tip[], from: number, to: number): Promise<boolean> =>
     new Promise((done) => {
@@ -299,20 +302,22 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
           return;
         }
         running++;
-        dapi
-          .blockHeaders(tip.node, from, to - from + 1, raceOptions)
+        Promise.resolve()
+          .then(() => dapi.blockHeaders(tip.node, from, to - from + 1, raceOptions))
           .then(
-            (raws) => (checking = checking.then(() => accept(tip, raws))),
+            (raws) => (checking = checking.then(() => accept(tip, raws)).catch(() => undefined)),
             () => {
               if (!settled) demote(tip);
             },
           )
-          .then(() => {
+          .finally(() => {
             running--;
             launch();
           });
       };
-      const hedge = setInterval(launch, HEADER_HEDGE_MS);
+      const hedge = setInterval(() => {
+        if (running < HEADER_RACE_MAX) launch();
+      }, HEADER_HEDGE_MS);
       for (let i = 0; i < HEADER_RACE; i++) launch();
     });
 
