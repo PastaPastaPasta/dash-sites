@@ -15,6 +15,8 @@ npm ci && npm run build
 npm run e2e:extension           # Chromium: opens forg3.dash, a search, a name with no site
 npm run e2e:extension-static    # the Firefox build's script-free renderer, driven in Chromium
 npm run e2e:resolve -- forg3    # the same resolution in Node, logging every host contacted
+npm run e2e:extension-browsers -- chrome packages/extension/build/chrome    # real Google Chrome
+FIREFOX=/path/to/firefox npm run e2e:extension-browsers -- firefox packages/extension/build/firefox
 ```
 
 Load `build/chrome` unpacked from `chrome://extensions`, or `build/firefox`

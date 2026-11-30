@@ -30,6 +30,7 @@ async function main(): Promise<void> {
         else say(true, 'Saved.');
       });
   });
+  searches.disabled = false;
   fallback.checked = settings.gatewayFallback;
   gateway.value = settings.gateway;
   $<HTMLFormElement>('form').addEventListener('submit', (event) => {

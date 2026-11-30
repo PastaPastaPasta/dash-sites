@@ -1,5 +1,5 @@
 import type { ChainSnapshot } from '@dash-sites/core/chain';
-import { chainKey, loadSettings, parseTarget, saveSettings, searchPermissions, searchesAllowed, viewerUrl } from './shared.js';
+import { chainKey, loadSettings, parseTarget, searchPermissions, searchesAllowed, viewerUrl } from './shared.js';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -42,10 +42,8 @@ async function main(): Promise<void> {
   if (!(settings.catchSearches && (await searchesAllowed()))) {
     $('searches').hidden = false;
     $('allow-searches').addEventListener('click', () => {
-      void chrome.permissions.request(searchPermissions()).then(async (granted) => {
-        if (!granted) return;
-        await saveSettings({ ...(await loadSettings()), catchSearches: true });
-        $('searches').hidden = true;
+      void chrome.permissions.request(searchPermissions()).then((granted) => {
+        if (granted) $('searches').hidden = true;
       });
     });
   }

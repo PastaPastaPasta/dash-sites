@@ -9,13 +9,15 @@ const root = dirname(fileURLToPath(import.meta.url));
 const out = join(root, 'build');
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 rmSync(out, { recursive: true, force: true });
+// Zip times are local wall-clock fields: a date built from local fields gives the same bytes in every time zone.
+const MTIME = new Date(2026, 0, 1);
 
 function tree(dir, prefix = '') {
   const files = {};
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) Object.assign(files, tree(path, `${prefix}${entry.name}/`));
-    else files[`${prefix}${entry.name}`] = [new Uint8Array(readFileSync(path)), { mtime: new Date('2026-01-01T00:00:00Z') }];
+    else files[`${prefix}${entry.name}`] = [new Uint8Array(readFileSync(path)), { mtime: MTIME }];
   }
   return files;
 }
@@ -56,6 +58,8 @@ for (const target of ['chrome', 'firefox']) {
     delete manifest.minimum_chrome_version;
     manifest.web_accessible_resources[0].resources = ['site.html'];
     manifest.background = { scripts: ['background.js'], type: 'module' };
+    // Firefox leaves an MV3 button in the extensions menu unless it names the toolbar.
+    manifest.action.default_area = 'navbar';
     // data_collection_permissions needs Firefox 140 (the current ESR) and Firefox for Android 142. The name a
     // user opens goes to Dash Platform nodes, which AMO counts as browsing activity.
     manifest.browser_specific_settings = {

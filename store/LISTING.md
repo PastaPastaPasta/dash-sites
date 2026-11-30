@@ -27,7 +27,7 @@ Open websites published on Dash Platform names, such as alice.dash. Your browser
 Chrome takes plain text (16,000 at most). AMO takes the same text; its basic Markdown renders the list.
 
 ```
-Dash Sites opens websites published on Dash Platform names. Type alice.dash in the address bar (or "dash" then a space and the name), or use the toolbar button, and the site opens straight from the Dash network.
+Dash Sites opens websites published on Dash Platform names. Type alice.dash/ in the address bar (or "dash", a space and the name), or use the toolbar button, and the site opens straight from the Dash network.
 
 Nothing sits in between. The extension starts from a checkpoint of the Dash chain bundled with each release, verifies every block header since then, proves the Platform quorum keys from the chain, and then reads the name, its site record and every file from Dash Platform nodes with cryptographic proofs. Each file is checked against the site's manifest before it is shown. There is no gateway, no DNS lookup and no server run by the developer.
 

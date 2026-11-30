@@ -30,7 +30,8 @@
     "e2e:extension-dead-seeds": "node e2e/extension-dead-seeds.mjs packages/extension/build/chrome",
     "e2e:extension-errors": "node e2e/extension-errors.mjs packages/extension/build/chrome",
     "store:icons": "node packages/extension/scripts/icons.mjs",
-    "store:assets": "node store/tools/render.mjs"
+    "store:assets": "node store/tools/render.mjs",
+    "e2e:extension-browsers": "node e2e/extension-browsers.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -1,5 +1,5 @@
 // Renders the store listing images from the built extension and live mainnet sites:
-//   npm run build && node store/tools/render.mjs
+//   npm run build:extension && npm run store:assets
 // store/chrome: five 1280×800 screenshots, the 440×280 small tile, the 1400×560 marquee, the 128 px icon.
 // store/firefox: five 1280×800 screenshots of the Firefox build (sites render without their scripts).
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

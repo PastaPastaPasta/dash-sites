@@ -2,7 +2,7 @@ import { parseName } from '@dash-sites/core';
 import { SITE_PORT, type ViewerRequest, type WorkerReply } from './protocol.js';
 import { ruleInstaller } from './rules.js';
 import { resetServices, serviceFor } from './service.js';
-import { chainKey, loadSettings, parseTarget, redirectRules, targetForSearch, viewerUrl } from './shared.js';
+import { chainKey, loadSettings, parseTarget, redirectRules, saveSettings, searchesAllowed, targetForSearch, viewerUrl } from './shared.js';
 
 declare const __SANDBOX__: boolean;
 
@@ -16,7 +16,10 @@ reapply();
 chrome.runtime.onInstalled.addListener(reapply);
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (changes.settings) reapply();
+  if (changes.settings) {
+    reapply();
+    watchSearches();
+  }
   // "Forget the verified chain" in the settings removes the stored proof: the next open proves it again.
   if ([chainKey('mainnet'), chainKey('testnet')].some((key) => key in changes && changes[key]?.newValue === undefined)) resetServices();
 });
@@ -45,7 +48,14 @@ const watchSearches = (): void => {
   if (events && !events.hasListener(onNavigate)) events.addListener(onNavigate);
 };
 watchSearches();
-chrome.permissions.onAdded.addListener(watchSearches);
+// Firefox closes the popup when its permission prompt opens, so the grant itself turns catching on.
+chrome.permissions.onAdded.addListener(() => {
+  watchSearches();
+  void (async () => {
+    const settings = await loadSettings();
+    if (!settings.catchSearches && (await searchesAllowed())) await saveSettings({ ...settings, catchSearches: true });
+  })();
+});
 
 // Viewers ask here to open a name: the chain proof, the SDK and each site's read are shared by all tabs.
 chrome.runtime.onConnect.addListener((port) => {
