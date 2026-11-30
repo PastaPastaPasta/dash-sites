@@ -30,7 +30,8 @@ chrome.omnibox.onInputEntered.addListener((text, disposition) => {
 });
 
 // Engines the redirect rules cannot act on: the search has been sent by now, so this only saves a step.
-chrome.webNavigation.onBeforeNavigate.addListener((details) => {
+// webNavigation is optional: it exists once the user lets the extension catch searches.
+const onNavigate = (details: chrome.webNavigation.WebNavigationParentedCallbackDetails): void => {
   if (details.frameId !== 0 || details.url.startsWith(chrome.runtime.getURL('/'))) return;
   if (!targetForSearch(details.url, () => false)) return;
   void (async () => {
@@ -38,7 +39,13 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
     const target = targetForSearch(details.url, () => held);
     if (target && (await loadSettings()).catchSearches) await chrome.tabs.update(details.tabId, { url: viewerUrl(target) });
   })();
-});
+};
+const watchSearches = (): void => {
+  const events = chrome.webNavigation?.onBeforeNavigate;
+  if (events && !events.hasListener(onNavigate)) events.addListener(onNavigate);
+};
+watchSearches();
+chrome.permissions.onAdded.addListener(watchSearches);
 
 // Viewers ask here to open a name: the chain proof, the SDK and each site's read are shared by all tabs.
 chrome.runtime.onConnect.addListener((port) => {

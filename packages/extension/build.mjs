@@ -25,7 +25,7 @@ for (const target of ['chrome', 'firefox']) {
   mkdirSync(dir, { recursive: true });
   const sandbox = target === 'chrome';
   let wasm;
-  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox128', define: { __SANDBOX__: String(sandbox) } };
+  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox140', define: { __SANDBOX__: String(sandbox) } };
   // The background worker holds the SDK and the chain proof for every tab. A service worker cannot
   // use import(), so it is one file.
   await build({
@@ -33,7 +33,7 @@ for (const target of ['chrome', 'firefox']) {
     entryPoints: [join(root, 'src', 'background.ts')],
     outdir: dir,
     format: 'esm',
-    plugins: [evoWasmPlugin((bytes) => (wasm = bytes)), x11StrictPlugin()],
+    plugins: [evoWasmPlugin((bytes) => (wasm = bytes), { noEval: true }), x11StrictPlugin()],
   });
   await build({
     ...common,
@@ -56,7 +56,12 @@ for (const target of ['chrome', 'firefox']) {
     delete manifest.minimum_chrome_version;
     manifest.web_accessible_resources[0].resources = ['site.html'];
     manifest.background = { scripts: ['background.js'], type: 'module' };
-    manifest.browser_specific_settings = { gecko: { id: 'dash-sites@thepasta.org', strict_min_version: '128.0', data_collection_permissions: { required: ['none'] } } };
+    // data_collection_permissions needs Firefox 140 (the current ESR) and Firefox for Android 142. The name a
+    // user opens goes to Dash Platform nodes, which AMO counts as browsing activity.
+    manifest.browser_specific_settings = {
+      gecko: { id: 'dash-sites@thepasta.org', strict_min_version: '140.0', data_collection_permissions: { required: ['browsingActivity'] } },
+      gecko_android: { strict_min_version: '142.0' },
+    };
     rmSync(join(dir, 'sandbox.html'));
   }
   writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);

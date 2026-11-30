@@ -297,9 +297,11 @@ does. Search catching can be turned off in the settings.
 
 | Permission | Why |
 | --- | --- |
-| `declarativeNetRequestWithHostAccess`, host access to `*.dash` and the listed search engines | Redirect `.dash` addresses and searches for exactly a `.dash` name to the viewer, before the request leaves the browser |
-| `webNavigation` | Catch a search for a `.dash` name on engines the rules do not list. Optional in settings |
+| `declarativeNetRequestWithHostAccess`, host access to `*.dash` | Redirect `.dash` addresses to the viewer, and block any other `.dash` request, before it leaves the browser |
 | `storage` | Settings, and the proven chain state, so the next visit only checks new blocks |
+| Optional: host access to the listed search engines, `webNavigation` | Asked for when "Open the site when the address bar turns alice.dash into a search" is turned on (settings or popup): redirect a search for exactly a `.dash` name, and catch it on engines the rules do not list |
+
+[store/PERMISSIONS.md](../../store/PERMISSIONS.md) has the full justification for each.
 
 No host permission is needed for Dash nodes: DAPI answers cross-origin
 requests. Nor for files a site keeps outside Platform: the npm CDNs and IPFS
@@ -312,24 +314,10 @@ be read.
 
 ## Publishing to the stores
 
-These need the publisher's own accounts.
-
-**Chrome Web Store**
-
-1. Register at https://chrome.google.com/webstore/devconsole (one-time fee).
-2. "New item", upload `dash-sites-extension-chrome-<version>.zip`.
-3. Listing: description from `static/manifest.json`, screenshots of a site and
-   of the popup (1280×800), the 128 px icon from `static/icons`.
-4. Privacy: single purpose "open and verify websites published on Dash
-   Platform names"; justify each permission with the table above; declare
-   that no user data is collected.
-
-**Firefox Add-ons**
-
-1. Sign in at https://addons.mozilla.org/developers/.
-2. "Submit a New Add-on", upload `dash-sites-extension-firefox-<version>.zip`.
-   The add-on id is `dash-sites@thepasta.org`.
-3. The bundle is minified, so attach the source (this repository at the
-   release tag) and the build command `npm ci && npm run build`.
-   `web-ext lint` reports two `DANGEROUS_EVAL` warnings, both in the SDK's
-   wasm-bindgen glue.
+[store/SUBMIT.md](../../store/SUBMIT.md) is the step-by-step procedure for the
+Chrome Web Store and Firefox Add-ons, with the listing copy, images, privacy
+policy (https://dash-sites.thepasta.org/extension/privacy/) and the AMO
+source-build notes next to it. The release workflow (`ext-v*` tags) publishes
+the two store zips, the source zip AMO needs and a zip of the listing assets,
+after checking that a clean build from the source zip reproduces both store
+zips byte for byte. `web-ext lint` on the Firefox build is clean.

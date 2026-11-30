@@ -1,7 +1,7 @@
 // Loads the built Chrome extension and opens live mainnet names with no gateway.
 //   node e2e/extension.mjs [name] [screenshot-dir]
 // Fails if a site with nothing outside Platform reaches any host by name (DNS), or a search for a .dash name reaches the engine.
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +10,6 @@ import { externalUrls } from '@dash-sites/core';
 
 const name = process.argv[2] ?? 'forg3';
 const shots = process.argv[3];
-const extension = join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'extension', 'build', 'chrome');
 const check = (ok, message) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${message}`);
   if (!ok) process.exitCode = 1;
@@ -22,6 +21,16 @@ const IPFS_GATEWAYS = ['ipfs.filebase.io', 'gateway.pinata.cloud', 'dweb.link'];
 const outsideHosts = new Set();
 
 const work = mkdtempSync(join(tmpdir(), 'dash-sites-native-'));
+// Catching searches is opt-in, and a test cannot click the browser's permission prompt: this copy
+// holds the optional permissions from install, as if the user had turned it on.
+const extension = join(work, 'extension');
+cpSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'packages', 'extension', 'build', 'chrome'), extension, { recursive: true });
+const manifest = JSON.parse(readFileSync(join(extension, 'manifest.json'), 'utf8'));
+manifest.permissions.push(...manifest.optional_permissions);
+manifest.host_permissions.push(...manifest.optional_host_permissions);
+delete manifest.optional_permissions;
+delete manifest.optional_host_permissions;
+writeFileSync(join(extension, 'manifest.json'), JSON.stringify(manifest));
 const context = await chromium.launchPersistentContext(join(work, 'profile'), {
   channel: 'chromium',
   headless: true,

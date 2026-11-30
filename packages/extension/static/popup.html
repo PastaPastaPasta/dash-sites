@@ -13,13 +13,15 @@ header b{flex:1;font-size:14px}
 form{display:flex;gap:8px;padding:14px}
 #chain{margin:0;padding:0 14px 12px;color:var(--muted);font-size:12.5px}
 #chain b{color:var(--fg);font-weight:600}
+#searches{margin:0;padding:0 14px 12px;font-size:12.5px}
 footer{display:flex;justify-content:space-between;padding:10px 14px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
 </style>
 </head>
 <body>
-<header><img src="icons/48.png" alt=""><b>Dash Sites</b><span id="network" class="muted"></span></header>
+<header><img src="icons/icon.svg" alt=""><b>Dash Sites</b><span id="network" class="muted"></span></header>
 <form id="open"><input type="text" id="name" placeholder="alice.dash" autocapitalize="none" spellcheck="false" aria-label="Open a .dash name"><button>Open</button></form>
 <p id="chain"></p>
+<p id="searches" hidden>Typing <code>alice.dash</code> without the slash makes a search. <a id="allow-searches">Open those searches as sites</a></p>
 <footer><span>Or type <code>alice.dash/</code> in the address bar</span><a id="options">Settings</a></footer>
 <script type="module" src="popup.js"></script>
 </body>
