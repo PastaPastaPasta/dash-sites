@@ -12,7 +12,7 @@ import {
   type Network,
   type PlatformReader,
 } from '@dash-sites/core';
-import { setX11, x11FromWasm, type ChainSnapshot, type SnapshotSource } from '@dash-sites/core/chain';
+import { setX11, x11FromWasm, type ChainSnapshot } from '@dash-sites/core/chain';
 import { cacheStorage, ChainKeeper } from './chain.js';
 import { hostedDenylist } from './hosted-denylist.js';
 import { parseSaved, resetLocation, SiteHost, type Reply } from './host.js';
@@ -22,6 +22,7 @@ import { NODE_GEO } from './node-geo.js';
 import { unpinOnFailure } from './nodes.js';
 import { LIST_LIMIT_MS } from '@dash-sites/core/prefetch';
 import { PlatformPrefetch } from './prefetch.js';
+import { keySource } from './keys.js';
 import { serviceSnapshot, unconfirmedKeys } from './provisional.js';
 import type { Verifier } from './verifier.js';
 
@@ -350,15 +351,15 @@ async function open(): Promise<PlatformReader> {
   const { verifier, sdk } = await load();
   if (!chain) return verifier.connect(config, sdk);
   const keeper = chain;
-  // Keys the SDK asks for while it connects come from what is there; later asks, for a quorum it has
-  // no key for, get a new proof. With no proof yet, the service's keys, checked when the proof lands.
   let connecting = true;
-  const quorums: SnapshotSource = async () => {
-    const proven = await keeper.current();
-    // With no proof and no answer from the service, the SDK waits for the proof instead.
-    if (!proven) return serviceKeys().catch(() => keeper.get());
-    return connecting ? proven : keeper.refresh();
-  };
+  const quorums = keySource({
+    current: () => keeper.current(),
+    get: () => keeper.get(),
+    refresh: () => keeper.refresh(),
+    service: serviceKeys,
+    refused: () => serviceRefused,
+    connecting: () => connecting,
+  });
   const raced = pinned ? await prefetch.takeAddresses(NODE_GRACE_MS, 1) : undefined;
   const addresses = raced ?? shuffled(await keeper.nodes()).slice(0, NODES);
   const opened = await verifier.connect(config, sdk, addresses, quorums);
