@@ -87,8 +87,8 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
    - I do not sell or transfer user data to third parties, outside of the approved use cases
    - I do not use or transfer user data for purposes that are unrelated to my item's single purpose
    - I do not use or transfer user data to determine creditworthiness or for lending purposes
-6. **Privacy policy URL**: `https://dash-sites.thepasta.org/extension/privacy/`
-   (Before pasting, open it in a browser and check it loads; it is deployed from `store/privacy/index.html` by the Builder workflow on every push to main.)
+6. **Privacy policy URL**: `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md`
+   (`store/PRIVACY.md` on main, as GitHub shows it. Open it once before pasting to check it loads.)
 7. Click **Save draft**.
 
 ### B5. Distribution tab
@@ -139,7 +139,7 @@ Paste "Reviewer notes" from Part D. No login is needed.
 7. **Support email**: leave empty, or a shared address you want public.
 8. **Support website**: `https://github.com/PastaPastaPasta/dash-sites/issues`
 9. **License**: **MIT License**.
-10. **This add-on has a privacy policy**: tick it, and paste the text of the policy. Easiest: open `https://dash-sites.thepasta.org/extension/privacy/`, select from the heading to the end, copy, paste. Add the line `Latest version: https://dash-sites.thepasta.org/extension/privacy/` at the end.
+10. **This add-on has a privacy policy**: tick it, and paste the text of the policy. Easiest: open `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md`, select from the heading to the end, copy, paste. The policy's last section already names that URL as its latest version.
 11. **Notes to Reviewer**: paste "Reviewer notes" from Part D.
 12. Click **Submit Version**.
 

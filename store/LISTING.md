@@ -58,7 +58,7 @@ Anyone can publish a site on a Dash Platform name with the builder at https://da
 | --- | --- |
 | Homepage / website | `https://github.com/PastaPastaPasta/dash-sites` |
 | Support site | `https://github.com/PastaPastaPasta/dash-sites/issues` |
-| Privacy policy URL | `https://dash-sites.thepasta.org/extension/privacy/` |
+| Privacy policy URL | `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md` |
 | License (AMO) | MIT License |
 
 ## Single purpose (Chrome, Privacy practices tab)
