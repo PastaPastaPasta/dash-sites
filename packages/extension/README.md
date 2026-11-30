@@ -51,7 +51,8 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   ahead.
   - Six nodes are asked for their tip. Once the extension knows at least 8
     nodes from a proven list, two of every six still come from the bundled
-    seeds.
+    seeds; with no stored proof, learned seeds fill the other four (see Node
+    discovery).
   - Each node is asked only for headers up to the height it claims: its tip, or
     the block of a list it sent.
   - A node that times out or answers short goes to the back of the queue. It is
@@ -176,6 +177,17 @@ that sends invalid headers or a list that does not hash is dropped. A node
 that sends an old tip only delays the sync: others are asked for the higher
 headers.
 
+**Learned seeds.** Each sync that proves nodes keeps 48 of them as learned seeds
+(those it kept before and the list still holds, then others at random), stored
+as `seeds:<network>`, apart from the chain proof. When there is no stored proof
+(first run after it was lost, or a restart from the checkpoint), they are asked
+in its place, next to the bundled seeds. They are not seeds: only a bundled seed
+corroborates a sync, and a learned node that sends a list on another branch is
+dropped like any other node. So a zip whose bundled seeds have all gone away
+still starts; each sync then waits out the 2.5 s grace for a bundled seed and
+goes on without one, as it did before. "Forget the verified chain" removes them
+too.
+
 ## Typing `alice.dash`, per browser
 
 | What is typed | Chrome | Firefox |
@@ -243,10 +255,10 @@ does. Search catching can be turned off in the settings.
 - **Storage.** A site gets in-memory `localStorage` and `sessionStorage` (an
   opaque origin has none), so nothing persists across page loads. Cookies,
   IndexedDB and service workers are not available. The extension stores its
-  settings and the proven chain snapshot in `chrome.storage.local`, and the
+  settings, the proven chain snapshot and the learned seeds in `chrome.storage.local`, and the
   sites it checked (record, manifest and files) in its own IndexedDB, keeping
   the 40 most recently used. "Forget the verified chain" in the settings
-  removes the snapshot and the stored sites. Nothing is sent anywhere else.
+  removes the snapshot, the learned seeds and the stored sites. Nothing is sent anywhere else.
 - **Address bar.** It shows `chrome-extension://…/site.html#alice.dash/path`.
   The viewer's own bar shows `alice.dash/path`.
 

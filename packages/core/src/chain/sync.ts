@@ -34,6 +34,8 @@ export interface ChainSnapshot {
   nodes: NodeAddress[];
   /** What the latest lists read in full proved, by their roots, so a later list with the same roots is proven by its head alone. */
   bodies?: ProvenBody[];
+  /** Nodes to pass as {@link SyncOptions.learnedSeeds} next time, from {@link learnSeeds}. Keep them apart from the snapshot, so they outlive it. */
+  learnedSeeds?: NodeAddress[];
   /** Wall-clock time of the sync, ms. */
   syncedAt: number;
 }
@@ -50,6 +52,12 @@ export interface SyncOptions extends DapiOptions {
   checkpoint: Checkpoint;
   /** Nodes to ask when the snapshot has none: the bundled seeds. */
   seeds: readonly NodeAddress[];
+  /**
+   * Nodes of earlier proven lists, kept apart from the snapshot (its `learnedSeeds`), asked in the
+   * stored list's place when there is none. They reach the network, but they are not seeds: only a
+   * bundled seed corroborates a sync. So a build whose bundled seeds have all gone away still starts.
+   */
+  learnedSeeds?: readonly NodeAddress[];
   previous?: ChainSnapshot;
   onProgress?: (message: string) => void;
   random?: () => number;
@@ -222,13 +230,28 @@ interface Tip {
 
 const quorumId = (q: VerifiedQuorum): string => `${q.llmqType}:${q.quorumHash}:${q.publicKey}`;
 
+/** How many proven nodes a sync keeps as learned seeds. */
+export const LEARNED_SEEDS = 48;
+
+/**
+ * Learned seeds for the next sync, from the nodes a list just proved: those of `previous` it still
+ * holds, then others at random. Seeds that stay in the list stay seeds, so the set changes slowly.
+ */
+export function learnSeeds(previous: readonly NodeAddress[], proven: readonly NodeAddress[], random: () => number = Math.random): NodeAddress[] {
+  const holds = new Set(proven);
+  const kept = [...new Set(previous.filter((node) => holds.has(node)))];
+  return [...kept, ...shuffle(proven.filter((node) => !kept.includes(node)), random)].slice(0, LEARNED_SEEDS);
+}
+
 /**
  * The order nodes are asked in: each round of `ASK` takes `SEEDS_PER_ROUND` from the bundled seeds
  * and the rest from the stored list, so a stale or captured stored list cannot lock a browser out.
+ * With no stored list, learned seeds take its place, so bundled seeds that have gone away cannot either.
  */
-export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
+export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'learnedSeeds' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
   const seeds = shuffle(options.seeds, options.random);
-  const stored = previous && previous.nodes.length >= 8 ? shuffle(previous.nodes.filter((node) => !options.seeds.includes(node)), options.random) : [];
+  const known = (previous?.nodes ?? []).filter((node) => !options.seeds.includes(node));
+  const stored = shuffle(known.length >= 8 ? known : (options.learnedSeeds ?? []).filter((node) => !options.seeds.includes(node)), options.random);
   const out: NodeAddress[] = [];
   while (stored.length > 0 || seeds.length > 0) {
     out.push(...seeds.splice(0, stored.length > 0 ? SEEDS_PER_ROUND : ASK), ...stored.splice(0, ASK - SEEDS_PER_ROUND));
@@ -618,6 +641,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     listBlockHash: oldest.blockHash,
     quorums: [...quorums.map((q) => ({ ...q, provenAt: oldest.height, provenBlockHash: oldest.blockHash })), ...kept].slice(0, KEEP_QUORUMS),
     nodes: nodes.length >= 8 ? nodes : previous && previous.nodes.length > 0 ? previous.nodes : [...options.seeds],
+    learnedSeeds: nodes.length >= 8 ? learnSeeds(options.learnedSeeds ?? [], nodes, options.random) : [...(options.learnedSeeds ?? [])],
     bodies: [...bodies].slice(-KEEP_BODIES).map(([roots, body]) => ({ format: BODY_FORMAT, roots, ...body })),
     syncedAt: Date.now(),
   };
@@ -638,6 +662,7 @@ export async function syncChain(options: SyncOptions): Promise<ChainSnapshot> {
     if (!(error instanceof LinkError)) throw error;
     options.onProgress?.(`Starting again from the checkpoint: ${error.message}`);
     // What the stranded chain proved belongs to a branch the network left: its keys and nodes go too.
+    // Learned seeds stay: they are not seeds, so a stranded one is only a node whose headers lose.
     return fromCheckpoint(undefined);
   }
 }
