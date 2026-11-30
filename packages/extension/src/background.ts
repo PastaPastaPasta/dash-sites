@@ -49,11 +49,12 @@ const onNavigate = (details: chrome.webNavigation.WebNavigationParentedCallbackD
     if (target && (await loadSettings()).catchSearches) await chrome.tabs.update(details.tabId, { url: viewerUrl(target) });
   })();
 };
-const watchSearches = (): void => {
-  if (!__SEARCH__) return;
-  const events = chrome.webNavigation?.onBeforeNavigate;
-  if (events && !events.hasListener(onNavigate)) events.addListener(onNavigate);
-};
+const watchSearches = __SEARCH__
+  ? (): void => {
+      const events = chrome.webNavigation?.onBeforeNavigate;
+      if (events && !events.hasListener(onNavigate)) events.addListener(onNavigate);
+    }
+  : (): void => undefined;
 watchSearches();
 // Firefox closes the popup when its permission prompt opens, so the grant itself turns catching on.
 if (__SEARCH__) {

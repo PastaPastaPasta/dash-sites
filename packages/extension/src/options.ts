@@ -27,21 +27,21 @@ async function main(): Promise<void> {
     chrome.storage.onChanged.addListener((changes, area) => area === 'local' && changes.settings && refresh());
     chrome.permissions.onAdded.addListener(refresh);
     chrome.permissions.onRemoved.addListener(refresh);
+    // The browser asks for the search engines' hosts only while handling the click, so the request comes first.
+    searches.addEventListener('change', () => {
+      const want = searches.checked;
+      const change = want ? chrome.permissions.request(searchPermissions()) : chrome.permissions.remove(searchPermissions()).then(() => false);
+      void change
+        .catch(() => false)
+        .then(async (granted) => {
+          searches.checked = want && granted;
+          await updateSettings({ catchSearches: searches.checked });
+          if (want && !granted) say(false, 'Searches stay with the search engine: the browser did not grant access to it.');
+          else say(true, 'Saved.');
+        });
+    });
+    searches.disabled = false;
   }
-  // The browser asks for the search engines' hosts only while handling the click, so the request comes first.
-  searches.addEventListener('change', () => {
-    const want = searches.checked;
-    const change = want ? chrome.permissions.request(searchPermissions()) : chrome.permissions.remove(searchPermissions()).then(() => false);
-    void change
-      .catch(() => false)
-      .then(async (granted) => {
-        searches.checked = want && granted;
-        await updateSettings({ catchSearches: searches.checked });
-        if (want && !granted) say(false, 'Searches stay with the search engine: the browser did not grant access to it.');
-        else say(true, 'Saved.');
-      });
-  });
-  searches.disabled = false;
   fallback.checked = settings.gatewayFallback;
   gateway.value = settings.gateway;
   $<HTMLFormElement>('form').addEventListener('submit', (event) => {

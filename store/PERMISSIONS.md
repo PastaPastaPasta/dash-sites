@@ -1,9 +1,10 @@
 # Permissions and why each one is there
 
 The manifest asks for the least the extension can work with. At install it asks
-only to act on `.dash` addresses. Catching searches is opt-in: it asks for its
-two optional permissions when the user turns it on, in the settings or the popup,
-and gives them back when it is turned off.
+only to act on `.dash` addresses. Catching searches (Chrome only) is opt-in: it
+asks for its two optional permissions when the user turns it on, in the settings
+or the popup, and gives them back when it is turned off. The Firefox build has
+no optional permissions.
 
 Install warning in Chrome: "Read and change your data on all dash sites".
 Firefox: "Access your data for sites in the dash domain".

@@ -271,6 +271,15 @@ try {
     const row = await browser.evaluate(options, () => !document.getElementById('searches-row').hidden);
     // Firefox builds leave search catching out (AMO forbids intercepting searches bound for an engine).
     check(row === (browserName === 'chrome'), `settings: the search option is ${row ? 'shown' : 'left out'} in ${browserName}`);
+    const build = await browser.evaluate(options, async () => ({
+      // Firefox reports omitted keys as empty lists.
+      optional: Object.entries(chrome.runtime.getManifest())
+        .filter(([key, value]) => key.startsWith('optional_') && Array.isArray(value) && value.length > 0)
+        .map(([key]) => key),
+      searchRules: (await chrome.declarativeNetRequest.getDynamicRules()).filter((rule) => rule.id >= 100).length,
+    }));
+    if (browserName === 'firefox') check(build.optional.length === 0 && build.searchRules === 0, `firefox build: no optional permissions (${build.optional.join(', ') || 'none'}) and no search rules (${build.searchRules})`);
+    else check(build.optional.length === 2 && build.searchRules > 0, `chrome build: optional permissions (${build.optional.join(', ')}) and ${build.searchRules} search rules, inert until granted`);
     await browser.evaluate(options, () => {
       document.getElementById('network').value = 'mainnet';
       document.querySelector('#form button:not([type])').click();

@@ -202,9 +202,13 @@ export async function searchesAllowed(): Promise<boolean> {
   }
 }
 
+/** The settings as stored, without the defaults: what the user actually chose. */
+export async function storedSettings(): Promise<Partial<Settings>> {
+  return ((await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined) ?? {};
+}
+
 export async function loadSettings(): Promise<Settings> {
-  const stored = (await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined;
-  return { ...DEFAULT_SETTINGS, ...stored };
+  return { ...DEFAULT_SETTINGS, ...(await storedSettings()) };
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {

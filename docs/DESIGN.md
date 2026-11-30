@@ -730,9 +730,10 @@ gateway's shell. The details are in
 [packages/extension/README.md](../packages/extension/README.md). In short:
 
 - **Navigation.** declarativeNetRequest rules send `http(s)://<label>.dash/…`
-  to the extension's viewer page before any DNS lookup. They do the same for a
-  search for exactly a `.dash` name on the listed engines, before the search
-  is sent. The omnibox keyword `dash` opens a name directly.
+  to the extension's viewer page before any DNS lookup. In Chrome, once the
+  user opts in, they do the same for a search for exactly a `.dash` name on the
+  listed engines, before the search is sent. The Firefox build leaves search
+  catching out (AMO forbids intercepting searches bound for an engine). The omnibox keyword `dash` opens a name directly.
 - **Trust.** The extension verifies the Dash header chain from a checkpoint
   bundled with each release: X11 proof of work and DarkGravityWave. It then
   checks the masternode list and quorums DAPI streams against that chain's

@@ -26,8 +26,10 @@ for (const target of ['chrome', 'firefox']) {
   const dir = join(out, target);
   mkdirSync(dir, { recursive: true });
   const sandbox = target === 'chrome';
+  // Catching searches is Chrome only: AMO's policies forbid intercepting searches bound for a search engine.
+  const search = target === 'chrome';
   let wasm;
-  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox140', define: { __SANDBOX__: String(sandbox), __SEARCH__: String(sandbox) } };
+  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox140', define: { __SANDBOX__: String(sandbox), __SEARCH__: String(search) } };
   // The background worker holds the SDK and the chain proof for every tab. A service worker cannot
   // use import(), so it is one file.
   await build({
@@ -52,13 +54,15 @@ for (const target of ['chrome', 'firefox']) {
   cpSync(join(root, 'static'), dir, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(root, 'static', 'manifest.json'), 'utf8'));
   manifest.version = version;
+  if (!search) {
+    delete manifest.optional_permissions;
+    delete manifest.optional_host_permissions;
+  }
   if (!sandbox) {
     delete manifest.sandbox;
     delete manifest.content_security_policy.sandbox;
     delete manifest.minimum_chrome_version;
     manifest.web_accessible_resources[0].resources = ['site.html'];
-    delete manifest.optional_permissions;
-    delete manifest.optional_host_permissions;
     manifest.background = { scripts: ['background.js'], type: 'module' };
     // Firefox leaves an MV3 button in the extensions menu unless it names the toolbar.
     manifest.action.default_area = 'navbar';

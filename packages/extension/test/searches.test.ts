@@ -54,9 +54,14 @@ describe('catching searches', () => {
     expect(await searchesOn()).toBe(false);
   });
 
-  it('is not offered again once the user turned it off', async () => {
+  it('is not offered again once the user turned it off, or denied the grant', async () => {
     install(false, { catchSearches: false });
     expect(await offerSearches()).toBe(false);
+  });
+
+  it('is still offered after the other settings were saved', async () => {
+    install(false, { network: 'testnet' });
+    expect(await offerSearches()).toBe(true);
   });
 
   it('keeps the other settings when one changes', async () => {
