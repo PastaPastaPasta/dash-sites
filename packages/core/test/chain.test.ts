@@ -7,7 +7,7 @@ import { fields, masternodeListDiff } from '../src/chain/dapi.js';
 import { bitsFromTarget, extend, parseHeader, stateFromHeaders, targetFromBits, type ChainNetwork } from '../src/chain/header.js';
 import { asDiff, formatIpv6, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
-import { agreed, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
+import { agreed, learnSeeds, LEARNED_SEEDS, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
 import { toDisplay } from '../src/chain/wire.js';
 
 const fixture = (name: string): Buffer => readFileSync(new URL(`./fixtures/chain/${name}`, import.meta.url));
@@ -314,6 +314,37 @@ describe('choosing nodes and agreeing lists', () => {
     expect(new Set(order).size).toBe(order.length);
     expect(nodeOrder({ seeds }, { nodes: ['n1'] })).toEqual(expect.arrayContaining(seeds));
   });
+
+  it('asks one bundled and one learned seed in every round', () => {
+    const seeds = ['s1', 's2', 's3'];
+    const learnedSeeds = ['l1', 'l2', 'l3'];
+    const stored = Array.from({ length: 12 }, (_, i) => `n${i}`);
+    for (let run = 0; run < 20; run++) {
+      const order = nodeOrder({ seeds, learnedSeeds }, { nodes: stored });
+      for (const round of [order.slice(0, 6), order.slice(6, 12)]) {
+        expect(round.filter((node) => node.startsWith('s'))).toHaveLength(1);
+        expect(round.filter((node) => node.startsWith('l'))).toHaveLength(1);
+      }
+    }
+    // A node in several pools is asked once.
+    const overlapping = nodeOrder({ seeds, learnedSeeds: [...learnedSeeds, 's1'] }, { nodes: [...stored, 'l1', 's2'] });
+    expect(new Set(overlapping).size).toBe(overlapping.length);
+    expect(new Set(overlapping)).toEqual(new Set([...seeds, ...learnedSeeds, ...stored]));
+    // With no stored list, a round is all seeds, still alternating.
+    expect(nodeOrder({ seeds, learnedSeeds: ['l1', 'l2', 'l3'] }, undefined).map((node) => node[0])).toEqual(['s', 'l', 's', 'l', 's', 'l']);
+  });
+
+  it('learns seeds from a proven list, keeping those it still holds', () => {
+    const proven = Array.from({ length: 100 }, (_, i) => `n${i}`);
+    const first = learnSeeds([], proven);
+    expect(first).toHaveLength(LEARNED_SEEDS);
+    expect(new Set(first).size).toBe(LEARNED_SEEDS);
+    const next = learnSeeds(['gone', ...first.slice(0, 10)], proven.filter((node) => node !== first[0]));
+    expect(next.slice(0, 9)).toEqual(first.slice(1, 10));
+    expect(next).not.toContain('gone');
+    expect(next).toHaveLength(LEARNED_SEEDS);
+    expect(learnSeeds(['a'], ['a', 'b'])).toEqual(['a', 'b']);
+  });
 });
 
 describe('syncing from several nodes', () => {
@@ -528,6 +559,36 @@ describe('syncing from several nodes', () => {
       expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
       expect(Date.now() - started).toBeLessThan(10000);
     }, 20000);
+  });
+
+  describe('when the bundled seeds have gone away', () => {
+    const learnedSeeds = ['l1', 'l2', 'l3'];
+    const gone = { silent: true };
+
+    it('starts from learned seeds with no snapshot', async () => {
+      const nodes: Record<string, FakeNode> = { s1: gone, s2: gone, s3: gone };
+      const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], learnedSeeds, dapi: dapi(nodes), random: () => 0.5 });
+      expect(snapshot.listHeight).toBe(tip);
+      expect(snapshot.learnedSeeds?.length).toBeGreaterThanOrEqual(8);
+      expect(snapshot.learnedSeeds?.every((node) => snapshot.nodes.includes(node))).toBe(true);
+    });
+
+    it('does not wait for the bundled seeds once it has a snapshot', async () => {
+      const nodes: Record<string, FakeNode> = { s1: gone, s2: gone, s3: gone };
+      const previous = await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], learnedSeeds, dapi: dapi(nodes), random: () => 0.5 });
+      const started = Date.now();
+      await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], learnedSeeds: previous.learnedSeeds, previous, dapi: dapi(nodes), random: () => 0.5 });
+      expect(Date.now() - started).toBeLessThan(2000);
+      // Without learned seeds, each sync waits out the grace for a bundled seed.
+      const waited = Date.now();
+      await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], previous, dapi: dapi(nodes), random: () => 0.5 });
+      expect(Date.now() - waited).toBeGreaterThanOrEqual(2400);
+    }, 20000);
+
+    it('keeps its learned seeds when a list proves no nodes', async () => {
+      const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], learnedSeeds, dapi: dapi({ a: { diff: withoutNodes }, b: { diff: withoutNodes }, l1: { diff: withoutNodes }, l2: { diff: withoutNodes }, l3: { diff: withoutNodes } }), random: () => 0.5 });
+      expect(snapshot.learnedSeeds).toEqual(learnedSeeds);
+    });
   });
 
   it('needs a second node whose list checks out', async () => {

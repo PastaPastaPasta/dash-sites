@@ -1,6 +1,6 @@
 import type { Network } from '@dash-sites/core';
 import { CHECKPOINTS, SEEDS, SNAPSHOT_VERSION, syncChain, type ChainSnapshot } from '@dash-sites/core/chain';
-import { chainKey } from './shared.js';
+import { chainKey, seedsKey } from './shared.js';
 
 /** The SDK asks again when it meets a quorum it has no key for; the chain is not proven again sooner than this. */
 const REFRESH_FLOOR_MS = 30_000;
@@ -13,6 +13,14 @@ async function stored(network: Network): Promise<ChainSnapshot | undefined> {
     .then((items) => items[chainKey(network)] as ChainSnapshot | undefined)
     .catch(() => undefined);
   return value?.version === SNAPSHOT_VERSION && value.network === network ? value : undefined;
+}
+
+async function learnedSeeds(network: Network): Promise<string[]> {
+  const value = await chrome.storage.local
+    .get(seedsKey(network))
+    .then((items) => items[seedsKey(network)] as unknown)
+    .catch(() => undefined);
+  return Array.isArray(value) ? value.filter((node): node is string => typeof node === 'string' && node.startsWith('https://')) : [];
 }
 
 /**
@@ -74,16 +82,20 @@ export class ChainKeeper {
         const seeds = SEEDS[this.network];
         if (!checkpoint || !seeds) throw new Error(`This build has no checkpoint for ${this.network}`);
         const previous = await this.current();
+        const learned = await learnedSeeds(this.network);
         const next = await syncChain({
           network: this.network,
           checkpoint,
           seeds,
+          learnedSeeds: learned,
           ...(previous ? { previous } : {}),
           onProgress: (message) => {
             for (const listener of this.listeners) listener(message);
           },
         });
         this.snapshot = next;
+        // The learned seeds are stored even after "Forget the verified chain": they are public node addresses, not a proof.
+        if (next.learnedSeeds?.length) await chrome.storage.local.set({ [seedsKey(this.network)]: next.learnedSeeds }).catch(() => undefined);
         if (!this.disposed) await chrome.storage.local.set({ [chainKey(this.network)]: next }).catch((error: unknown) => console.warn('Dash Sites: could not store the chain proof', error));
         return next;
       } finally {

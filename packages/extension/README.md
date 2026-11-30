@@ -50,8 +50,8 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   hash, be later than the median of the last 11, and be less than two hours
   ahead.
   - Six nodes are asked for their tip. Once the extension knows at least 8
-    nodes from a proven list, two of every six still come from the bundled
-    seeds.
+    nodes from a proven list, two of every six still come from the seeds: one
+    bundled, one learned (see Node discovery).
   - Each node is asked only for headers up to the height it claims: its tip, or
     the block of a list it sent.
   - A node that times out or answers short goes to the back of the queue. It is
@@ -129,7 +129,7 @@ The background worker does all of this once, for every tab:
 - **Nothing runs for ordinary browsing.** The worker proves the chain only when
   a viewer asks it to open a name. A viewer that waits pings the worker every
   20 s, so Chrome does not stop it mid-read. "Forget the verified chain" in the
-  settings also stops work already running from storing anything.
+  settings also stops work already running from storing its proof.
 - **Sites** are read and checked once and kept in IndexedDB (up to 40, least
   recently used dropped; a check that finds a site unchanged rewrites only its
   small metadata record). A viewer shows a site Dash Platform proved current in
@@ -175,6 +175,16 @@ mainnet today every evonode advertises IPv4 only. Nodes are untrusted: a node
 that sends invalid headers or a list that does not hash is dropped. A node
 that sends an old tip only delays the sync: others are asked for the higher
 headers.
+
+**Learned seeds.** Each sync that proves nodes keeps 48 of them as learned seeds
+(those it kept before and the list still holds, then others at random), stored
+as `seeds:<network>`, apart from the chain proof. They share the bundled seeds'
+role: each round of six asks one bundled and one learned seed. So a zip whose
+bundled seeds have all gone away still starts, without waiting for them, even
+after its stored proof is gone (a restart from the checkpoint, or "Forget the
+verified chain", which keeps the learned seeds: they are public node
+addresses). Learned seeds come only from lists proven like any other, and every
+header and list they send is checked the same way.
 
 ## Typing `alice.dash`, per browser
 
@@ -243,10 +253,10 @@ does. Search catching can be turned off in the settings.
 - **Storage.** A site gets in-memory `localStorage` and `sessionStorage` (an
   opaque origin has none), so nothing persists across page loads. Cookies,
   IndexedDB and service workers are not available. The extension stores its
-  settings and the proven chain snapshot in `chrome.storage.local`, and the
+  settings, the proven chain snapshot and the learned seeds in `chrome.storage.local`, and the
   sites it checked (record, manifest and files) in its own IndexedDB, keeping
   the 40 most recently used. "Forget the verified chain" in the settings
-  removes the snapshot and the stored sites. Nothing is sent anywhere else.
+  removes the snapshot and the stored sites, and keeps the learned seeds. Nothing is sent anywhere else.
 - **Address bar.** It shows `chrome-extension://…/site.html#alice.dash/path`.
   The viewer's own bar shows `alice.dash/path`.
 
