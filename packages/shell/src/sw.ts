@@ -98,7 +98,7 @@ async function raceNodes(): Promise<{ nodes: string[]; pop?: string | null; alwa
       .map((node) => node.addresses?.platform_https?.[0])
       .filter((host): host is string => typeof host === 'string' && /^(\d+\.\d+\.\d+\.\d+|\[[\da-f:.]+\]):\d{1,5}$/i.test(host))
       .map((host) => `https://${host}`);
-    // Two bundled seeds race too, so the service cannot pick every node a first visit reads from.
+    // Two bundled seeds always race too, so the race is not made of the service's nodes alone.
     const seeds = shuffled(await chain.nodes()).slice(0, 2);
     if (nodes.length > 0) return { nodes, always: seeds, pop: response.headers.get('x-amz-cf-pop') };
   } catch {
@@ -499,5 +499,6 @@ self.addEventListener('fetch', (event) => {
       return new Response('The verifier failed while loading this file.\n', { status: 500, headers: { 'Content-Type': 'text/plain' } });
     });
   event.respondWith(reply);
-  event.waitUntil(reply.then(flushWrites, flushWrites));
+  // Kept alive for the first proof too: it checks the keys this read may have used.
+  event.waitUntil(reply.then(flushWrites, flushWrites).then(() => proving));
 });

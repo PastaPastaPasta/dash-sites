@@ -652,7 +652,7 @@ queries for browsers.
   for a site that keeps files at places and asserts that no recursive IPFS
   gateway is among them.
 - **Choosing nodes**: while the verifier downloads, the worker sends an empty
-  request to 10 nodes and gives the SDK the first to answer
+  request to 10 nodes (12 on a first visit) and gives the SDK the first to answer
   (`packages/shell/src/prefetch.ts`): those of the stored proof, or on a
   name's first visit nodes of the quorum service's masternode list (enabled,
   passing its version check, nearby by the CloudFront edge first) plus two
