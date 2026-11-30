@@ -1,6 +1,6 @@
 import type { Network } from '@dash-sites/core';
 import { clearSites } from './cache.js';
-import { chainKey, loadSettings, seedsKey, parseGateway, saveSettings } from './shared.js';
+import { chainKey, loadSettings, parseGateway, saveSettings, seedsKey } from './shared.js';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 

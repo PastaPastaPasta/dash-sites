@@ -250,8 +250,8 @@ export function learnSeeds(previous: readonly NodeAddress[], proven: readonly No
  */
 export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'learnedSeeds' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
   const seeds = shuffle(options.seeds, options.random);
-  const pool = previous && previous.nodes.length >= 8 ? previous.nodes : (options.learnedSeeds ?? []);
-  const stored = shuffle(pool.filter((node) => !options.seeds.includes(node)), options.random);
+  const known = (previous?.nodes ?? []).filter((node) => !options.seeds.includes(node));
+  const stored = shuffle(known.length >= 8 ? known : (options.learnedSeeds ?? []).filter((node) => !options.seeds.includes(node)), options.random);
   const out: NodeAddress[] = [];
   while (stored.length > 0 || seeds.length > 0) {
     out.push(...seeds.splice(0, stored.length > 0 ? SEEDS_PER_ROUND : ASK), ...stored.splice(0, ASK - SEEDS_PER_ROUND));
@@ -662,6 +662,7 @@ export async function syncChain(options: SyncOptions): Promise<ChainSnapshot> {
     if (!(error instanceof LinkError)) throw error;
     options.onProgress?.(`Starting again from the checkpoint: ${error.message}`);
     // What the stranded chain proved belongs to a branch the network left: its keys and nodes go too.
+    // Learned seeds stay: they are not seeds, so a stranded one is only a node whose headers lose.
     return fromCheckpoint(undefined);
   }
 }

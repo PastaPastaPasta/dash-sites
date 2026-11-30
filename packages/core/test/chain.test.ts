@@ -592,6 +592,16 @@ describe('syncing from several nodes', () => {
       await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s1'], learnedSeeds, dapi: dapi({ s1: { diff: elsewhere } }), random: () => 0.5 })).rejects.toThrow(/seed is on another branch/);
     });
 
+    it('still asks learned seeds after a sync whose stored nodes fell back to the bundled seeds', async () => {
+      const nodes: Record<string, FakeNode> = { s1: gone, s2: gone, s3: gone, l1: { diff: withoutNodes }, l2: { diff: withoutNodes }, l3: { diff: withoutNodes } };
+      const seeds = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+      for (const seed of seeds) nodes[seed] = gone;
+      const previous = await syncChain({ network: 'testnet', checkpoint, seeds, learnedSeeds, dapi: dapi(nodes), random: () => 0.5 });
+      expect(previous.nodes).toEqual(seeds);
+      expect(nodeOrder({ seeds, learnedSeeds }, previous)).toEqual(expect.arrayContaining(learnedSeeds));
+      await syncChain({ network: 'testnet', checkpoint, seeds, learnedSeeds, previous, dapi: dapi(nodes), random: () => 0.5 });
+    }, 20000);
+
     it('keeps its learned seeds when a list proves no nodes', async () => {
       const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], learnedSeeds, dapi: dapi({ a: { diff: withoutNodes }, b: { diff: withoutNodes }, l1: { diff: withoutNodes }, l2: { diff: withoutNodes }, l3: { diff: withoutNodes } }), random: () => 0.5 });
       expect(snapshot.learnedSeeds).toEqual(learnedSeeds);
