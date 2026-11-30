@@ -785,14 +785,24 @@ gateway's shell. The details are in
      origin. Proving from the checkpoint takes about two seconds, so on a
      name's first visit the SDK starts with the keys of
      `quorums.<network>.networks.dash.org` (Dash Core Group, over TLS) while
-     the proof runs. When it lands, each key the service gave must be the
-     proven key of its quorum; if one is not, everything read is dropped as on
+     the proof runs. They reach the SDK through the same local hook as proven
+     keys, which records each one it hands over. When the proof lands, each
+     must be the proven key of its quorum (a quorum the proof does not hold
+     yet gets one more proof); if one is not, everything read is dropped as on
      an owner change, the pages that showed it are reset, and the site is read
-     again under proven keys. So for those first seconds, whoever controls the
-     service together with a lying DAPI node could show a forged site, which
-     the proof then takes down; after that the service is not asked. Site code
-     can write to its origin's Cache Storage and so to the stored proof, but a
-     proof stored there only ever serves that origin's own name.
+     again under proven keys. From then on the hook hands over proven keys
+     only. A proof that cannot be made is retried four times; then the
+     service's keys are not used again and what they read is dropped. So for
+     those first seconds, whoever controls the service together with a lying
+     DAPI node could show a forged site, which the proof then takes down.
+   - **The stored proof is not out of the site's reach.** Site code, and any
+     script a site loads, can write to its origin's Cache Storage, and so
+     replace the stored proof, whose chain tip, keys and nodes the next sync
+     builds on. The extension keeps its proof out of pages' reach; a static
+     host cannot. What such a proof can do stays on that origin, but it
+     includes a name that changes hands: a seller could leave keys and nodes
+     behind that keep proving their own record, so the change is not seen.
+     Re-proving from the bundled checkpoint at intervals would bound this.
   3. **Dash Platform's validators**, as for every Platform application.
 - **A name that changes hands**: one origin per name means a buyer's site would
   inherit what browsers stored for the seller's site. The worker saves one

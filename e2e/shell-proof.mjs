@@ -66,8 +66,9 @@ await withProfile(async (context, events) => {
     const response = await route.fetch();
     const body = await response.json();
     const list = Array.isArray(body.data) ? body.data : body.data?.quorums ?? [];
-    for (const quorum of list) {
-      if (typeof quorum?.key !== 'string') continue;
+    // One forged key: the site still loads under the others, and the proof must take it down.
+    const quorum = list.find((q) => typeof q?.key === 'string');
+    if (quorum) {
       quorum.key = `${quorum.key.slice(0, -4)}${quorum.key.endsWith('0000') ? 'ffff' : '0000'}`;
       forged++;
     }
@@ -76,7 +77,7 @@ await withProfile(async (context, events) => {
   const page = await context.newPage();
   await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
   for (let i = 0; i < 120 && events.length === 0; i++) await page.waitForTimeout(500);
-  check(forged > 0 && events.some((event) => event.includes('served-keys-unconfirmed')), `forged keys from the quorum service (${forged}) are caught when the proof lands`);
+  check(forged > 0 && events.some((event) => event.includes('served-keys-unconfirmed')), `a forged key from the quorum service (in ${forged} answers) is caught when the proof lands`);
   await context.unroute(QUORUMS);
   await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
   const shown = await loaded(page).then(

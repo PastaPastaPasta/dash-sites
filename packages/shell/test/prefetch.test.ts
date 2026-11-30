@@ -10,7 +10,7 @@ import {
 } from '../src/prefetch.js';
 
 /** Proven nodes, as the chain keeper hands them to the prefetch. */
-const nodes = (...hosts: string[]) => async () => hosts.map((host) => `https://${host}`);
+const nodes = (...hosts: string[]) => async () => ({ nodes: hosts.map((host) => `https://${host}`) });
 const MAINNET = networkConfig('mainnet');
 
 function grpcOk(payload: Uint8Array = new Uint8Array([1, 2, 3])): Uint8Array {

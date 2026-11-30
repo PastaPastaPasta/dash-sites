@@ -78,6 +78,16 @@ export class ChainKeeper {
     }
   }
 
+  /** A new proof now, whatever the age of the last one. */
+  prove(): Promise<ChainSnapshot> {
+    return this.run();
+  }
+
+  /** Stores the proof in memory again, after something wiped the origin's storage. */
+  async persist(): Promise<void> {
+    if (this.snapshot) await this.storage.save(this.snapshot).catch(() => undefined);
+  }
+
   /** Nodes of the stored proof, or the bundled seeds before there is one. */
   async nodes(): Promise<string[]> {
     return (await this.current())?.nodes ?? [...(SEEDS[this.network] ?? [])];
@@ -91,7 +101,7 @@ export class ChainKeeper {
           network: this.network,
           checkpoint: CHECKPOINTS[this.network] as NonNullable<(typeof CHECKPOINTS)[ChainNetwork]>,
           seeds: SEEDS[this.network] ?? [],
-          ...(previous ? { previous } : {}),
+          ...(previous ? { previous, learnedSeeds: previous.learnedSeeds ?? [] } : {}),
         });
         this.snapshot = next;
         await this.storage.save(next).catch(() => undefined);

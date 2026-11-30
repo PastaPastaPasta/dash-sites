@@ -52,9 +52,12 @@ workers is told it cannot open Dash Sites. What is still trusted is
 in [the design doc](docs/DESIGN.md#6-security): the page you were sent, and
 Dash Platform's validators. On a name's first visit the SDK starts with the keys
 of Dash's quorum service (`quorums.mainnet.networks.dash.org`) while the proof
-runs, because proving takes about two seconds; when the proof lands every key
-the service gave must match it, or what was read is dropped and read again under
-proven keys. After that the service is not asked.
+runs, because proving takes about two seconds. Those keys go through the same
+local hook as proven ones and are recorded; when the proof lands every one must
+match it, or what was read is dropped and read again under proven keys, and
+from then on only proven keys are handed over. A proof that cannot be made
+(retried four times) stops the service's keys being used. After that first
+visit the service is not asked.
 
 Names on the testnet host `id.dashhq.org` open the same way. Its landing
 page, and the copies served to crawlers, link previews and command-line
