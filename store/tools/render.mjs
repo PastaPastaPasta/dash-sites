@@ -84,21 +84,21 @@ async function capture(target, out, firefox) {
       await frame?.waitForFunction(() => document.body && document.body.innerText.trim().length > 0, null, { timeout: 30000 }).catch(() => undefined);
       await tab.waitForTimeout(2500);
     };
-    await open('forg3', 'light');
+    await open('built4', 'light');
     raw.site = await tab.screenshot();
     await tab.click('#badge');
     await tab.waitForTimeout(400);
     raw.details = await tab.screenshot();
+    await open('d4shhq', 'light');
+    raw.other = await tab.screenshot();
     await open('d4shhq', 'dark');
     raw.dark = await tab.screenshot();
-    await open('built4', 'light');
-    raw.other = await tab.screenshot();
 
     const popup = await context.newPage({ viewport: { width: 330, height: 260 }, deviceScaleFactor: 2 });
     await popup.emulateMedia({ colorScheme: 'light' });
     await popup.goto(`chrome-extension://${id}/popup.html`);
     await popup.waitForFunction(() => document.getElementById('chain').textContent.includes('verified'));
-    await popup.fill('#name', 'forg3.dash');
+    await popup.fill('#name', 'built4.dash');
     raw.popup = await popup.locator('body').screenshot();
     await popup.close();
 
@@ -116,7 +116,7 @@ async function capture(target, out, firefox) {
   try {
     const engine = firefox ? 'Firefox' : 'your browser';
     const shots = [
-      ['1-open-a-site', 'Open .dash sites', 'Type forg3.dash/ and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
+      ['1-open-a-site', 'Open .dash sites', 'Type built4.dash/ and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
       ['2-verified', 'Verified in your browser', `Each file is checked against proofs from the Dash chain, in ${engine}, with no gateway or DNS.`, `<img class="shot" src="${dataUrl(raw.details)}">`],
       ['3-popup', 'Any name, one click', 'The toolbar button opens a name and shows how far the chain is verified.', `<div class="stack"><img class="bg" src="${dataUrl(raw.other)}"><img class="fg" width="330" src="${dataUrl(raw.popup)}"></div>`],
       ['4-dark', 'Light or dark', 'The viewer follows your system theme.', `<img class="shot" src="${dataUrl(raw.dark)}">`],

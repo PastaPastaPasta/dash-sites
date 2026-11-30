@@ -28,7 +28,7 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
 
    The release also has `checkpoints.ts`, the chain checkpoints this build used. It is for the record only, and no store needs it.
 7. In that folder, run `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS`). Every line should say OK.
-8. Optional smoke test, 2 minutes: in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the folder you unzipped the Chrome zip into, then type `forg3.dash/` in the address bar. The site opens and the badge says "Verified from Dash Platform". Remove that copy before installing from the store.
+8. Optional smoke test, 2 minutes: in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the folder you unzipped the Chrome zip into, then type `built4.dash/` in the address bar. The site opens and the badge says "Verified from Dash Platform". Remove that copy before installing from the store.
 
 ## Part B. Chrome Web Store
 
@@ -87,8 +87,8 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
    - I do not sell or transfer user data to third parties, outside of the approved use cases
    - I do not use or transfer user data for purposes that are unrelated to my item's single purpose
    - I do not use or transfer user data to determine creditworthiness or for lending purposes
-6. **Privacy policy URL**: `https://dash-sites.thepasta.org/extension/privacy/`
-   (Before pasting, open it in a browser and check it loads; it is deployed from `store/privacy/index.html` by the Builder workflow on every push to main.)
+6. **Privacy policy URL**: `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md`
+   (`store/PRIVACY.md` on main, as GitHub shows it. Open it once before pasting to check it loads.)
 7. Click **Save draft**.
 
 ### B5. Distribution tab
@@ -139,7 +139,7 @@ Paste "Reviewer notes" from Part D. No login is needed.
 7. **Support email**: leave empty, or a shared address you want public.
 8. **Support website**: `https://github.com/PastaPastaPasta/dash-sites/issues`
 9. **License**: **MIT License**.
-10. **This add-on has a privacy policy**: tick it, and paste the text of the policy. Easiest: open `https://dash-sites.thepasta.org/extension/privacy/`, select from the heading to the end, copy, paste. Add the line `Latest version: https://dash-sites.thepasta.org/extension/privacy/` at the end.
+10. **This add-on has a privacy policy**: tick it, and paste the text of the policy. Easiest: open `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md`, select from the heading to the end, copy, paste. The policy's last section already names that URL as its latest version.
 11. **Notes to Reviewer**: paste "Reviewer notes" from Part D.
 12. Click **Submit Version**.
 
@@ -154,12 +154,12 @@ Paste "Reviewer notes" from Part D. No login is needed.
 ## Part D. Reviewer notes (paste in both stores)
 
 ```
-Dash Sites opens websites published on Dash Platform names (e.g. forg3.dash). No account or login is needed, and the developer runs no server.
+Dash Sites opens websites published on Dash Platform names (e.g. built4.dash). No account or login is needed, and the developer runs no server.
 
 How to test (mainnet, the default):
-1. Type forg3.dash/ (with the slash) in the address bar, or click the toolbar button, type forg3.dash, Open. The first visit verifies the Dash chain from the checkpoint bundled with this release (a few seconds, up to about a minute if the checkpoint is a month old); the badge then says "Verified from Dash Platform" and the site appears. Click the badge to see what was checked.
-2. Other sites: built4.dash, d4shhq.dash. A registered name with no site: p2p.dash ("has no site"). An unregistered name: dashhq.dash ("is not registered").
-3. Settings (gear icon, or the extension's options page): network, an off-by-default web fallback, and "Forget the verified chain". Chrome only: "Open the site when the address bar turns alice.dash into a search", off until ticked; ticking it asks for the optional search-engine and webNavigation permissions, and then a search whose whole query is a .dash address (e.g. a Google search for forg3.dash) opens that site instead. The Firefox build has no search catching and no optional permissions.
+1. Type built4.dash/ (with the slash) in the address bar, or click the toolbar button, type built4.dash, Open. The first visit verifies the Dash chain from the checkpoint bundled with this release (a few seconds, up to about a minute if the checkpoint is a month old); the badge then says "Verified from Dash Platform" and the site appears. Click the badge to see what was checked.
+2. Another site: d4shhq.dash. A registered name with no site: p2p.dash ("has no site"). An unregistered name: dashhq.dash ("is not registered").
+3. Settings (gear icon, or the extension's options page): network, an off-by-default web fallback, and "Forget the verified chain". Chrome only: "Open the site when the address bar turns alice.dash into a search", off until ticked; ticking it asks for the optional search-engine and webNavigation permissions, and then a search whose whole query is a .dash address (e.g. a Google search for built4.dash) opens that site instead. The Firefox build has no search catching and no optional permissions.
 
 Network: only Dash Core and Platform nodes, by IP address, plus files a site itself lists outside Platform (npm CDNs, IPFS gateways). No analytics or telemetry.
 

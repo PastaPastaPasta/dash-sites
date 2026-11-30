@@ -318,7 +318,8 @@ be read.
 
 [store/SUBMIT.md](../../store/SUBMIT.md) is the step-by-step procedure for the
 Chrome Web Store and Firefox Add-ons, with the listing copy, images, privacy
-policy (https://dash-sites.thepasta.org/extension/privacy/) and the AMO
+policy ([store/PRIVACY.md](../../store/PRIVACY.md), linked from the stores as
+https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md) and the AMO
 source-build notes next to it. The release workflow (`ext-v*` tags) publishes
 the two store zips, the source zip AMO needs and a zip of the listing assets,
 after checking that a clean build from the source zip reproduces both store

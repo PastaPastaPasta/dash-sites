@@ -58,7 +58,7 @@ Anyone can publish a site on a Dash Platform name with the builder at https://da
 | --- | --- |
 | Homepage / website | `https://github.com/PastaPastaPasta/dash-sites` |
 | Support site | `https://github.com/PastaPastaPasta/dash-sites/issues` |
-| Privacy policy URL | `https://dash-sites.thepasta.org/extension/privacy/` |
+| Privacy policy URL | `https://github.com/PastaPastaPasta/dash-sites/blob/main/store/PRIVACY.md` |
 | License (AMO) | MIT License |
 
 ## Single purpose (Chrome, Privacy practices tab)
@@ -80,7 +80,7 @@ Open websites published on Dash Platform names (such as alice.dash) by reading t
 
 Screenshot captions (AMO asks for one per image; Chrome has none):
 
-1. Type forg3.dash/ and the site opens, read straight from Dash Platform.
+1. Type built4.dash/ and the site opens, read straight from Dash Platform.
 2. Each file is checked against proofs from the Dash chain, with no gateway or DNS.
 3. The toolbar button opens any name and shows how far the chain is verified.
 4. The viewer follows your system's light or dark theme.
