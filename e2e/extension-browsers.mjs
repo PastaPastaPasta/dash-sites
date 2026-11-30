@@ -38,10 +38,16 @@ async function launchChrome() {
     ignoreDefaultArgs: ['--disable-extensions'],
     args: ['--enable-unsafe-extension-debugging'],
   });
-  const cdp = await context.browser().newBrowserCDPSession();
-  const { id } = await cdp.send('Extensions.loadUnpacked', { path: build });
-  const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker', { predicate: (w) => w.url().includes(id) }));
-  for (let i = 0; i < 100 && (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length === 0; i++) await sleep(100);
+  let id;
+  try {
+    const cdp = await context.browser().newBrowserCDPSession();
+    ({ id } = await cdp.send('Extensions.loadUnpacked', { path: build }));
+    const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker', { predicate: (w) => w.url().includes(id) }));
+    for (let i = 0; i < 100 && (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length === 0; i++) await sleep(100);
+  } catch (error) {
+    await context.close();
+    throw error;
+  }
   const base = `chrome-extension://${id}/`;
   return {
     base,
@@ -85,7 +91,18 @@ async function launchFirefox() {
     // Extension pages are privileged contexts: BiDi reads them only with system access.
     env: { ...process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' },
   });
+  child.on('error', () => undefined);
+  try {
+    return await driveFirefox(child, port, uuid);
+  } catch (error) {
+    child.kill('SIGKILL');
+    throw error;
+  }
+}
+
+async function driveFirefox(child, port, uuid) {
   await new Promise((ok, fail) => {
+    child.on('error', fail);
     const timer = setTimeout(() => fail(new Error('Firefox did not start WebDriver BiDi')), 60000);
     child.stderr.on('data', (data) => {
       if (/WebDriver BiDi listening/.test(String(data))) {
@@ -99,6 +116,10 @@ async function launchFirefox() {
   await new Promise((r, f) => ((ws.onopen = r), (ws.onerror = f)));
   let next = 0;
   const pending = new Map();
+  ws.onclose = () => {
+    for (const settle of pending.values()) settle({ type: 'error', error: 'connection closed' });
+    pending.clear();
+  };
   ws.onmessage = (event) => {
     const message = JSON.parse(event.data);
     if (message.id && pending.has(message.id)) {
@@ -149,7 +170,14 @@ async function launchFirefox() {
       await send('browsingContext.close', { context: first }).catch(() => undefined);
       await send('browser.close').catch(() => undefined);
       ws.close();
-      await new Promise((r) => (child.exitCode !== null ? r() : child.on('exit', r)));
+      await new Promise((r) => {
+        if (child.exitCode !== null) return r();
+        const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
+        child.on('exit', () => {
+          clearTimeout(timer);
+          r();
+        });
+      });
     },
   };
 }

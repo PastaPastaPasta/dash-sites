@@ -1,5 +1,5 @@
 import type { ChainSnapshot } from '@dash-sites/core/chain';
-import { chainKey, loadSettings, parseTarget, searchPermissions, searchesAllowed, viewerUrl } from './shared.js';
+import { chainKey, loadSettings, parseTarget, saveSettings, searchPermissions, searchesAllowed, viewerUrl } from './shared.js';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -42,8 +42,11 @@ async function main(): Promise<void> {
   if (!(settings.catchSearches && (await searchesAllowed()))) {
     $('searches').hidden = false;
     $('allow-searches').addEventListener('click', () => {
-      void chrome.permissions.request(searchPermissions()).then((granted) => {
-        if (granted) $('searches').hidden = true;
+      void chrome.permissions.request(searchPermissions()).then(async (granted) => {
+        if (!granted) return;
+        $('searches').hidden = true;
+        // Also set by the worker on the grant: Firefox closes the popup when it asks, and a grant already held fires no event.
+        await saveSettings({ ...(await loadSettings()), catchSearches: true });
       });
     });
   }

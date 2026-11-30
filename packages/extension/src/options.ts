@@ -37,7 +37,8 @@ async function main(): Promise<void> {
     event.preventDefault();
     const parsed = gateway.value.trim() ? parseGateway(gateway.value) : undefined;
     if (fallback.checked && !parsed) return say(false, 'Enter the domain as an https address with no path, such as dash.site.');
-    void saveSettings({ network: network.value as Network, catchSearches: searches.checked, gatewayFallback: fallback.checked, gateway: parsed?.origin ?? '' }).then(() => {
+    // The search checkbox saves itself (and the worker sets it on a grant made elsewhere), so Save keeps the stored value.
+    void (async () => saveSettings({ ...(await loadSettings()), network: network.value as Network, gatewayFallback: fallback.checked, gateway: parsed?.origin ?? '' }))().then(() => {
       gateway.value = parsed?.origin ?? '';
       say(true, 'Saved.');
     });

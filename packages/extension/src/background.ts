@@ -54,7 +54,7 @@ chrome.permissions.onAdded.addListener(() => {
   void (async () => {
     const settings = await loadSettings();
     if (!settings.catchSearches && (await searchesAllowed())) await saveSettings({ ...settings, catchSearches: true });
-  })();
+  })().catch((error: unknown) => console.error('Dash Sites: could not turn on catching searches', error));
 });
 
 // Viewers ask here to open a name: the chain proof, the SDK and each site's read are shared by all tabs.
