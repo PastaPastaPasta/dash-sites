@@ -16,7 +16,10 @@ Firefox: "Access your data for sites in the dash domain".
 | `storage` | Keeps the settings, the verified chain state (headers, quorum keys, nodes) and the learned seed nodes in `chrome.storage.local`. | The chain proof takes seconds to minutes from the bundled checkpoint; storing it is what makes later visits fast. Nothing is synced (`storage.sync` is not used). |
 | Host `*://*.dash/*` | Lets the redirect and block rules act on `.dash` addresses. | Only the `.dash` top-level domain, which no DNS root serves. The extension reads no page content and injects no scripts there. |
 
-## Optional (asked for when the user turns on "Open the site when the address bar turns alice.dash into a search")
+## Optional, Chrome only (asked for when the user turns on "Open the site when the address bar turns alice.dash into a search")
+
+The Firefox build has no search catching and no optional permissions: AMO's
+policies forbid intercepting searches bound for a search engine.
 
 | Permission | What it does here | Why |
 | --- | --- | --- |

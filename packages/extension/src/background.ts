@@ -2,11 +2,17 @@ import { parseName } from '@dash-sites/core';
 import { SITE_PORT, type ViewerRequest, type WorkerReply } from './protocol.js';
 import { ruleInstaller } from './rules.js';
 import { resetServices, serviceFor } from './service.js';
-import { chainKey, loadSettings, parseTarget, redirectRules, saveSettings, searchesAllowed, targetForSearch, viewerUrl } from './shared.js';
+import { enableOnGrant } from './searches.js';
+import { chainKey, loadSettings, parseTarget, redirectRules, targetForSearch, viewerUrl } from './shared.js';
 
 declare const __SANDBOX__: boolean;
+/** Catching searches is in the Chrome build only: AMO's policies forbid intercepting searches bound for a search engine. */
+declare const __SEARCH__: boolean;
 
-const applyRules = ruleInstaller(chrome.declarativeNetRequest, async () => redirectRules(chrome.runtime.getURL('/'), await loadSettings(), __SANDBOX__));
+const applyRules = ruleInstaller(chrome.declarativeNetRequest, async () => {
+  const settings = await loadSettings();
+  return redirectRules(chrome.runtime.getURL('/'), { ...settings, catchSearches: __SEARCH__ && settings.catchSearches }, __SANDBOX__);
+});
 
 const reapply = (): void => {
   applyRules().catch((error: unknown) => console.error('Dash Sites: could not install the redirect rules', error));
@@ -44,18 +50,18 @@ const onNavigate = (details: chrome.webNavigation.WebNavigationParentedCallbackD
   })();
 };
 const watchSearches = (): void => {
+  if (!__SEARCH__) return;
   const events = chrome.webNavigation?.onBeforeNavigate;
   if (events && !events.hasListener(onNavigate)) events.addListener(onNavigate);
 };
 watchSearches();
 // Firefox closes the popup when its permission prompt opens, so the grant itself turns catching on.
-chrome.permissions.onAdded.addListener(() => {
-  watchSearches();
-  void (async () => {
-    const settings = await loadSettings();
-    if (!settings.catchSearches && (await searchesAllowed())) await saveSettings({ ...settings, catchSearches: true });
-  })().catch((error: unknown) => console.error('Dash Sites: could not turn on catching searches', error));
-});
+if (__SEARCH__) {
+  chrome.permissions.onAdded.addListener(() => {
+    watchSearches();
+    enableOnGrant().catch((error: unknown) => console.error('Dash Sites: could not turn on catching searches', error));
+  });
+}
 
 // Viewers ask here to open a name: the chain proof, the SDK and each site's read are shared by all tabs.
 chrome.runtime.onConnect.addListener((port) => {

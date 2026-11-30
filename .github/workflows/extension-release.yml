@@ -85,7 +85,7 @@ jobs:
       - run: npm test
       - run: node packages/extension/build.mjs
       - name: Lint the Firefox build as AMO does
-        run: npx --yes web-ext@10.8.0 lint --source-dir packages/extension/build/firefox --warnings-as-errors
+        run: npx web-ext lint --source-dir packages/extension/build/firefox --warnings-as-errors
       # AMO reviewers rebuild the add-on from source. The source zip is this commit plus the checkpoints
       # the release moved, and a clean build from it must give the same bytes as the zips published here.
       - name: Source zip for the add-on stores

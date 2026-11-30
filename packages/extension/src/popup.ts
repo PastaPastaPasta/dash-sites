@@ -1,5 +1,8 @@
 import type { ChainSnapshot } from '@dash-sites/core/chain';
-import { chainKey, loadSettings, parseTarget, saveSettings, searchPermissions, searchesAllowed, viewerUrl } from './shared.js';
+import { offerSearches } from './searches.js';
+import { chainKey, loadSettings, parseTarget, searchPermissions, updateSettings, viewerUrl } from './shared.js';
+
+declare const __SEARCH__: boolean;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -39,14 +42,14 @@ async function main(): Promise<void> {
   } else {
     chain.textContent = 'The first site you open verifies the Dash chain from the checkpoint in this release.';
   }
-  if (!(settings.catchSearches && (await searchesAllowed()))) {
+  if (__SEARCH__ && (await offerSearches())) {
     $('searches').hidden = false;
     $('allow-searches').addEventListener('click', () => {
       void chrome.permissions.request(searchPermissions()).then(async (granted) => {
         if (!granted) return;
         $('searches').hidden = true;
         // Also set by the worker on the grant: Firefox closes the popup when it asks, and a grant already held fires no event.
-        await saveSettings({ ...(await loadSettings()), catchSearches: true });
+        await updateSettings({ catchSearches: true });
       });
     });
   }

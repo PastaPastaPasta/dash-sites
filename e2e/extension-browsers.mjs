@@ -43,7 +43,9 @@ async function launchChrome() {
     const cdp = await context.browser().newBrowserCDPSession();
     ({ id } = await cdp.send('Extensions.loadUnpacked', { path: build }));
     const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker', { predicate: (w) => w.url().includes(id) }));
-    for (let i = 0; i < 100 && (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length === 0; i++) await sleep(100);
+    let rules = 0;
+    for (let i = 0; i < 100 && (rules = (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length) === 0; i++) await sleep(100);
+    if (rules === 0) throw new Error('the extension installed no redirect rules within 10 s');
   } catch (error) {
     await context.close();
     throw error;
@@ -129,6 +131,7 @@ async function driveFirefox(child, port, uuid) {
   };
   const send = (method, params = {}) =>
     new Promise((ok, fail) => {
+      if (ws.readyState !== WebSocket.OPEN) return fail(new Error(`${method}: the WebDriver BiDi connection is closed`));
       const id = ++next;
       pending.set(id, (message) => (message.type === 'success' ? ok(message.result) : fail(new Error(`${method}: ${message.error} ${message.message ?? ''}`))));
       ws.send(JSON.stringify({ id, method, params }));
@@ -265,6 +268,9 @@ try {
     check(kept === 'testnet', `settings: the network is still ${kept} after a reload`);
     const searches = await browser.evaluate(options, () => document.getElementById('searches').checked);
     check(searches === false, `settings: catching searches is off until the user grants it (${searches})`);
+    const row = await browser.evaluate(options, () => !document.getElementById('searches-row').hidden);
+    // Firefox builds leave search catching out (AMO forbids intercepting searches bound for an engine).
+    check(row === (browserName === 'chrome'), `settings: the search option is ${row ? 'shown' : 'left out'} in ${browserName}`);
     await browser.evaluate(options, () => {
       document.getElementById('network').value = 'mainnet';
       document.querySelector('#form button:not([type])').click();

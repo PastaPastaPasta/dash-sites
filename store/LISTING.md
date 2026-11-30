@@ -34,14 +34,14 @@ Nothing sits in between. The extension starts from a checkpoint of the Dash chai
 - Verified in your browser: proof of work, the masternode list and the quorum commitments are checked locally, and every file's SHA-256 hash is checked against the record its owner signed on Platform.
 - Fast after the first visit: the verified chain is kept, so later visits only check new blocks, and recently opened sites are kept for quick reloads.
 - Isolated: in Chrome, a site's scripts run in a sandboxed page with no access to the extension, your other tabs or its storage. In Firefox, sites are shown without their scripts.
-- Private: no account, no analytics, no telemetry. Catching searches for .dash names and the optional web fallback are both off until you turn them on.
+- Private: no account, no analytics, no telemetry. Catching searches for .dash names (Chrome) and the optional web fallback are both off until you turn them on.
 - Mainnet by default, with testnet in the settings for developers.
 
 How to open a site:
 - Type alice.dash/ (with the slash) or http://alice.dash in the address bar.
 - Type "dash", a space, then the name.
 - Click the toolbar button and enter the name.
-- Optional: turn on "Open the site when the address bar turns alice.dash into a search" in the settings, and a search for exactly a .dash name opens the site instead, before the search leaves your browser.
+- Chrome only, optional: turn on "Open the site when the address bar turns alice.dash into a search" in the settings, and a search for exactly a .dash name opens the site instead, before the search leaves your browser.
 
 Anyone can publish a site on a Dash Platform name with the builder at https://dash.site/new. The extension is open source (MIT): https://github.com/PastaPastaPasta/dash-sites
 ```
@@ -83,6 +83,6 @@ Screenshot captions (AMO asks for one per image; Chrome has none):
 2. Each file is checked against proofs from the Dash chain, with no gateway or DNS.
 3. The toolbar button opens any name and shows how far the chain is verified.
 4. The viewer follows your system's light or dark theme.
-5. No accounts, no analytics. Catching searches and the web fallback are opt-in.
+5. No accounts, no analytics. Catching searches (Chrome) and the web fallback are opt-in; on AMO use "No accounts, no analytics. Any web fallback is opt-in."
 
 `npm run build:extension && npm run store:assets` renders the images again from live mainnet sites; `npm run store:icons` renders the toolbar icons from `packages/extension/static/icons/*.svg`.

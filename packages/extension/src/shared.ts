@@ -193,7 +193,14 @@ export const searchPermissions = (): chrome.permissions.Permissions => ({
   origins: (chrome.runtime.getManifest() as chrome.runtime.ManifestV3).optional_host_permissions ?? [],
 });
 
-export const searchesAllowed = (): Promise<boolean> => chrome.permissions.contains(searchPermissions()).catch(() => false);
+/** Firefox throws, rather than rejects, for a permission its manifest does not list. */
+export async function searchesAllowed(): Promise<boolean> {
+  try {
+    return await chrome.permissions.contains(searchPermissions());
+  } catch {
+    return false;
+  }
+}
 
 export async function loadSettings(): Promise<Settings> {
   const stored = (await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined;
@@ -202,4 +209,9 @@ export async function loadSettings(): Promise<Settings> {
 
 export async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ settings });
+}
+
+/** Changes only the given fields, over the stored settings as they are now. */
+export async function updateSettings(patch: Partial<Settings>): Promise<void> {
+  await saveSettings({ ...(await loadSettings()), ...patch });
 }
