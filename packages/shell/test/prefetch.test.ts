@@ -54,6 +54,20 @@ describe('grpcStatusFromResponse', () => {
 });
 
 describe('PlatformPrefetch', () => {
+  it('always races the nodes it is told to, next to the ones it picks', async () => {
+    const asked: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      asked.push(new URL(input instanceof Request ? input.url : String(input)).host);
+      return new Response(null, { status: 503 });
+    }) as typeof fetch;
+    const many = Array.from({ length: 40 }, (_, i) => `https://10.0.0.${i}:443`);
+    const prefetch = new PlatformPrefetch({ nodes: async () => ({ nodes: many, always: ['https://9.9.9.9:443', 'https://8.8.8.8:443'] }), fetch: mockFetch, tries: 4 });
+    prefetch.start();
+    expect(await prefetch.takeAddresses(5000, 1)).toBeUndefined();
+    expect(asked).toEqual(expect.arrayContaining(['9.9.9.9', '8.8.8.8']));
+    expect(asked.filter((host) => host.startsWith('10.'))).toHaveLength(4);
+  });
+
   it('prefetches epochs and composite documents from proven nodes in parallel and serves each once via wrapFetch', async () => {
     const calls: string[] = [];
     const epochBytes = grpcOk(new Uint8Array([9, 8, 7]));

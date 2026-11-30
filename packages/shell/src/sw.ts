@@ -87,7 +87,7 @@ const NODE_GRACE_MS = 400;
  * Nodes for the race: those of the stored proof. Before there is one, the quorum service's masternode
  * list, as before (nodes are untrusted and the service's keys are checked anyway), or the bundled seeds.
  */
-async function raceNodes(): Promise<{ nodes: string[]; pop?: string | null }> {
+async function raceNodes(): Promise<{ nodes: string[]; pop?: string | null; always?: string[] }> {
   if (!chain) return { nodes: [] };
   if (await chain.current()) return { nodes: await chain.nodes() };
   try {
@@ -98,7 +98,9 @@ async function raceNodes(): Promise<{ nodes: string[]; pop?: string | null }> {
       .map((node) => node.addresses?.platform_https?.[0])
       .filter((host): host is string => typeof host === 'string' && /^(\d+\.\d+\.\d+\.\d+|\[[\da-f:.]+\]):\d{1,5}$/i.test(host))
       .map((host) => `https://${host}`);
-    if (nodes.length > 0) return { nodes, pop: response.headers.get('x-amz-cf-pop') };
+    // Two bundled seeds race too, so the service cannot pick every node a first visit reads from.
+    const seeds = shuffled(await chain.nodes()).slice(0, 2);
+    if (nodes.length > 0) return { nodes, always: seeds, pop: response.headers.get('x-amz-cf-pop') };
   } catch {
     // The seeds are raced instead.
   }
@@ -200,8 +202,9 @@ const flushWrites = (): Promise<unknown> => Promise.all([...pendingWrites]);
 let proving: Promise<void> | undefined;
 
 async function loadVerifier(): Promise<{ verifier: Verifier; sdk: WebAssembly.Module }> {
-  // A stored proof is checked for new blocks while the verifier downloads. With none, the first proof
-  // starts once the site has been read under the service's keys, so it does not slow that read.
+  // A stored proof is used at once and refreshed in the background once it is 10 minutes old. With
+  // none, the first proof starts once the site has been read under the service's keys, so it does not
+  // slow that read.
   void chain?.current().then((stored) => {
     if (stored) proving ??= proveInBackground();
   });
@@ -347,7 +350,8 @@ async function open(): Promise<PlatformReader> {
   let connecting = true;
   const quorums: SnapshotSource = async () => {
     const proven = await keeper.current();
-    if (!proven) return serviceKeys();
+    // With no proof and no answer from the service, the SDK waits for the proof instead.
+    if (!proven) return serviceKeys().catch(() => keeper.get());
     return connecting ? proven : keeper.refresh();
   };
   const raced = pinned ? await prefetch.takeAddresses(NODE_GRACE_MS, 1) : undefined;
@@ -483,7 +487,8 @@ self.addEventListener('fetch', (event) => {
   }
   if (request.mode === 'navigate' && request.destination === 'document' && !host.proved) {
     event.respondWith(new Response(__BOOT_PAGE__, { headers: BOOT_HEADERS }));
-    event.waitUntil(host.prove().catch(() => undefined).then(flushWrites));
+    // The first proof checks the keys this read used: the worker is kept alive for it.
+    event.waitUntil(host.prove().catch(() => undefined).then(flushWrites).then(() => proving));
     return;
   }
   const reply = host

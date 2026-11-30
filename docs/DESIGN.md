@@ -637,8 +637,9 @@ queries for browsers.
   every chunk and file against its SHA-256 before answering. Anything that
   does not verify is refused.
 - **What the browser contacts**: the host for the shell; Dash Platform
-  evonodes (`<ip>:443`: the bundled seeds, then those of the proven masternode
-  list); on a name's first visit only, the quorum key service
+  evonodes (`<ip>:443`: on a name's first visit, nodes of the quorum key
+  service's masternode list plus two bundled seeds, then those of the proven
+  masternode list); on a name's first visit only, the quorum key service
   `quorums.<network>.networks.dash.org`, whose keys are checked against the
   chain proof (see §6); and,
   only for a site whose manifest names external npm files (§3),
@@ -650,17 +651,18 @@ queries for browsers.
   external files; `e2e/elsewhere.mjs` prints the hosts the worker contacted
   for a site that keeps files at places and asserts that no recursive IPFS
   gateway is among them.
-- **Choosing nodes**: while the verifier downloads, the worker reads that
-  masternode list (enabled nodes that passed the service's version check),
-  sends an empty request to 10 random ones, and gives the SDK the first 4 to
-  answer healthily (`packages/shell/src/nodes.ts`). Each document query then
-  finds an open connection and a cached CORS preflight (DAPI allows 20 days;
-  Chrome keeps 2 hours) instead of paying for both on a random, possibly
-  distant node. With fewer than 2 answers within 2.5 s of the list, or if
-  the pick is not done 0.6 s after the verifier is ready, the SDK chooses
-  nodes itself. After the first failed query on the picked nodes, the worker
-  moves to the SDK's own list for the rest of its life, so a short outage
-  that gets the few picked nodes banned does not stall it. Which node
+- **Choosing nodes**: while the verifier downloads, the worker sends an empty
+  request to 10 nodes and gives the SDK the first to answer
+  (`packages/shell/src/prefetch.ts`): those of the stored proof, or on a
+  name's first visit nodes of the quorum service's masternode list (enabled,
+  passing its version check, nearby by the CloudFront edge first) plus two
+  bundled seeds. Each document query then finds an open connection and a
+  cached CORS preflight (DAPI allows 20 days; Chrome keeps 2 hours) instead of
+  paying for both on a random, possibly distant node. With no node picked in
+  time, the SDK gets 12 proven nodes (or seeds). After the first failed query
+  on the picked nodes, the worker moves to a wider sample of proven nodes for
+  the rest of its life, so a short outage that gets the few picked nodes
+  banned does not stall it. Which node
   answers cannot change what is shown beyond the SDK's tolerance for a node
   that is a little behind, as before: every answer is proof-checked. The
   cost is that the 10 probed operators see the visitor's address and the
@@ -792,9 +794,12 @@ gateway's shell. The details are in
      an owner change, the pages that showed it are reset, and the site is read
      again under proven keys. From then on the hook hands over proven keys
      only. A proof that cannot be made is retried four times; then the
-     service's keys are not used again and what they read is dropped. So for
-     those first seconds, whoever controls the service together with a lying
-     DAPI node could show a forged site, which the proof then takes down.
+     service's keys are not used again and what they read is dropped. If the
+     service does not answer, the first visit waits for the proof instead. So
+     during a name's first read and its proof (about three seconds, longer if
+     the proof has to be retried), whoever controls the service could show a
+     forged site, using its own nodes from the list it serves (two bundled
+     seeds race too), which the proof then takes down.
    - **The stored proof is not out of the site's reach.** Site code, and any
      script a site loads, can write to its origin's Cache Storage, and so
      replace the stored proof, whose chain tip, keys and nodes the next sync

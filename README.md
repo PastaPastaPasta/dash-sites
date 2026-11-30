@@ -33,12 +33,13 @@ open `https://alice.dash.site/`, your browser does the rest:
 
 1. The page installs the service worker and shows "Loading alice.dash.site…"
    with a progress bar. Technical detail sits behind "Details", and on errors.
-2. The worker loads the verifier (the Dash SDK built to WebAssembly). While it
-   downloads, the worker proves the Dash chain from the checkpoint and seeds it
-   was built with, as the extension does: headers by proof of work, then the
-   masternode list and Platform quorum keys against that chain's coinbase. It
-   keeps the proof, so later visits only check new blocks, and picks fast
-   Platform nodes from the proven list.
+2. The worker loads the verifier (the Dash SDK built to WebAssembly) and
+   proves the Dash chain from the checkpoint and seeds it was built with, as
+   the extension does: headers by proof of work, then the masternode list and
+   Platform quorum keys against that chain's coinbase. It keeps the proof, so
+   later visits only check new blocks, and picks fast Platform nodes from the
+   proven list. On a name's first visit the proof runs right after the first
+   read (see below).
 3. The worker uses Platform proofs to check who owns `alice.dash` and which
    site record that owner published. It then fetches the files from Platform
    nodes and checks each one against the SHA-256 in the proved manifest

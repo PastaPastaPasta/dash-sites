@@ -189,6 +189,7 @@ export class SiteHost {
       this.saved = { epoch, resetPending: true };
       await this.options.store.saveState(this.saved).catch(() => undefined);
     }
+    if (generation !== this.generation) return this.check();
     this.answer = { resolution, at: this.now() };
     if (ownerChanged && before) this.options.onOwnerChange?.();
     return resolution;

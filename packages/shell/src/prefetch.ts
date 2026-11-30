@@ -8,7 +8,7 @@ export interface PrefetchOptions extends Omit<BaseOptions, 'candidates'> {
    * Platform nodes to race, as `https://host:port`, and the CloudFront edge the visitor was served from
    * when known, to put nearby nodes first. Nodes are untrusted: every answer is proof-checked.
    */
-  nodes: () => Promise<{ nodes: string[]; pop?: string | null }>;
+  nodes: () => Promise<{ nodes: string[]; pop?: string | null; always?: string[] }>;
   geo?: NodeGeo;
   tries?: number;
 }
@@ -21,8 +21,8 @@ export class PlatformPrefetch extends Prefetch {
 
   protected override async candidates(): Promise<string[]> {
     const { geo, tries = 10 } = this.shell;
-    const { nodes, pop } = await this.shell.nodes();
-    const hosts = nodes.map((node) => node.replace(/^https:\/\//, ''));
-    return selectBiasedCandidates(hosts, visitorCoords(pop), geo, { tries }).map((host) => `https://${host}`);
+    const { nodes, pop, always = [] } = await this.shell.nodes();
+    const hosts = nodes.filter((node) => !always.includes(node)).map((node) => node.replace(/^https:\/\//, ''));
+    return [...always, ...selectBiasedCandidates(hosts, visitorCoords(pop), geo, { tries }).map((host) => `https://${host}`)];
   }
 }
