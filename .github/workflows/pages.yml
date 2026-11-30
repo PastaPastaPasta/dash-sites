@@ -33,6 +33,8 @@ jobs:
           BUILDER_CNAME: ${{ vars.BUILDER_CNAME }}
           GATEWAY_DOMAIN: ${{ vars.GATEWAY_DOMAIN || 'id.dashhq.org' }}
           NETWORK: ${{ vars.NETWORK || 'testnet' }}
+      # The extension's privacy policy, linked from both add-on stores, at /extension/privacy/.
+      - run: mkdir -p packages/builder/dist/extension/privacy && cp store/privacy/index.html packages/builder/dist/extension/privacy/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

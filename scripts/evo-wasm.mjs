@@ -12,8 +12,11 @@ function only(text, pattern, what) {
  * The Dash SDK bundle carries its WebAssembly inline as base64 of gzip. This esbuild plugin takes
  * it out and hands the bytes to `onWasm`, and makes the SDK's init use the compiled module the page
  * puts at `globalThis.dashSitesSdk` instead.
+ *
+ * With `noEval`, the SDK's two `Function` constructors throw instead: extension pages forbid eval,
+ * so they throw there anyway, and the add-on stores reject code that builds code from strings.
  */
-export function evoWasmPlugin(onWasm) {
+export function evoWasmPlugin(onWasm, { noEval = false } = {}) {
   return {
     name: 'evo-sdk-wasm',
     setup(b) {
@@ -27,6 +30,13 @@ export function evoWasmPlugin(onWasm) {
         const init = only(code, /async function ([\w$]+)\(([\w$]+)\)\{if\(([\w$]+)\)\{if\(void 0===\2\)\{return [\w$]+\(\{module:await [\w$]+\(\)\}\)\}return ([\w$]+)\(\2\)\}/, 'WebAssembly init');
         const [whole, , arg, , instantiate] = init;
         code = code.replace(whole, () => whole.replace('{', () => `{if(void 0===${arg})return ${instantiate}({module_or_path:globalThis.dashSitesSdk});`));
+        if (noEval) {
+          const bindgen = only(code, /(__wbg_new_no_args_[0-9a-f]+:function\(([\w$]+),([\w$]+)\)\{)return new Function\([\w$]+\(\2,\3\)\)\}/, 'Function constructor import');
+          code = code.replace(bindgen[0], () => `${bindgen[1]}throw new EvalError("code generation from strings is disabled")}`);
+          const zlib = only(code, /new Function\('return import\("node:zlib"\)'\)/, 'node:zlib import');
+          code = code.replace(zlib[0], () => '(()=>Promise.reject(new Error("node:zlib is only in Node")))');
+          if (code.includes('new Function')) throw new Error('evo-sdk: a Function constructor is left; update the patch in scripts/evo-wasm.mjs');
+        }
         return { contents: code, loader: 'js' };
       });
     },

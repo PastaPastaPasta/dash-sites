@@ -26,7 +26,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
       NOTES_FROM: ${{ inputs.notes_from }}
@@ -84,6 +84,36 @@ jobs:
           cp "$file" "$RUNNER_TEMP/checkpoints.ts"
       - run: npm test
       - run: node packages/extension/build.mjs
+      - name: Lint the Firefox build as AMO does
+        run: npx --yes web-ext@10.8.0 lint --source-dir packages/extension/build/firefox --warnings-as-errors
+      # AMO reviewers rebuild the add-on from source. The source zip is this commit plus the checkpoints
+      # the release moved, and a clean build from it must give the same bytes as the zips published here.
+      - name: Source zip for the add-on stores
+        env:
+          TZ: UTC
+        run: |
+          src="$RUNNER_TEMP/source"
+          mkdir -p "$src"
+          git archive --format=tar HEAD | tar -x -C "$src"
+          cp packages/core/src/chain/checkpoints.ts "$src/packages/core/src/chain/checkpoints.ts"
+          zip="$GITHUB_WORKSPACE/packages/extension/build/dash-sites-extension-source-$VERSION.zip"
+          cd "$src"
+          find . -exec touch -h -d '2026-01-01 00:00:00' {} +
+          find . -type f -printf '%P\n' | LC_ALL=C sort | zip -X -q -@ "$zip"
+      - name: Rebuild from the source zip and compare
+        run: |
+          check="$RUNNER_TEMP/rebuild"
+          mkdir -p "$check"
+          unzip -q "packages/extension/build/dash-sites-extension-source-$VERSION.zip" -d "$check"
+          (cd "$check" && npm ci --no-audit --no-fund && npx tsc -b && node packages/extension/build.mjs)
+          for target in chrome firefox; do
+            cmp "packages/extension/build/dash-sites-extension-$target-$VERSION.zip" "$check/packages/extension/build/dash-sites-extension-$target-$VERSION.zip"
+          done
+          echo "both zips rebuilt byte for byte from the source zip"
+      - name: Store listing assets
+        run: |
+          cd store
+          find . -type f -printf '%P\n' | LC_ALL=C sort | zip -X -q -@ "$GITHUB_WORKSPACE/packages/extension/build/dash-sites-extension-store-$VERSION.zip"
       - name: Checksums
         working-directory: packages/extension/build
         run: sha256sum dash-sites-extension-*.zip | tee SHA256SUMS
@@ -100,6 +130,8 @@ jobs:
             echo "**Chrome:** unzip \`dash-sites-extension-chrome-$VERSION.zip\`, open \`chrome://extensions\`, turn on Developer mode, choose \"Load unpacked\" and pick the unzipped folder."
             echo
             echo "**Firefox:** open \`about:debugging#/runtime/this-firefox\`, choose \"Load Temporary Add-on…\" and pick \`dash-sites-extension-firefox-$VERSION.zip\`."
+            echo
+            echo "**Stores:** \`dash-sites-extension-source-$VERSION.zip\` is the source to attach on AMO (a clean \`npm ci && npx tsc -b && node packages/extension/build.mjs\` in it rebuilds both zips byte for byte; this run checked that). \`dash-sites-extension-store-$VERSION.zip\` holds the listing assets; follow \`store/SUBMIT.md\`."
             echo
             echo "SHA256 sums are in \`SHA256SUMS\`."
             echo

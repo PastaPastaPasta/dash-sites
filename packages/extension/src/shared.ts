@@ -187,6 +187,14 @@ export function gatewayUrl(settings: Settings, target: Target): string | undefin
   return gateway ? `${gateway.protocol}//${target.label}.${gateway.host}${target.path}${target.search}` : undefined;
 }
 
+/** What catching searches needs beyond install: the listed engines' hosts for the rules, and webNavigation for the rest. */
+export const searchPermissions = (): chrome.permissions.Permissions => ({
+  permissions: ['webNavigation'],
+  origins: (chrome.runtime.getManifest() as chrome.runtime.ManifestV3).optional_host_permissions ?? [],
+});
+
+export const searchesAllowed = (): Promise<boolean> => chrome.permissions.contains(searchPermissions()).catch(() => false);
+
 export async function loadSettings(): Promise<Settings> {
   const stored = (await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined;
   return { ...DEFAULT_SETTINGS, ...stored };

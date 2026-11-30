@@ -9,13 +9,15 @@ const root = dirname(fileURLToPath(import.meta.url));
 const out = join(root, 'build');
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 rmSync(out, { recursive: true, force: true });
+// Zip times are local wall-clock fields: a date built from local fields gives the same bytes in every time zone.
+const MTIME = new Date(2026, 0, 1);
 
 function tree(dir, prefix = '') {
   const files = {};
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) Object.assign(files, tree(path, `${prefix}${entry.name}/`));
-    else files[`${prefix}${entry.name}`] = [new Uint8Array(readFileSync(path)), { mtime: new Date('2026-01-01T00:00:00Z') }];
+    else files[`${prefix}${entry.name}`] = [new Uint8Array(readFileSync(path)), { mtime: MTIME }];
   }
   return files;
 }
@@ -25,7 +27,7 @@ for (const target of ['chrome', 'firefox']) {
   mkdirSync(dir, { recursive: true });
   const sandbox = target === 'chrome';
   let wasm;
-  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox128', define: { __SANDBOX__: String(sandbox) } };
+  const common = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning', target: sandbox ? 'chrome124' : 'firefox140', define: { __SANDBOX__: String(sandbox) } };
   // The background worker holds the SDK and the chain proof for every tab. A service worker cannot
   // use import(), so it is one file.
   await build({
@@ -33,7 +35,7 @@ for (const target of ['chrome', 'firefox']) {
     entryPoints: [join(root, 'src', 'background.ts')],
     outdir: dir,
     format: 'esm',
-    plugins: [evoWasmPlugin((bytes) => (wasm = bytes)), x11StrictPlugin()],
+    plugins: [evoWasmPlugin((bytes) => (wasm = bytes), { noEval: true }), x11StrictPlugin()],
   });
   await build({
     ...common,
@@ -56,7 +58,14 @@ for (const target of ['chrome', 'firefox']) {
     delete manifest.minimum_chrome_version;
     manifest.web_accessible_resources[0].resources = ['site.html'];
     manifest.background = { scripts: ['background.js'], type: 'module' };
-    manifest.browser_specific_settings = { gecko: { id: 'dash-sites@thepasta.org', strict_min_version: '128.0', data_collection_permissions: { required: ['none'] } } };
+    // Firefox leaves an MV3 button in the extensions menu unless it names the toolbar.
+    manifest.action.default_area = 'navbar';
+    // data_collection_permissions needs Firefox 140 (the current ESR) and Firefox for Android 142. The name a
+    // user opens goes to Dash Platform nodes, which AMO counts as browsing activity.
+    manifest.browser_specific_settings = {
+      gecko: { id: 'dash-sites@thepasta.org', strict_min_version: '140.0', data_collection_permissions: { required: ['browsingActivity'] } },
+      gecko_android: { strict_min_version: '142.0' },
+    };
     rmSync(join(dir, 'sandbox.html'));
   }
   writeFileSync(join(dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
