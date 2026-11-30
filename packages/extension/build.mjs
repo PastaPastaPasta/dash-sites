@@ -57,11 +57,16 @@ for (const target of ['chrome', 'firefox']) {
   if (!search) {
     delete manifest.optional_permissions;
     delete manifest.optional_host_permissions;
-    const options = join(dir, 'options.html');
-    const html = readFileSync(options, 'utf8');
-    const row = /\n\s*<label class="check" id="searches-row"[^\n]*<\/label>\n/;
-    if (!row.test(html)) throw new Error('options.html: the search row changed; update the Firefox strip in build.mjs');
-    writeFileSync(options, html.replace(row, '\n'));
+    // The pages' search markup goes too, so the add-on holds no search UI at all.
+    for (const [page, line] of [
+      ['options.html', /\r?\n[ \t]*<label class="check" id="searches-row"[^\r\n]*<\/label>(?=\r?\n)/],
+      ['popup.html', /\r?\n[ \t]*<p id="searches" hidden>[^\r\n]*<\/p>(?=\r?\n)/],
+    ]) {
+      const path = join(dir, page);
+      const html = readFileSync(path, 'utf8');
+      if (!line.test(html)) throw new Error(`${page}: the search markup changed; update the Firefox strip in build.mjs`);
+      writeFileSync(path, html.replace(line, ''));
+    }
   }
   if (!sandbox) {
     delete manifest.sandbox;

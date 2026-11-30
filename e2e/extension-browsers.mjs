@@ -265,12 +265,13 @@ try {
     check(saved === 'Saved.', `settings: switching to testnet says ${JSON.stringify(saved)}`);
     await browser.go(options, `${browser.base}options.html`);
     // The select reads mainnet until the stored settings load, so wait for the saved value itself.
-    const kept = (await waitFor(browser, options, () => (document.getElementById('network')?.value === 'testnet' ? 'testnet' : undefined), 10000)) ?? 'mainnet';
+    await waitFor(browser, options, () => document.getElementById('network')?.value === 'testnet', 10000);
+    const kept = await browser.evaluate(options, () => document.getElementById('network')?.value ?? 'no network select');
     check(kept === 'testnet', `settings: the network is still ${kept} after a reload`);
     const searches = await browser.evaluate(options, () => document.getElementById('searches')?.checked ?? false);
     check(searches === false, `settings: catching searches is off until the user grants it (${searches})`);
     // Chrome shows the row once its search handlers are attached, which also enables the checkbox.
-    if (browserName === 'chrome') await waitFor(browser, options, () => !document.getElementById('searches').disabled || undefined, 10000);
+    if (browserName === 'chrome') check(Boolean(await waitFor(browser, options, () => !document.getElementById('searches').disabled, 10000)), 'settings: the search handlers are attached in chrome');
     const row = await browser.evaluate(options, () => Boolean(document.getElementById('searches-row')) && !document.getElementById('searches-row').hidden);
     // Firefox builds leave search catching out (AMO forbids intercepting searches bound for an engine).
     check(row === (browserName === 'chrome'), `settings: the search option is ${row ? 'shown' : 'left out'} in ${browserName}`);
