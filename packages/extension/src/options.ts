@@ -19,8 +19,8 @@ async function main(): Promise<void> {
   const fallback = $<HTMLInputElement>('fallback');
   const gateway = $<HTMLInputElement>('gateway');
   network.value = settings.network;
-  $('searches-row').hidden = !__SEARCH__;
   if (__SEARCH__) {
+    $('searches-row').hidden = false;
     searches.checked = await searchesOn();
     // A grant from the popup, or access changed in the browser's own settings, shows here too.
     const refresh = (): void => void searchesOn().then((on) => (searches.checked = on));

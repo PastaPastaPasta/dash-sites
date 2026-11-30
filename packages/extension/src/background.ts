@@ -3,7 +3,7 @@ import { SITE_PORT, type ViewerRequest, type WorkerReply } from './protocol.js';
 import { ruleInstaller } from './rules.js';
 import { resetServices, serviceFor } from './service.js';
 import { enableOnGrant } from './searches.js';
-import { chainKey, loadSettings, parseTarget, redirectRules, targetForSearch, viewerUrl } from './shared.js';
+import { chainKey, loadSettings, parseTarget, searchRules, siteRules, targetForSearch, viewerUrl } from './shared.js';
 
 declare const __SANDBOX__: boolean;
 /** Catching searches is in the Chrome build only: AMO's policies forbid intercepting searches bound for a search engine. */
@@ -11,7 +11,8 @@ declare const __SEARCH__: boolean;
 
 const applyRules = ruleInstaller(chrome.declarativeNetRequest, async () => {
   const settings = await loadSettings();
-  return redirectRules(chrome.runtime.getURL('/'), { ...settings, catchSearches: __SEARCH__ && settings.catchSearches }, __SANDBOX__);
+  const base = chrome.runtime.getURL('/');
+  return [...siteRules(base, __SANDBOX__), ...(__SEARCH__ && settings.catchSearches ? searchRules(base) : [])];
 });
 
 const reapply = (): void => {

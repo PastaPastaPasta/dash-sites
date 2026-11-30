@@ -84,6 +84,6 @@ Screenshot captions (AMO asks for one per image; Chrome has none):
 2. Each file is checked against proofs from the Dash chain, with no gateway or DNS.
 3. The toolbar button opens any name and shows how far the chain is verified.
 4. The viewer follows your system's light or dark theme.
-5. No accounts, no analytics. Catching searches (Chrome) and the web fallback are opt-in; on AMO use "No accounts, no analytics. Any web fallback is opt-in."
+5. No accounts, no analytics. Any web fallback is opt-in.
 
 `npm run build:extension && npm run store:assets` renders the images again from live mainnet sites; `npm run store:icons` renders the toolbar icons from `packages/extension/static/icons/*.svg`.
