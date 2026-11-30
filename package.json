@@ -28,6 +28,8 @@
     "chain:checkpoint": "node scripts/chain-checkpoint.mjs",
     "e2e:extension-cold": "node e2e/extension-cold.mjs packages/extension/build/chrome",
     "e2e:extension-dead-seeds": "node e2e/extension-dead-seeds.mjs packages/extension/build/chrome",
+    "e2e:shell-cold": "node e2e/shell-cold.mjs",
+    "e2e:shell-proof": "node e2e/shell-proof.mjs",
     "e2e:extension-errors": "node e2e/extension-errors.mjs packages/extension/build/chrome",
     "store:icons": "node packages/extension/scripts/icons.mjs",
     "store:assets": "node store/tools/render.mjs",

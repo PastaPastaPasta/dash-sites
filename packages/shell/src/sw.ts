@@ -12,18 +12,24 @@ import {
   type Network,
   type PlatformReader,
 } from '@dash-sites/core';
+import { setX11, x11FromWasm, type ChainSnapshot } from '@dash-sites/core/chain';
+import { cacheStorage, ChainKeeper } from './chain.js';
 import { hostedDenylist } from './hosted-denylist.js';
 import { parseSaved, resetLocation, SiteHost, type Reply } from './host.js';
 import { BrowserStore, SHELL_CACHE } from './store.js';
 import type { Inflater } from './inflate.js';
 import { NODE_GEO } from './node-geo.js';
 import { unpinOnFailure } from './nodes.js';
+import { LIST_LIMIT_MS } from '@dash-sites/core/prefetch';
 import { PlatformPrefetch } from './prefetch.js';
+import { keySource } from './keys.js';
+import { serviceSnapshot, unconfirmedKeys } from './provisional.js';
 import type { Verifier } from './verifier.js';
 
 declare const self: ServiceWorkerGlobalScope & { dashSitesVerifier?: Verifier };
 declare const __VERIFIER__: Pinned;
 declare const __SDK__: Pinned;
+declare const __X11__: Pinned;
 declare const __NETWORK__: string;
 declare const __CONTRACT_ID__: string;
 declare const __BUILDER_URL__: string;
@@ -53,7 +59,7 @@ const matches = async (bytes: Uint8Array, file: Pinned): Promise<boolean> =>
 const VERIFIER_URLS = [__VERIFIER__.url, __SDK__.url];
 /** Where this worker keeps its copy of the IPFS client, which it downloads from npm by hash. */
 const IPFS_KEY = `/dash-sites-module-${IPFS_MODULE.sha256}`;
-const KEPT_URLS = [...VERIFIER_URLS, IPFS_KEY];
+const KEPT_URLS = [...VERIFIER_URLS, __X11__.url, IPFS_KEY];
 
 const label = self.location.hostname.split('.')[0] as string;
 const parsedLabel = parseName(label);
@@ -64,19 +70,122 @@ const firstVisit = store.loadState().then(
   () => true,
 );
 
-const QUORUM_URL = __NETWORK__ === 'mainnet' || __NETWORK__ === 'testnet' ? `https://quorums.${__NETWORK__}.networks.dash.org` : '';
+/**
+ * The quorum keys come from the Dash chain this worker proves itself, as in the extension. A build
+ * for a network with no bundled checkpoint (a local devnet) uses the SDK's own.
+ */
+const chain = ChainKeeper.supports(__NETWORK__) ? new ChainKeeper(__NETWORK__, cacheStorage(SHELL_CACHE, __NETWORK__), { ready: () => loadX11() }) : undefined;
+/**
+ * Proving the chain from the checkpoint takes about two seconds. Until this origin has a proof, the
+ * SDK starts with the keys of Dash's quorum service, recorded as they are handed over; when the proof
+ * lands each one must be the proven key of its quorum ({@link confirmProvisional}), or everything read
+ * is dropped and read again. From then on, and on every later visit, only proven keys are handed over.
+ */
+const QUORUM_URL = chain ? `https://quorums.${chain.network}.networks.dash.org` : '';
 /** How long a worker whose verifier is ready waits for the node pick when fewer than 2 nodes have answered. */
 const NODE_GRACE_MS = 400;
 
+/**
+ * Nodes for the race: those of the stored proof. Before there is one, the quorum service's masternode
+ * list, as before (nodes are untrusted and the service's keys are checked anyway), or the bundled seeds.
+ */
+async function raceNodes(): Promise<{ nodes: string[]; pop?: string | null; always?: string[] }> {
+  if (!chain) return { nodes: [] };
+  if (await chain.current()) return { nodes: await chain.nodes() };
+  try {
+    const response = await nativeFetch(`${QUORUM_URL}/masternodes`, { credentials: 'omit', signal: AbortSignal.timeout(LIST_LIMIT_MS) });
+    const { data } = (await response.json()) as { data?: Array<{ status?: string; versionCheck?: string; addresses?: { platform_https?: string[] } }> };
+    const nodes = (data ?? [])
+      .filter((node) => node.status === 'ENABLED' && node.versionCheck === 'success')
+      .map((node) => node.addresses?.platform_https?.[0])
+      .filter((host): host is string => typeof host === 'string' && /^(\d+\.\d+\.\d+\.\d+|\[[\da-f:.]+\]):\d{1,5}$/i.test(host))
+      .map((host) => `https://${host}`);
+    // Two bundled seeds always race too, so the race is not made of the service's nodes alone.
+    const seeds = shuffled(await chain.nodes()).slice(0, 2);
+    if (nodes.length > 0) return { nodes, always: seeds, pop: response.headers.get('x-amz-cf-pop') };
+  } catch {
+    // The seeds are raced instead.
+  }
+  return { nodes: await chain.nodes() };
+}
+
 const prefetch = new PlatformPrefetch({
-  quorumUrl: QUORUM_URL,
+  nodes: raceNodes,
+  warm: async () => ((await chain?.current()) ? [] : [`${QUORUM_URL}/quorums`, `${QUORUM_URL}/previous`]),
   fetch: nativeFetch,
   geo: NODE_GEO[__NETWORK__ as Network],
   contractId: config.contractId,
   normalizedLabel: parsedLabel?.normalized,
   preload: firstVisit,
 });
-globalThis.fetch = prefetch.wrapFetch(nativeFetch);
+const warmFetch = prefetch.wrapFetch(nativeFetch);
+globalThis.fetch = warmFetch;
+
+/** Keys of the quorum service handed to the SDK before this worker had a proof, by quorum hash. */
+const provisional = new Map<string, string>();
+let fromService: Promise<ChainSnapshot> | undefined;
+/** Set when no proof could be made: the service's keys are not used again in this worker. */
+let serviceRefused = false;
+
+/** The service's `/quorums` and `/previous`, as the local quorum hook answers them; every key handed over is recorded. */
+function serviceKeys(): Promise<ChainSnapshot> {
+  if (serviceRefused || !chain) return Promise.reject(new Error('no chain proof could be made, and the quorum service is not trusted alone'));
+  const network = chain.network;
+  fromService ??= (async () => {
+    const read = async (path: string): Promise<unknown> => {
+      const response = await warmFetch(`${QUORUM_URL}${path}`, { credentials: 'omit', signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error(`the quorum service answered ${response.status}`);
+      return ((await response.json()) as { data?: unknown }).data;
+    };
+    const [current, previous] = await Promise.all([read('/quorums'), read('/previous')]);
+    const { snapshot, served } = serviceSnapshot(network, current, previous);
+    for (const [hash, key] of served) provisional.set(hash, key);
+    return snapshot;
+  })().catch((error: unknown) => {
+    fromService = undefined;
+    throw error;
+  });
+  return fromService;
+}
+
+/**
+ * Checks the service's keys against this worker's proof. A key the proof holds otherwise is forged; a
+ * quorum it does not hold yet gets one more proof. Anything not confirmed drops what was read under
+ * those keys and resets the pages that showed it, as on an owner change.
+ */
+async function confirmProvisional(snapshot: ChainSnapshot): Promise<void> {
+  let left = unconfirmedKeys(provisional, snapshot);
+  if (left.forged.length === 0 && left.unknown.length > 0 && chain) left = unconfirmedKeys(provisional, await chain.prove().catch(() => snapshot));
+  provisional.clear();
+  if (left.forged.length === 0 && left.unknown.length === 0) return;
+  console.warn('dash-sites', { event: 'served-keys-unconfirmed', ...left });
+  await distrust();
+}
+
+async function distrust(): Promise<void> {
+  reader = undefined;
+  await host.distrust();
+  await chain?.persist();
+  await resetClients();
+}
+
+/** This worker's first proof, retried; one that cannot be made refuses the service's keys and drops what they read. */
+async function proveInBackground(): Promise<void> {
+  if (!chain) return;
+  for (const wait of [0, 2000, 5000, 15000]) {
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    try {
+      return await confirmProvisional(await chain.get());
+    } catch (error) {
+      console.warn('dash-sites', { event: 'chain-proof-failed', error: String(error) });
+    }
+  }
+  serviceRefused = true;
+  if (provisional.size > 0) {
+    provisional.clear();
+    await distrust();
+  }
+}
 
 const pendingWrites = new Set<Promise<unknown>>();
 function trackWrite(work: Promise<unknown> | undefined): void {
@@ -92,8 +201,13 @@ const flushWrites = (): Promise<unknown> => Promise.all([...pendingWrites]);
  * refuse to store a script this large for a private window. Site code can write to that cache, so
  * every read is checked against the hash this worker was built with, and nothing runs before that.
  */
+let proving: Promise<void> | undefined;
+
 async function loadVerifier(): Promise<{ verifier: Verifier; sdk: WebAssembly.Module }> {
-  prefetch.start();
+  // The proof runs while the verifier downloads and the site is first read: with the WebAssembly X11
+  // it no longer slows that read. A stored proof is used at once and refreshed once 10 minutes old.
+  proving ??= proveInBackground();
+  if (chain) prefetch.start();
   const cache = await caches.open(SHELL_CACHE).catch(() => undefined);
   const keptSdk = kept(cache, __SDK__);
   // The SDK is most of the bytes, so its download starts while the script is still coming.
@@ -112,6 +226,13 @@ async function loadVerifier(): Promise<{ verifier: Verifier; sdk: WebAssembly.Mo
   void progress(1);
   return { verifier, sdk: await WebAssembly.compile(wasm as BufferSource) };
 }
+
+/** The WebAssembly X11 the chain proof hashes headers with, checked against its pinned hash like the verifier. */
+const loadX11 = retryable(async () => {
+  const cache = await caches.open(SHELL_CACHE).catch(() => undefined);
+  const bytes = (await kept(cache, __X11__)) ?? (await downloadChecked(cache, __X11__, (body) => collect(body, __X11__.size)));
+  setX11(await x11FromWasm(bytes as BufferSource));
+});
 
 /** A stored copy that matches; one that cannot be read or does not match is dropped. */
 async function kept(cache: Cache | undefined, file: Pinned): Promise<Uint8Array | undefined> {
@@ -228,12 +349,33 @@ function connect(): Promise<PlatformReader> {
 
 async function open(): Promise<PlatformReader> {
   const { verifier, sdk } = await load();
-  const addresses = pinned && QUORUM_URL ? await prefetch.takeAddresses(NODE_GRACE_MS, 1) : undefined;
-  const opened = await verifier.connect(config, sdk, addresses);
-  return addresses ? unpinOnFailure(opened, unpin) : opened;
+  if (!chain) return verifier.connect(config, sdk);
+  const keeper = chain;
+  let connecting = true;
+  const quorums = keySource({
+    current: () => keeper.current(),
+    get: () => keeper.get(),
+    refresh: () => keeper.refresh(),
+    service: serviceKeys,
+    refused: () => serviceRefused,
+    connecting: () => connecting,
+  });
+  const raced = pinned ? await prefetch.takeAddresses(NODE_GRACE_MS, 1) : undefined;
+  const addresses = raced ?? shuffled(await keeper.nodes()).slice(0, NODES);
+  const opened = await verifier.connect(config, sdk, addresses, quorums);
+  connecting = false;
+  return raced ? unpinOnFailure(opened, unpin) : opened;
 }
 
-/** From the first failure on the picked nodes on, this worker uses the SDK's own node list. */
+/** Proven nodes the SDK gets when the race picked none, or after a failure on the picked ones. */
+const NODES = 12;
+const shuffled = <T>(items: readonly T[]): T[] =>
+  items
+    .map((item) => ({ item, key: Math.random() }))
+    .sort((a, b) => a.key - b.key)
+    .map(({ item }) => item);
+
+/** From the first failure on the picked nodes on, this worker uses a wider sample of the proven nodes. */
 function unpin(): Promise<PlatformReader> {
   if (pinned) {
     pinned = false;
@@ -350,7 +492,8 @@ self.addEventListener('fetch', (event) => {
   }
   if (request.mode === 'navigate' && request.destination === 'document' && !host.proved) {
     event.respondWith(new Response(__BOOT_PAGE__, { headers: BOOT_HEADERS }));
-    event.waitUntil(host.prove().catch(() => undefined).then(flushWrites));
+    // The first proof checks the keys this read used: the worker is kept alive for it.
+    event.waitUntil(host.prove().catch(() => undefined).then(flushWrites).then(() => proving));
     return;
   }
   const reply = host
@@ -361,5 +504,6 @@ self.addEventListener('fetch', (event) => {
       return new Response('The verifier failed while loading this file.\n', { status: 500, headers: { 'Content-Type': 'text/plain' } });
     });
   event.respondWith(reply);
-  event.waitUntil(reply.then(flushWrites, flushWrites));
+  // Kept alive for the first proof too: it checks the keys this read may have used.
+  event.waitUntil(reply.then(flushWrites, flushWrites).then(() => proving));
 });

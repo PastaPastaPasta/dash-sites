@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.js';
 import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
 import { fields, masternodeListDiff } from '../src/chain/dapi.js';
-import { bitsFromTarget, extend, parseHeader, stateFromHeaders, targetFromBits, type ChainNetwork } from '../src/chain/header.js';
+import { bitsFromTarget, extend, parseHeader, setX11, stateFromHeaders, targetFromBits, x11FromWasm, type ChainNetwork } from '../src/chain/header.js';
 import { asDiff, formatIpv6, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
 import { agreed, learnSeeds, LEARNED_SEEDS, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
@@ -67,6 +67,22 @@ describe('block headers', () => {
     const { height, raws } = headers('mainnet');
     const start = stateFromHeaders('mainnet', height - 200, raws.slice(0, 24));
     expect(() => extend(start, raws.slice(24, 30), parseHeader(raws[24] as Uint8Array).time - 3 * 3600)).toThrow(/future/);
+  });
+
+  it('hashes headers with the WebAssembly X11 exactly as with the JS one', async () => {
+    const wasm = await x11FromWasm(readFileSync(new URL('../x11/x11.wasm', import.meta.url)));
+    for (const network of ['mainnet', 'testnet'] as const) {
+      const { height, raws } = headers(network);
+      const js = raws.map((raw) => parseHeader(raw).hash);
+      expect(raws.map((raw) => wasm(raw))).toEqual(js);
+      const previous = setX11(wasm);
+      try {
+        expect(extend(stateFromHeaders(network, height - 200, raws.slice(0, 24)), raws.slice(24), NOW).state.height).toBe(height);
+      } finally {
+        setX11(previous);
+      }
+    }
+    expect(() => wasm(new Uint8Array(5000))).toThrow(/too long/);
   });
 
   it('round-trips compact difficulty', () => {

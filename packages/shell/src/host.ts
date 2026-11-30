@@ -129,6 +129,8 @@ export class SiteHost {
   private readonly now: () => number;
   private answer?: { resolution: Resolution; at: number };
   private saved?: Saved;
+  /** Raised by {@link distrust}: a check that started before it does not count. */
+  private generation = 0;
   private refreshing?: Promise<Resolution>;
   private resetNonce?: string;
   private readonly manifests = new Map<string, Promise<Manifest>>();
@@ -171,10 +173,13 @@ export class SiteHost {
   }
 
   private async check(): Promise<Resolution> {
+    const generation = this.generation;
     const before = this.answer?.resolution;
     if (!before) this.saved = parseSaved(await this.options.store.loadState().catch(() => undefined));
     const firstVisit = !before && !this.saved;
     const resolution = await resolveName(await this.options.reader(), this.options.label, { preload: firstVisit });
+    // Read before the host was told not to trust what it read: read again.
+    if (generation !== this.generation) return this.check();
     if (before && 'meta' in resolution && 'meta' in before && resolution.meta.height < before.meta.height) return before;
     const epoch = ownerEpoch(resolution);
     const ownerChanged = (before ? ownerEpoch(before) : this.saved?.epoch) !== epoch;
@@ -184,9 +189,27 @@ export class SiteHost {
       this.saved = { epoch, resetPending: true };
       await this.options.store.saveState(this.saved).catch(() => undefined);
     }
+    if (generation !== this.generation) return this.check();
     this.answer = { resolution, at: this.now() };
     if (ownerChanged && before) this.options.onOwnerChange?.();
     return resolution;
+  }
+
+  /**
+   * What this host served was read under quorum keys the chain proof did not confirm. Everything is
+   * dropped as on an owner change, and pages that saw it are reset; the next request reads again.
+   */
+  async distrust(): Promise<void> {
+    this.generation++;
+    this.refreshing = undefined;
+    const epoch = this.answer ? ownerEpoch(this.answer.resolution) : this.saved?.epoch;
+    await this.options.store.wipe().catch((error: unknown) => this.options.log?.({ event: 'wipe-failed', error: String(error) }));
+    this.manifests.clear();
+    this.answer = undefined;
+    if (epoch !== undefined) {
+      this.saved = { epoch, resetPending: true };
+      await this.options.store.saveState(this.saved).catch(() => undefined);
+    }
   }
 
   /**

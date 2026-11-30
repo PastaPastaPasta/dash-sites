@@ -7,7 +7,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 const dist = join(dirname(fileURLToPath(import.meta.url)), 'dist');
 const port = Number(process.argv[2] ?? 8080);
 if (!existsSync(join(dist, 'sw.js'))) throw new Error('build the shell first: npm run build -w @dash-sites/shell');
-const scripts = new Set(readdirSync(dist).filter((file) => /\.(js|br)$/.test(file)));
+const scripts = new Set(readdirSync(dist).filter((file) => /\.(js|br|wasm)$/.test(file)));
 const cache = new Map();
 
 function load(file) {
@@ -28,7 +28,7 @@ createServer((req, res) => {
   const useBr = entry.br && String(req.headers['accept-encoding'] ?? '').includes('br');
   const body = useBr ? entry.br : entry.raw;
   const headers = {
-    'Content-Type': file === 'index.html' ? 'text/html; charset=utf-8' : file.endsWith('.br') ? 'application/octet-stream' : 'text/javascript; charset=utf-8',
+    'Content-Type': file === 'index.html' ? 'text/html; charset=utf-8' : file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.br') ? 'application/octet-stream' : 'text/javascript; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': file.startsWith('dash-sites-verifier-') ? 'public, max-age=31536000, immutable' : file === 'sw.js' ? 'no-cache' : 'no-cache, no-transform',
     'X-Content-Type-Options': 'nosniff',

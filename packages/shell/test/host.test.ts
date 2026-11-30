@@ -372,6 +372,53 @@ describe('site host', () => {
     expect(h.chunkReads).toBe(0);
   });
 
+  it('drops what it read when told the keys it read under were not proven, and resets pages before reading again', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    expect(body(await h.get('/'))).toContain('one');
+    await h.settle();
+    const wipes = h.store.wipes;
+    await h.host.distrust();
+    expect(h.store.wipes).toBe(wipes + 1);
+    expect(h.store.chunks.size).toBe(0);
+    expect(h.host.proved).toBe(false);
+    await h.reset(await h.get('/blog/'));
+    expect(body(await h.get('/'))).toContain('one');
+    expect(h.reads).toBe(2);
+    expect(h.ownerChanges).toBe(0);
+  });
+
+  it('does not keep an answer read before it was told not to trust it', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const inner = h.platform.as('reader');
+    let reads = 0;
+    const host = new SiteHost({
+      label: 'alice',
+      network: 'testnet',
+      reader: async () => ({
+        getDomain: (name) => inner.getDomain(name),
+        getName: async (name) => {
+          if (++reads === 1) await gate;
+          return inner.getName(name);
+        },
+        getChunks: (owner, hashes) => inner.getChunks(owner, hashes),
+      }),
+      store: h.store,
+      builderUrl: 'https://builder.example/',
+      now: () => h.clock,
+    });
+    const first = host.prove();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await host.distrust();
+    release();
+    await first;
+    expect(reads).toBe(2);
+  });
+
   it('says whether it has proved the name yet, and shares one check between callers', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');
