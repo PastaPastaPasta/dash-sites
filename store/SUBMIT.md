@@ -11,20 +11,24 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
 
 ## Part A. Cut the release (once per version)
 
+**0.3.0 is already cut:** release https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0, built from `91a0c80` by run https://github.com/PastaPastaPasta/dash-sites/actions/runs/46487279662 on 30 November 2026. Start at step 6. Running the workflow again for `ext-v0.3.0` fails on purpose, because the release exists.
+
 1. Check that `main` is green: https://github.com/PastaPastaPasta/dash-sites/actions (CI on the latest commit).
 2. Check the version: `packages/extension/package.json` says `"version": "0.3.0"`. The tag must be `ext-v` plus that version.
 3. Open https://github.com/PastaPastaPasta/dash-sites/actions/workflows/extension-release.yml.
 4. Click **Run workflow**. Branch: **main**. Tag: `ext-v0.3.0`. Leave "Tag the release notes start from" empty. Leave **Publish as a prerelease** unticked. Click **Run workflow**.
    (Pushing the tag `ext-v0.3.0` does the same.)
-5. Wait for the run to go green (about 10 minutes). It moves the chain checkpoints to a recent block, tests, builds, lints the Firefox build as AMO does, builds the source zip, rebuilds both zips from that source zip and checks they are identical, then publishes the release.
+5. Wait for the run to go green: 2 to 15 minutes, mostly spent moving the checkpoints (the 0.3.0 run took 2). It moves the chain checkpoints to a recent block, tests, builds, lints the Firefox build as AMO does, builds the source zip, rebuilds both zips from that source zip and checks they are identical, then publishes the release.
 6. Open the release it made: https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0. Download these into one folder:
    - `dash-sites-extension-chrome-0.3.0.zip` (Chrome Web Store upload)
    - `dash-sites-extension-firefox-0.3.0.zip` (AMO upload)
    - `dash-sites-extension-source-0.3.0.zip` (AMO source code)
    - `dash-sites-extension-store-0.3.0.zip` (listing images and texts; unzip it)
    - `SHA256SUMS`
+
+   The release also has `checkpoints.ts`, the chain checkpoints this build used. It is for the record only, and no store needs it.
 7. In that folder, run `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS`). Every line should say OK.
-8. Optional smoke test, 2 minutes: in Chrome open `chrome://extensions`, turn on **Developer mode**, drag the Chrome zip's unzipped folder in, then type `forg3.dash/` in the address bar. The site opens and the badge says "Verified from Dash Platform". Remove that copy before installing from the store.
+8. Optional smoke test, 2 minutes: in Chrome open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the folder you unzipped the Chrome zip into, then type `forg3.dash/` in the address bar. The site opens and the badge says "Verified from Dash Platform". Remove that copy before installing from the store.
 
 ## Part B. Chrome Web Store
 
