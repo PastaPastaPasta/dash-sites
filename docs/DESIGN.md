@@ -784,7 +784,10 @@ gateway's shell. The details are in
      the extension's code (§7): headers from a bundled checkpoint by proof of
      work, masternode lists from several DAPI nodes against the coinbase
      roots, and a key only if every list holds it. The proof is stored per
-     origin. Proving from the checkpoint takes about two seconds, so on a
+     origin. Proving from the checkpoint takes about two seconds, nearly all
+     of it waiting on nodes (tips, about 1,300 headers since the checkpoint, a
+     1.4 MB masternode list that DAPI takes about 0.35 s to build); hashing
+     the headers with X11 compiled to WebAssembly takes about 40 ms. So on a
      name's first visit the SDK starts with the keys of
      `quorums.<network>.networks.dash.org` (Dash Core Group, over TLS) while
      the proof runs. They reach the SDK through the same local hook as proven
@@ -796,8 +799,8 @@ gateway's shell. The details are in
      only. A proof that cannot be made is retried four times; then the
      service's keys are not used again and what they read is dropped. If the
      service does not answer, the first visit waits for the proof instead. So
-     during a name's first read and its proof (about three seconds, longer if
-     the proof has to be retried), whoever controls the service could show a
+     until the proof lands (about two seconds from the first visit's start,
+     longer if the proof has to be retried), whoever controls the service could show a
      forged site, using its own nodes from the list it serves (two bundled
      seeds race too), which the proof then takes down.
    - **The stored proof is not out of the site's reach.** Site code, and any

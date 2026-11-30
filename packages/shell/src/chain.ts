@@ -41,7 +41,7 @@ export class ChainKeeper {
   constructor(
     readonly network: ChainNetwork,
     private readonly storage: ChainStorage,
-    private readonly sync: (options: SyncOptions) => Promise<ChainSnapshot> = syncChain,
+    private readonly options: { sync?: (options: SyncOptions) => Promise<ChainSnapshot>; ready?: () => Promise<void> } = {},
   ) {}
 
   /** True if this build carries a checkpoint for its network. */
@@ -97,7 +97,8 @@ export class ChainKeeper {
     this.running ??= (async () => {
       try {
         const previous = await this.current();
-        const next = await this.sync({
+        await this.options.ready?.();
+        const next = await (this.options.sync ?? syncChain)({
           network: this.network,
           checkpoint: CHECKPOINTS[this.network] as NonNullable<(typeof CHECKPOINTS)[ChainNetwork]>,
           seeds: SEEDS[this.network] ?? [],

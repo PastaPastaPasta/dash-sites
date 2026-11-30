@@ -12,7 +12,7 @@ import {
   type Network,
   type PlatformReader,
 } from '@dash-sites/core';
-import type { ChainSnapshot, SnapshotSource } from '@dash-sites/core/chain';
+import { setX11, x11FromWasm, type ChainSnapshot, type SnapshotSource } from '@dash-sites/core/chain';
 import { cacheStorage, ChainKeeper } from './chain.js';
 import { hostedDenylist } from './hosted-denylist.js';
 import { parseSaved, resetLocation, SiteHost, type Reply } from './host.js';
@@ -28,6 +28,7 @@ import type { Verifier } from './verifier.js';
 declare const self: ServiceWorkerGlobalScope & { dashSitesVerifier?: Verifier };
 declare const __VERIFIER__: Pinned;
 declare const __SDK__: Pinned;
+declare const __X11__: Pinned;
 declare const __NETWORK__: string;
 declare const __CONTRACT_ID__: string;
 declare const __BUILDER_URL__: string;
@@ -57,7 +58,7 @@ const matches = async (bytes: Uint8Array, file: Pinned): Promise<boolean> =>
 const VERIFIER_URLS = [__VERIFIER__.url, __SDK__.url];
 /** Where this worker keeps its copy of the IPFS client, which it downloads from npm by hash. */
 const IPFS_KEY = `/dash-sites-module-${IPFS_MODULE.sha256}`;
-const KEPT_URLS = [...VERIFIER_URLS, IPFS_KEY];
+const KEPT_URLS = [...VERIFIER_URLS, __X11__.url, IPFS_KEY];
 
 const label = self.location.hostname.split('.')[0] as string;
 const parsedLabel = parseName(label);
@@ -72,7 +73,7 @@ const firstVisit = store.loadState().then(
  * The quorum keys come from the Dash chain this worker proves itself, as in the extension. A build
  * for a network with no bundled checkpoint (a local devnet) uses the SDK's own.
  */
-const chain = ChainKeeper.supports(__NETWORK__) ? new ChainKeeper(__NETWORK__, cacheStorage(SHELL_CACHE, __NETWORK__)) : undefined;
+const chain = ChainKeeper.supports(__NETWORK__) ? new ChainKeeper(__NETWORK__, cacheStorage(SHELL_CACHE, __NETWORK__), { ready: () => loadX11() }) : undefined;
 /**
  * Proving the chain from the checkpoint takes about two seconds. Until this origin has a proof, the
  * SDK starts with the keys of Dash's quorum service, recorded as they are handed over; when the proof
@@ -202,12 +203,9 @@ const flushWrites = (): Promise<unknown> => Promise.all([...pendingWrites]);
 let proving: Promise<void> | undefined;
 
 async function loadVerifier(): Promise<{ verifier: Verifier; sdk: WebAssembly.Module }> {
-  // A stored proof is used at once and refreshed in the background once it is 10 minutes old. With
-  // none, the first proof starts once the site has been read under the service's keys, so it does not
-  // slow that read.
-  void chain?.current().then((stored) => {
-    if (stored) proving ??= proveInBackground();
-  });
+  // The proof runs while the verifier downloads and the site is first read: with the WebAssembly X11
+  // it no longer slows that read. A stored proof is used at once and refreshed once 10 minutes old.
+  proving ??= proveInBackground();
   if (chain) prefetch.start();
   const cache = await caches.open(SHELL_CACHE).catch(() => undefined);
   const keptSdk = kept(cache, __SDK__);
@@ -227,6 +225,13 @@ async function loadVerifier(): Promise<{ verifier: Verifier; sdk: WebAssembly.Mo
   void progress(1);
   return { verifier, sdk: await WebAssembly.compile(wasm as BufferSource) };
 }
+
+/** The WebAssembly X11 the chain proof hashes headers with, checked against its pinned hash like the verifier. */
+const loadX11 = retryable(async () => {
+  const cache = await caches.open(SHELL_CACHE).catch(() => undefined);
+  const bytes = (await kept(cache, __X11__)) ?? (await downloadChecked(cache, __X11__, (body) => collect(body, __X11__.size)));
+  setX11(await x11FromWasm(bytes as BufferSource));
+});
 
 /** A stored copy that matches; one that cannot be read or does not match is dropped. */
 async function kept(cache: Cache | undefined, file: Pinned): Promise<Uint8Array | undefined> {
@@ -358,7 +363,6 @@ async function open(): Promise<PlatformReader> {
   const addresses = raced ?? shuffled(await keeper.nodes()).slice(0, NODES);
   const opened = await verifier.connect(config, sdk, addresses, quorums);
   connecting = false;
-  if (!(await keeper.current())) void host.prove().catch(() => undefined).finally(() => (proving ??= proveInBackground()));
   return raced ? unpinOnFailure(opened, unpin) : opened;
 }
 

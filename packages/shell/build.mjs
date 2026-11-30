@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import { build } from 'esbuild';
-import { evoWasmPlugin, x11StrictPlugin } from '../../scripts/evo-wasm.mjs';
+import { evoWasmPlugin } from '../../scripts/evo-wasm.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const out = join(root, 'dist');
@@ -80,6 +80,23 @@ writeFileSync(join(out, sdkName), sdkPacked);
 const assetUrl = (name) => (gatewayDomain ? `https://${gatewayDomain}/${name}` : `/${name}`);
 const verifierUrl = assetUrl(verifierName);
 const sdkUrl = assetUrl(sdkName);
+// X11 for the worker's chain proof, as WebAssembly (packages/core/x11): about 12 times faster than
+// the JS one it replaces in the worker. Pinned and served like the verifier.
+const x11Wasm = readFileSync(join(root, '..', 'core', 'x11', 'x11.wasm'));
+const x11Name = `dash-sites-verifier-x11-${sha256(x11Wasm).slice(0, 16)}.wasm`;
+writeFileSync(join(out, x11Name), x11Wasm);
+const x11Url = assetUrl(x11Name);
+/** The worker hashes headers with the WebAssembly X11 only, so the JS one stays out of its bundle. */
+const noJsX11Plugin = {
+  name: 'no-js-x11',
+  setup(b) {
+    b.onResolve({ filter: /^@dashevo\/x11-hash-js$/ }, () => ({ path: 'x11-hash-js', namespace: 'no-js-x11' }));
+    b.onLoad({ filter: /.*/, namespace: 'no-js-x11' }, () => ({
+      contents: "export default { digest() { throw new Error('the worker hashes headers with the WebAssembly X11, which is not loaded'); } };",
+      loader: 'js',
+    }));
+  },
+};
 copyFileSync(join(root, 'src', 'denied-sw.js'), join(out, 'denied-sw.js'));
 const boot = await build({
   ...common,
@@ -141,8 +158,7 @@ await build({
   ...common,
   entryPoints: { sw: join(root, 'src', 'sw.ts') },
   outdir: out,
-  // The worker proves the chain itself, which hashes headers with X11.
-  plugins: [noJsBrotliPlugin, x11StrictPlugin()],
+  plugins: [noJsBrotliPlugin, noJsX11Plugin],
   define: {
     ...onlyNetwork,
     __NETWORK__: JSON.stringify(network),
@@ -150,6 +166,7 @@ await build({
     __BUILDER_URL__: JSON.stringify(builderUrl),
     __VERIFIER__: JSON.stringify({ url: verifierUrl, sha256: sha256(verifier), size: verifier.length }),
     __SDK__: JSON.stringify({ url: sdkUrl, sha256: sha256(sdkWasm), size: sdkWasm.length }),
+    __X11__: JSON.stringify({ url: x11Url, sha256: sha256(x11Wasm), size: x11Wasm.length }),
     __DENYLIST__: JSON.stringify(hosted),
     __BOOT_PAGE__: JSON.stringify(html),
     // Services asked which peers hold an IPFS CID; empty keeps the IPFS client's own default.
@@ -180,7 +197,7 @@ if (gatewayDomain) {
   );
 }
 
-const hashes = Object.fromEntries(['index.html', 'sw.js', verifierName, sdkName].map((file) => [file, sha256(readFileSync(join(out, file)))]));
+const hashes = Object.fromEntries(['index.html', 'sw.js', verifierName, sdkName, x11Name].map((file) => [file, sha256(readFileSync(join(out, file)))]));
 // `fetched` is what the worker downloads from elsewhere, by hash, when a site needs it: no host of the shell serves it.
 const fetched = { ipfs: { urls: moduleUrls(IPFS_MODULE), sha256: IPFS_MODULE.sha256 } };
 writeFileSync(join(out, 'shell.json'), `${JSON.stringify({ network, hosted, gatewayDomain, formats: FORMATS, files: hashes, fetched }, null, 2)}\n`);

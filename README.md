@@ -38,8 +38,8 @@ open `https://alice.dash.site/`, your browser does the rest:
    the extension does: headers by proof of work, then the masternode list and
    Platform quorum keys against that chain's coinbase. It keeps the proof, so
    later visits only check new blocks, and picks fast Platform nodes from the
-   proven list. On a name's first visit the proof runs right after the first
-   read (see below).
+   proven list. Headers are hashed with X11 compiled to WebAssembly from
+   Dash Core's sphlib (`packages/core/x11`).
 3. The worker uses Platform proofs to check who owns `alice.dash` and which
    site record that owner published. It then fetches the files from Platform
    nodes and checks each one against the SHA-256 in the proved manifest

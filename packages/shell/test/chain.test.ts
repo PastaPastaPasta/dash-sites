@@ -22,7 +22,7 @@ describe('ChainKeeper', () => {
       expect(options.seeds).toEqual(SEEDS.mainnet);
       return snapshot(Date.now());
     });
-    const keeper = new ChainKeeper('mainnet', storage, sync);
+    const keeper = new ChainKeeper('mainnet', storage, { sync });
     expect(await keeper.nodes()).toEqual(SEEDS.mainnet);
     const [a, b] = await Promise.all([keeper.get(), keeper.get()]);
     expect(a).toBe(b);
@@ -37,14 +37,28 @@ describe('ChainKeeper', () => {
       expect(options.previous).toEqual(old);
       return snapshot(Date.now());
     });
-    const keeper = new ChainKeeper('mainnet', memory(old), sync);
+    const keeper = new ChainKeeper('mainnet', memory(old), { sync });
     expect(await keeper.get()).toEqual(old);
     await vi.waitFor(() => expect(sync).toHaveBeenCalledOnce());
   });
 
+  it('syncs only once the X11 it hashes headers with is ready', async () => {
+    const order: string[] = [];
+    const keeper = new ChainKeeper('mainnet', memory(), {
+      ready: async () => void order.push('ready'),
+      sync: async () => {
+        order.push('sync');
+        return snapshot(Date.now());
+      },
+    });
+    await keeper.get();
+    expect(order).toEqual(['ready', 'sync']);
+    await expect(new ChainKeeper('mainnet', memory(), { ready: async () => Promise.reject(new Error('no x11')), sync: vi.fn() }).get()).rejects.toThrow(/no x11/);
+  });
+
   it('ignores a stored value that is not a proof for its network', async () => {
     for (const stored of [{ ...snapshot(Date.now()), network: 'testnet' }, { ...snapshot(Date.now()), version: 99 }, 'garbage', null]) {
-      expect(await new ChainKeeper('mainnet', memory(stored), vi.fn()).current()).toBeUndefined();
+      expect(await new ChainKeeper('mainnet', memory(stored), { sync: vi.fn() }).current()).toBeUndefined();
     }
   });
 
@@ -53,13 +67,13 @@ describe('ChainKeeper', () => {
     const sync = vi.fn(async () => {
       throw new Error('offline');
     });
-    const keeper = new ChainKeeper('mainnet', memory(fresh), sync);
+    const keeper = new ChainKeeper('mainnet', memory(fresh), { sync });
     expect(await keeper.refresh()).toEqual(fresh);
     expect(sync).not.toHaveBeenCalled();
     const stale = snapshot(Date.now() - 60_000);
-    const later = new ChainKeeper('mainnet', memory(stale), sync);
+    const later = new ChainKeeper('mainnet', memory(stale), { sync });
     expect(await later.refresh()).toEqual(stale);
     expect(sync).toHaveBeenCalledOnce();
-    await expect(new ChainKeeper('mainnet', memory(), sync).refresh()).rejects.toThrow(/offline/);
+    await expect(new ChainKeeper('mainnet', memory(), { sync }).refresh()).rejects.toThrow(/offline/);
   });
 });
