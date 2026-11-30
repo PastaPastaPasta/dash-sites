@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib';
 import { build } from 'esbuild';
-import { evoWasmPlugin } from '../../scripts/evo-wasm.mjs';
+import { evoWasmPlugin, x11StrictPlugin } from '../../scripts/evo-wasm.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const out = join(root, 'dist');
@@ -141,7 +141,8 @@ await build({
   ...common,
   entryPoints: { sw: join(root, 'src', 'sw.ts') },
   outdir: out,
-  plugins: [noJsBrotliPlugin],
+  // The worker proves the chain itself, which hashes headers with X11.
+  plugins: [noJsBrotliPlugin, x11StrictPlugin()],
   define: {
     ...onlyNetwork,
     __NETWORK__: JSON.stringify(network),

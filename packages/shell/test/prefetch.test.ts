@@ -9,7 +9,8 @@ import {
   PlatformPrefetch,
 } from '../src/prefetch.js';
 
-const QUORUMS = 'https://quorums.test';
+/** Proven nodes, as the chain keeper hands them to the prefetch. */
+const nodes = (...hosts: string[]) => async () => hosts.map((host) => `https://${host}`);
 const MAINNET = networkConfig('mainnet');
 
 function grpcOk(payload: Uint8Array = new Uint8Array([1, 2, 3])): Uint8Array {
@@ -53,7 +54,7 @@ describe('grpcStatusFromResponse', () => {
 });
 
 describe('PlatformPrefetch', () => {
-  it('prefetches quorums, epochs, and composite documents in parallel and serves each once via wrapFetch', async () => {
+  it('prefetches epochs and composite documents from proven nodes in parallel and serves each once via wrapFetch', async () => {
     const calls: string[] = [];
     const epochBytes = grpcOk(new Uint8Array([9, 8, 7]));
     const docBytes = grpcOk(new Uint8Array([4, 5, 6]));
@@ -61,18 +62,6 @@ describe('PlatformPrefetch', () => {
     const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
       calls.push(url);
-      if (url === `${QUORUMS}/quorums`) return new Response('{"quorums":1}', { status: 200 });
-      if (url === `${QUORUMS}/previous`) return new Response('{"previous":1}', { status: 200 });
-      if (url === `${QUORUMS}/masternodes`) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              { status: 'ENABLED', versionCheck: 'success', addresses: { platform_https: ['1.1.1.1:443'] } },
-              { status: 'ENABLED', versionCheck: 'success', addresses: { platform_https: ['2.2.2.2:443'] } },
-            ],
-          }),
-        );
-      }
       if (url.endsWith(GET_EPOCHS_INFO_PATH)) {
         const delay = url.includes('1.1.1.1') ? 5 : 25;
         await new Promise((r) => setTimeout(r, delay));
@@ -86,7 +75,7 @@ describe('PlatformPrefetch', () => {
     }) as typeof fetch;
 
     const prefetch = new PlatformPrefetch({
-      quorumUrl: QUORUMS,
+      nodes: nodes('1.1.1.1:443', '2.2.2.2:443'),
       fetch: mockFetch,
       contractId: MAINNET.contractId,
       normalizedLabel: 'd4shhq',
@@ -104,13 +93,6 @@ describe('PlatformPrefetch', () => {
       liveCalls += 1;
       return new Response('live');
     }) as typeof fetch);
-
-    const quorumsRes = await wrapped(`${QUORUMS}/quorums`);
-    expect(quorumsRes.url).toBe(`${QUORUMS}/quorums`);
-    expect(await quorumsRes.text()).toBe('{"quorums":1}');
-    const prevRes = await wrapped(`${QUORUMS}/previous`);
-    expect(prevRes.url).toBe(`${QUORUMS}/previous`);
-    expect(await prevRes.text()).toBe('{"previous":1}');
 
     const epochRes = await wrapped(
       new Request(`https://2.2.2.2:443${GET_EPOCHS_INFO_PATH}`, { method: 'POST', body: GET_EPOCHS_INFO_BODY }),
@@ -136,16 +118,6 @@ describe('PlatformPrefetch', () => {
     const epochBytes = grpcOk();
     const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === `${QUORUMS}/masternodes`) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              { status: 'ENABLED', versionCheck: 'success', addresses: { platform_https: ['1.1.1.1:443'] } },
-              { status: 'ENABLED', versionCheck: 'success', addresses: { platform_https: ['2.2.2.2:443'] } },
-            ],
-          }),
-        );
-      }
       if (url.includes('1.1.1.1')) return new Response(epochBytes as BodyInit, { status: 200 });
       return new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
@@ -153,7 +125,7 @@ describe('PlatformPrefetch', () => {
     }) as typeof fetch;
 
     // A probe deadline past the test timeout: only the grace can end the wait.
-    const prefetch = new PlatformPrefetch({ quorumUrl: QUORUMS, fetch: mockFetch, deadlineMs: 60_000 });
+    const prefetch = new PlatformPrefetch({ nodes: nodes('1.1.1.1:443', '2.2.2.2:443'), fetch: mockFetch, deadlineMs: 60_000 });
     prefetch.start();
     // The prefetched epoch answer is served once the first node has answered, however slow the machine.
     const wrapped = prefetch.wrapFetch((async () => new Response('live')) as typeof fetch);
@@ -171,18 +143,6 @@ describe('PlatformPrefetch', () => {
 
     const mockFetch = (async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (url === `${QUORUMS}/quorums` || url === `${QUORUMS}/previous`) return new Response('{}', { status: 200 });
-      if (url === `${QUORUMS}/masternodes`) {
-        return new Response(
-          JSON.stringify({
-            data: ['1.1.1.1:443', '2.2.2.2:443', '3.3.3.3:443', '4.4.4.4:443', '5.5.5.5:443'].map((host) => ({
-              status: 'ENABLED',
-              versionCheck: 'success',
-              addresses: { platform_https: [host] },
-            })),
-          }),
-        );
-      }
       const origin = new URL(url).origin;
       if (url.endsWith(GET_DOCUMENTS_PATH)) {
         docAttempts.push(origin);
@@ -202,7 +162,7 @@ describe('PlatformPrefetch', () => {
     }) as typeof fetch;
 
     const prefetch = new PlatformPrefetch({
-      quorumUrl: QUORUMS,
+      nodes: nodes('1.1.1.1:443', '2.2.2.2:443', '3.3.3.3:443', '4.4.4.4:443', '5.5.5.5:443'),
       fetch: mockFetch,
       contractId: MAINNET.contractId,
       normalizedLabel: 'd4shhq',
@@ -225,21 +185,13 @@ describe('PlatformPrefetch', () => {
 
     const mockFetch = (async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (url === `${QUORUMS}/quorums` || url === `${QUORUMS}/previous`) return new Response('{}', { status: 200 });
-      if (url === `${QUORUMS}/masternodes`) {
-        return new Response(
-          JSON.stringify({
-            data: [{ status: 'ENABLED', versionCheck: 'success', addresses: { platform_https: ['1.1.1.1:443'] } }],
-          }),
-        );
-      }
       if (url.endsWith(GET_EPOCHS_INFO_PATH)) return new Response(grpcOk() as BodyInit, { status: 200 });
       if (url.endsWith(GET_DOCUMENTS_PATH)) return new Response(docBytes as BodyInit, { status: 200 });
       return new Response(null, { status: 404 });
     }) as typeof fetch;
 
     const prefetch = new PlatformPrefetch({
-      quorumUrl: QUORUMS,
+      nodes: nodes('1.1.1.1:443'),
       fetch: mockFetch,
       contractId: MAINNET.contractId,
       normalizedLabel: 'd4shhq',

@@ -190,6 +190,21 @@ export class SiteHost {
   }
 
   /**
+   * What this host served was read under quorum keys the chain proof did not confirm. Everything is
+   * dropped as on an owner change, and pages that saw it are reset; the next request reads again.
+   */
+  async distrust(): Promise<void> {
+    const epoch = this.answer ? ownerEpoch(this.answer.resolution) : this.saved?.epoch;
+    await this.options.store.wipe().catch((error: unknown) => this.options.log?.({ event: 'wipe-failed', error: String(error) }));
+    this.manifests.clear();
+    this.answer = undefined;
+    if (epoch !== undefined) {
+      this.saved = { epoch, resetPending: true };
+      await this.options.store.saveState(this.saved).catch(() => undefined);
+    }
+  }
+
+  /**
    * The page that clears what only a page can reach. It is served, with a one-time code, only to
    * a top-level page load while a reset is pending, and the reset stays pending until that page
    * reports back with the code, so a link to this address cannot erase a site's data and a frame can

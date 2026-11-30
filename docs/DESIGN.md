@@ -637,8 +637,10 @@ queries for browsers.
   every chunk and file against its SHA-256 before answering. Anything that
   does not verify is refused.
 - **What the browser contacts**: the host for the shell; Dash Platform
-  evonodes (`<ip>:443`, from the masternode list of the quorum key service);
-  the quorum key service `quorums.<network>.networks.dash.org` (see §6); and,
+  evonodes (`<ip>:443`: the bundled seeds, then those of the proven masternode
+  list); on a name's first visit only, the quorum key service
+  `quorums.<network>.networks.dash.org`, whose keys are checked against the
+  chain proof (see §6); and,
   only for a site whose manifest names external npm files (§3),
   `cdn.jsdelivr.net`, and `unpkg.com` if jsDelivr fails. For a site that keeps
   files at places (§3) it also contacts those places: the HTTPS hosts the
@@ -776,14 +778,21 @@ gateway's shell. The details are in
      Integrity does not apply to one. The fix available today is to serve the
      shell from a host the user controls (their own machine). Signed, pinned
      web bundles would close it for public hosts if browsers ship them.
-  2. **Quorum public keys.** SDK 5.0.3 verifies proofs against quorum public
-     keys it downloads from `quorums.<network>.networks.dash.org`, a service
-     run by Dash Core Group, over TLS. Whoever controls that service, together
-     with a lying DAPI node, could forge a proof. The evonode addresses come
-     from the same service's masternode list, so it adds no other party. The SDK's
-     `verified` mode, which proves quorum keys from the Core chain, removes
-     this once it is in a release; until then it is the one centralized
-     service in the path, and it is not ours.
+  2. **Quorum public keys.** The worker proves them from the Dash chain, with
+     the extension's code (§7): headers from a bundled checkpoint by proof of
+     work, masternode lists from several DAPI nodes against the coinbase
+     roots, and a key only if every list holds it. The proof is stored per
+     origin. Proving from the checkpoint takes about two seconds, so on a
+     name's first visit the SDK starts with the keys of
+     `quorums.<network>.networks.dash.org` (Dash Core Group, over TLS) while
+     the proof runs. When it lands, each key the service gave must be the
+     proven key of its quorum; if one is not, everything read is dropped as on
+     an owner change, the pages that showed it are reset, and the site is read
+     again under proven keys. So for those first seconds, whoever controls the
+     service together with a lying DAPI node could show a forged site, which
+     the proof then takes down; after that the service is not asked. Site code
+     can write to its origin's Cache Storage and so to the stored proof, but a
+     proof stored there only ever serves that origin's own name.
   3. **Dash Platform's validators**, as for every Platform application.
 - **A name that changes hands**: one origin per name means a buyer's site would
   inherit what browsers stored for the seller's site. The worker saves one

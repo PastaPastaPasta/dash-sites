@@ -148,7 +148,7 @@ export interface PrefetchOptions {
   /** Platform nodes to race, as `https://host:port`, the preferred first. */
   candidates?: () => Promise<string[]>;
   /** GET requests started with the race, each served once. */
-  warm?: string[];
+  warm?: string[] | (() => Promise<string[]>);
   contractId?: string;
   normalizedLabel?: string;
   preload?: Promise<boolean> | boolean;
@@ -187,7 +187,9 @@ export class PlatformPrefetch {
   start(): void {
     if (this.started) return;
     this.started = true;
-    for (const url of this.options.warm ?? []) this.prefetchGet(url);
+    const { warm = [] } = this.options;
+    if (Array.isArray(warm)) for (const url of warm) this.prefetchGet(url);
+    else void warm().then((urls) => urls.forEach((url) => this.prefetchGet(url)), () => undefined);
     void this.runNodeRace(this.options.fetch);
   }
 

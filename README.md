@@ -34,8 +34,11 @@ open `https://alice.dash.site/`, your browser does the rest:
 1. The page installs the service worker and shows "Loading alice.dash.site…"
    with a progress bar. Technical detail sits behind "Details", and on errors.
 2. The worker loads the verifier (the Dash SDK built to WebAssembly). While it
-   downloads, the worker picks fast Platform nodes from the masternode list
-   at `quorums.mainnet.networks.dash.org`.
+   downloads, the worker proves the Dash chain from the checkpoint and seeds it
+   was built with, as the extension does: headers by proof of work, then the
+   masternode list and Platform quorum keys against that chain's coinbase. It
+   keeps the proof, so later visits only check new blocks, and picks fast
+   Platform nodes from the proven list.
 3. The worker uses Platform proofs to check who owns `alice.dash` and which
    site record that owner published. It then fetches the files from Platform
    nodes and checks each one against the SHA-256 in the proved manifest
@@ -46,8 +49,12 @@ The bare `dash.site` is the landing page. Typing a name there goes to
 storage and service worker. Crawlers, link previews and command-line
 clients get the static page, not the site. A browser without service
 workers is told it cannot open Dash Sites. What is still trusted is
-in [the design doc](docs/DESIGN.md#6-security): the page you were sent, the
-quorum key service the Dash SDK uses, and Dash Platform's validators.
+in [the design doc](docs/DESIGN.md#6-security): the page you were sent, and
+Dash Platform's validators. On a name's first visit the SDK starts with the keys
+of Dash's quorum service (`quorums.mainnet.networks.dash.org`) while the proof
+runs, because proving takes about two seconds; when the proof lands every key
+the service gave must match it, or what was read is dropped and read again under
+proven keys. After that the service is not asked.
 
 Names on the testnet host `id.dashhq.org` open the same way. Its landing
 page, and the copies served to crawlers, link previews and command-line
