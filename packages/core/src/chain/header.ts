@@ -25,6 +25,35 @@ const TARGET_SPACING = 150;
 const MAX_FUTURE_SECONDS = 2 * 60 * 60;
 const POW_LIMIT = (1n << 236n) - 1n;
 
+/** X11 of a header: the pure-JS implementation, unless {@link setX11} installed a faster one. */
+let x11Digest = (raw: Uint8Array): Uint8Array => Uint8Array.from(x11.digest(Array.from(raw), 1, 1));
+
+/** Replaces the X11 used for headers, e.g. with {@link x11FromWasm}, and returns the one it replaced. It must give the same hashes. */
+export function setX11(digest: (raw: Uint8Array) => Uint8Array): (raw: Uint8Array) => Uint8Array {
+  const previous = x11Digest;
+  x11Digest = digest;
+  return previous;
+}
+
+interface X11Exports {
+  memory: WebAssembly.Memory;
+  x11(length: number): void;
+  x11_input(): number;
+  x11_output(): number;
+}
+
+/** X11 from `packages/core/x11/x11.wasm` (sphlib as Dash Core ships it), about 12 times faster than the JS one. */
+export async function x11FromWasm(module: WebAssembly.Module | BufferSource): Promise<(raw: Uint8Array) => Uint8Array> {
+  const instance = module instanceof WebAssembly.Module ? await WebAssembly.instantiate(module) : (await WebAssembly.instantiate(module)).instance;
+  const { memory, x11: hash, x11_input, x11_output } = instance.exports as unknown as X11Exports;
+  return (raw) => {
+    if (raw.length > 4096) throw new ChainError('X11 input too long');
+    new Uint8Array(memory.buffer, x11_input(), raw.length).set(raw);
+    hash(raw.length);
+    return new Uint8Array(memory.buffer, x11_output(), 32).slice();
+  };
+}
+
 export function parseHeader(raw: Uint8Array): BlockHeader {
   if (raw.length !== HEADER_SIZE) throw new ChainError(`a block header is ${HEADER_SIZE} bytes, got ${raw.length}`);
   const reader = new Reader(raw);
@@ -34,7 +63,7 @@ export function parseHeader(raw: Uint8Array): BlockHeader {
   const time = reader.u32();
   const bits = reader.u32();
   const nonce = reader.u32();
-  return { version, prevHash, merkleRoot, time, bits, nonce, hash: Uint8Array.from(x11.digest(Array.from(raw), 1, 1)), raw };
+  return { version, prevHash, merkleRoot, time, bits, nonce, hash: x11Digest(raw), raw };
 }
 
 const littleEndian = (bytes: Uint8Array): bigint => {
