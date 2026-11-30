@@ -53,8 +53,9 @@ export interface SyncOptions extends DapiOptions {
   /** Nodes to ask when the snapshot has none: the bundled seeds. */
   seeds: readonly NodeAddress[];
   /**
-   * Nodes of earlier proven lists, kept apart from the snapshot (its `learnedSeeds`). They share the
-   * seeds' role, so a build whose bundled seeds have all gone away still starts, even without a snapshot.
+   * Nodes of earlier proven lists, kept apart from the snapshot (its `learnedSeeds`), asked in the
+   * stored list's place when there is none. They reach the network, but they are not seeds: only a
+   * bundled seed corroborates a sync. So a build whose bundled seeds have all gone away still starts.
    */
   learnedSeeds?: readonly NodeAddress[];
   previous?: ChainSnapshot;
@@ -75,7 +76,7 @@ const KEEP_HEADERS = 2048;
 export const STORED_DEPTH = 12;
 /** A quorum key or node is used only if every proven list holds it, and at least this many were proven. */
 export const CORROBORATING_LISTS = 2;
-/** Nodes asked for their tip in a round; two of them always come from the seeds. */
+/** Nodes asked for their tip in a round; two of them always come from the bundled seeds. */
 const ASK = 6;
 const SEEDS_PER_ROUND = 2;
 const LISTS_ASKED = 2;
@@ -243,36 +244,19 @@ export function learnSeeds(previous: readonly NodeAddress[], proven: readonly No
 }
 
 /**
- * The order nodes are asked in: each round of `ASK` holds `SEEDS_PER_ROUND` seeds, one bundled and one
- * learned when there are both, and the rest from the stored list, so a stale or captured stored list
- * cannot lock a browser out, and neither can bundled seeds that have gone away. No node is asked twice.
+ * The order nodes are asked in: each round of `ASK` takes `SEEDS_PER_ROUND` from the bundled seeds
+ * and the rest from the stored list, so a stale or captured stored list cannot lock a browser out.
+ * With no stored list, learned seeds take its place, so bundled seeds that have gone away cannot either.
  */
 export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'learnedSeeds' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
-  const bundled = shuffle(options.seeds, options.random);
-  const learned = shuffle(options.learnedSeeds ?? [], options.random);
-  const stored = previous && previous.nodes.length >= 8 ? shuffle(previous.nodes, options.random) : [];
-  const used = new Set<NodeAddress>();
-  const take = (from: NodeAddress[]): NodeAddress[] => {
-    while (from.length > 0) {
-      const node = from.shift() as NodeAddress;
-      if (!used.has(node)) {
-        used.add(node);
-        return [node];
-      }
-    }
-    return [];
-  };
-  const seedsLeft = (): boolean => bundled.length > 0 || learned.length > 0;
+  const seeds = shuffle(options.seeds, options.random);
+  const pool = previous && previous.nodes.length >= 8 ? previous.nodes : (options.learnedSeeds ?? []);
+  const stored = shuffle(pool.filter((node) => !options.seeds.includes(node)), options.random);
   const out: NodeAddress[] = [];
-  while (seedsLeft() || stored.length > 0) {
-    const round: NodeAddress[] = [];
-    while (round.length < SEEDS_PER_ROUND && seedsLeft()) round.push(...take(bundled), ...take(learned));
-    while (round.length < ASK && stored.length > 0) round.push(...take(stored));
-    // With no stored list left, the round is all seeds, still alternating.
-    while (round.length < ASK && seedsLeft()) round.push(...take(bundled), ...take(learned));
-    out.push(...round);
+  while (stored.length > 0 || seeds.length > 0) {
+    out.push(...seeds.splice(0, stored.length > 0 ? SEEDS_PER_ROUND : ASK), ...stored.splice(0, ASK - SEEDS_PER_ROUND));
   }
-  return out;
+  return [...new Set(out)];
 }
 
 /**
@@ -307,7 +291,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   const dapi = options.dapi ?? { bestBlockHeight, blockHeaders, masternodeListDiff };
   const progress = options.onProgress ?? (() => undefined);
   const pool = nodeOrder(options, previous);
-  const seeds = new Set([...options.seeds, ...(options.learnedSeeds ?? [])]);
+  const seeds = new Set(options.seeds);
   if (pool.length < CORROBORATING_LISTS) throw new ChainError('not enough nodes to ask');
   let state = start;
   const recent = new Recent(state);
@@ -656,7 +640,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     listHeight: oldest.height,
     listBlockHash: oldest.blockHash,
     quorums: [...quorums.map((q) => ({ ...q, provenAt: oldest.height, provenBlockHash: oldest.blockHash })), ...kept].slice(0, KEEP_QUORUMS),
-    nodes: nodes.length >= 8 ? nodes : previous && previous.nodes.length > 0 ? previous.nodes : [...seeds],
+    nodes: nodes.length >= 8 ? nodes : previous && previous.nodes.length > 0 ? previous.nodes : [...options.seeds],
     learnedSeeds: nodes.length >= 8 ? learnSeeds(options.learnedSeeds ?? [], nodes, options.random) : [...(options.learnedSeeds ?? [])],
     bodies: [...bodies].slice(-KEEP_BODIES).map(([roots, body]) => ({ format: BODY_FORMAT, roots, ...body })),
     syncedAt: Date.now(),

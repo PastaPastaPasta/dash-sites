@@ -1,6 +1,6 @@
 import type { Network } from '@dash-sites/core';
 import { clearSites } from './cache.js';
-import { chainKey, loadSettings, parseGateway, saveSettings } from './shared.js';
+import { chainKey, loadSettings, seedsKey, parseGateway, saveSettings } from './shared.js';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -29,7 +29,7 @@ async function main(): Promise<void> {
     });
   });
   $('reset-chain').addEventListener('click', () => {
-    void Promise.all([chrome.storage.local.remove([chainKey('mainnet'), chainKey('testnet')]), clearSites()]).then(() =>
+    void Promise.all([chrome.storage.local.remove([chainKey('mainnet'), chainKey('testnet'), seedsKey('mainnet'), seedsKey('testnet')]), clearSites()]).then(() =>
       say(true, 'The next site you open verifies the chain again from the bundled checkpoint.'),
     );
   });

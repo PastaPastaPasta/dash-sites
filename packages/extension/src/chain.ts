@@ -94,9 +94,12 @@ export class ChainKeeper {
           },
         });
         this.snapshot = next;
-        // The learned seeds are stored even after "Forget the verified chain": they are public node addresses, not a proof.
-        if (next.learnedSeeds?.length) await chrome.storage.local.set({ [seedsKey(this.network)]: next.learnedSeeds }).catch(() => undefined);
-        if (!this.disposed) await chrome.storage.local.set({ [chainKey(this.network)]: next }).catch((error: unknown) => console.warn('Dash Sites: could not store the chain proof', error));
+        if (!this.disposed) {
+          const { learnedSeeds: seedsLearned, ...proof } = next;
+          await chrome.storage.local
+            .set({ [chainKey(this.network)]: proof, ...(seedsLearned?.length ? { [seedsKey(this.network)]: seedsLearned } : {}) })
+            .catch((error: unknown) => console.warn('Dash Sites: could not store the chain proof', error));
+        }
         return next;
       } finally {
         this.running = undefined;

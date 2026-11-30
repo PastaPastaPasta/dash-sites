@@ -23,7 +23,7 @@ const check = (ok, message) => {
   if (!ok) failed = true;
 };
 
-async function withBrowser(work, { reload = false } = {}) {
+async function withBrowser(run, { reload = false } = {}) {
   // Chrome keeps running the worker script it cached; without that cache it reads the patched files.
   // The extension's storage is kept elsewhere in the profile.
   if (reload) rmSync(join(profile, 'Default', 'Service Worker'), { recursive: true, force: true });
@@ -32,7 +32,7 @@ async function withBrowser(work, { reload = false } = {}) {
     const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
     const patched = await worker.evaluate(async () => (await (await fetch(chrome.runtime.getURL('background.js'))).text()).includes('192.0.2.1:443'));
     if (reload && !patched) throw new Error('the reloaded worker does not run the patched build');
-    return await work(context, worker);
+    return await run(context, worker);
   } finally {
     await context.close();
   }

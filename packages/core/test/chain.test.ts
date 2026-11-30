@@ -315,23 +315,19 @@ describe('choosing nodes and agreeing lists', () => {
     expect(nodeOrder({ seeds }, { nodes: ['n1'] })).toEqual(expect.arrayContaining(seeds));
   });
 
-  it('asks one bundled and one learned seed in every round', () => {
-    const seeds = ['s1', 's2', 's3'];
-    const learnedSeeds = ['l1', 'l2', 'l3'];
+  it('asks learned seeds in the stored list’s place when there is none', () => {
+    const seeds = ['s1', 's2', 's3', 's4'];
+    const learnedSeeds = Array.from({ length: 12 }, (_, i) => `l${i}`);
     const stored = Array.from({ length: 12 }, (_, i) => `n${i}`);
-    for (let run = 0; run < 20; run++) {
-      const order = nodeOrder({ seeds, learnedSeeds }, { nodes: stored });
-      for (const round of [order.slice(0, 6), order.slice(6, 12)]) {
-        expect(round.filter((node) => node.startsWith('s'))).toHaveLength(1);
-        expect(round.filter((node) => node.startsWith('l'))).toHaveLength(1);
-      }
+    const withList = nodeOrder({ seeds, learnedSeeds }, { nodes: stored });
+    expect(withList.filter((node) => node.startsWith('l'))).toEqual([]);
+    for (const previous of [undefined, { nodes: ['n1'] }]) {
+      const order = nodeOrder({ seeds, learnedSeeds: [...learnedSeeds, 's1'] }, previous);
+      expect(order.slice(0, 6).filter((node) => node.startsWith('s'))).toHaveLength(2);
+      expect(order.slice(0, 6).filter((node) => node.startsWith('l'))).toHaveLength(4);
+      expect(new Set(order).size).toBe(order.length);
+      expect(new Set(order)).toEqual(new Set([...seeds, ...learnedSeeds]));
     }
-    // A node in several pools is asked once.
-    const overlapping = nodeOrder({ seeds, learnedSeeds: [...learnedSeeds, 's1'] }, { nodes: [...stored, 'l1', 's2'] });
-    expect(new Set(overlapping).size).toBe(overlapping.length);
-    expect(new Set(overlapping)).toEqual(new Set([...seeds, ...learnedSeeds, ...stored]));
-    // With no stored list, a round is all seeds, still alternating.
-    expect(nodeOrder({ seeds, learnedSeeds: ['l1', 'l2', 'l3'] }, undefined).map((node) => node[0])).toEqual(['s', 'l', 's', 'l', 's', 'l']);
   });
 
   it('learns seeds from a proven list, keeping those it still holds', () => {
@@ -573,17 +569,28 @@ describe('syncing from several nodes', () => {
       expect(snapshot.learnedSeeds?.every((node) => snapshot.nodes.includes(node))).toBe(true);
     });
 
-    it('does not wait for the bundled seeds once it has a snapshot', async () => {
-      const nodes: Record<string, FakeNode> = { s1: gone, s2: gone, s3: gone };
-      const previous = await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], learnedSeeds, dapi: dapi(nodes), random: () => 0.5 });
-      const started = Date.now();
-      await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], learnedSeeds: previous.learnedSeeds, previous, dapi: dapi(nodes), random: () => 0.5 });
-      expect(Date.now() - started).toBeLessThan(2000);
-      // Without learned seeds, each sync waits out the grace for a bundled seed.
-      const waited = Date.now();
-      await syncChain({ network: 'testnet', checkpoint, seeds: ['s1', 's2', 's3'], previous, dapi: dapi(nodes), random: () => 0.5 });
-      expect(Date.now() - waited).toBeGreaterThanOrEqual(2400);
-    }, 20000);
+    it('still needs a bundled seed’s list when one answers: learned seeds are not seeds', async () => {
+      let seedLists = 0;
+      const nodes: Record<string, FakeNode> = { s1: {} };
+      const base = dapi(nodes);
+      const counting: Dapi = {
+        ...base,
+        masternodeListDiff: async (address, options) => {
+          if (address === 's1') seedLists++;
+          return base.masternodeListDiff(address, options);
+        },
+      };
+      for (let run = 0; run < 10; run++) await syncChain({ network: 'testnet', checkpoint, seeds: ['s1'], learnedSeeds: [...learnedSeeds, 'l4', 'l5'], dapi: counting });
+      expect(seedLists).toBe(10);
+    });
+
+    it('drops a learned seed whose list is on another block, as any node, without failing the sync', async () => {
+      const elsewhere = (): MnListDiff => ({ ...diff(), blockHash: '11'.repeat(32) });
+      const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['s1'], learnedSeeds, dapi: dapi({ l1: { diff: elsewhere }, l2: { diff: elsewhere } }), random: () => 0.5 });
+      expect(snapshot.listHeight).toBe(tip);
+      // A bundled seed doing the same still fails it.
+      await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s1'], learnedSeeds, dapi: dapi({ s1: { diff: elsewhere } }), random: () => 0.5 })).rejects.toThrow(/seed is on another branch/);
+    });
 
     it('keeps its learned seeds when a list proves no nodes', async () => {
       const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], learnedSeeds, dapi: dapi({ a: { diff: withoutNodes }, b: { diff: withoutNodes }, l1: { diff: withoutNodes }, l2: { diff: withoutNodes }, l3: { diff: withoutNodes } }), random: () => 0.5 });

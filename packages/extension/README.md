@@ -50,8 +50,9 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   hash, be later than the median of the last 11, and be less than two hours
   ahead.
   - Six nodes are asked for their tip. Once the extension knows at least 8
-    nodes from a proven list, two of every six still come from the seeds: one
-    bundled, one learned (see Node discovery).
+    nodes from a proven list, two of every six still come from the bundled
+    seeds; with no stored proof, learned seeds fill the other four (see Node
+    discovery).
   - Each node is asked only for headers up to the height it claims: its tip, or
     the block of a list it sent.
   - A node that times out or answers short goes to the back of the queue. It is
@@ -129,7 +130,7 @@ The background worker does all of this once, for every tab:
 - **Nothing runs for ordinary browsing.** The worker proves the chain only when
   a viewer asks it to open a name. A viewer that waits pings the worker every
   20 s, so Chrome does not stop it mid-read. "Forget the verified chain" in the
-  settings also stops work already running from storing its proof.
+  settings also stops work already running from storing anything.
 - **Sites** are read and checked once and kept in IndexedDB (up to 40, least
   recently used dropped; a check that finds a site unchanged rewrites only its
   small metadata record). A viewer shows a site Dash Platform proved current in
@@ -178,13 +179,14 @@ headers.
 
 **Learned seeds.** Each sync that proves nodes keeps 48 of them as learned seeds
 (those it kept before and the list still holds, then others at random), stored
-as `seeds:<network>`, apart from the chain proof. They share the bundled seeds'
-role: each round of six asks one bundled and one learned seed. So a zip whose
-bundled seeds have all gone away still starts, without waiting for them, even
-after its stored proof is gone (a restart from the checkpoint, or "Forget the
-verified chain", which keeps the learned seeds: they are public node
-addresses). Learned seeds come only from lists proven like any other, and every
-header and list they send is checked the same way.
+as `seeds:<network>`, apart from the chain proof. When there is no stored proof
+(first run after it was lost, or a restart from the checkpoint), they are asked
+in its place, next to the bundled seeds. They are not seeds: only a bundled seed
+corroborates a sync, and a learned node that sends a list on another branch is
+dropped like any other node. So a zip whose bundled seeds have all gone away
+still starts; each sync then waits out the 2.5 s grace for a bundled seed and
+goes on without one, as it did before. "Forget the verified chain" removes them
+too.
 
 ## Typing `alice.dash`, per browser
 
@@ -256,7 +258,7 @@ does. Search catching can be turned off in the settings.
   settings, the proven chain snapshot and the learned seeds in `chrome.storage.local`, and the
   sites it checked (record, manifest and files) in its own IndexedDB, keeping
   the 40 most recently used. "Forget the verified chain" in the settings
-  removes the snapshot and the stored sites, and keeps the learned seeds. Nothing is sent anywhere else.
+  removes the snapshot, the learned seeds and the stored sites. Nothing is sent anywhere else.
 - **Address bar.** It shows `chrome-extension://…/site.html#alice.dash/path`.
   The viewer's own bar shows `alice.dash/path`.
 
