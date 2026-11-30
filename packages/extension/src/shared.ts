@@ -77,9 +77,8 @@ export const SEARCH_ENGINES: { name: string; prefix: string; param: string }[] =
 type Rule = chrome.declarativeNetRequest.Rule;
 
 /**
- * The redirect rules, given the extension's own base URL. They act before a request leaves the
- * browser: a `.dash` address is never looked up in DNS, and a search for exactly a `.dash` name is
- * never sent to the search engine.
+ * The rules for `.dash` addresses, given the extension's own base URL. They act before a request
+ * leaves the browser: a `.dash` address is never looked up in DNS.
  */
 export function siteRules(base: string, sandbox: boolean): Rule[] {
   const viewer = `${base}site.html#`;
@@ -127,7 +126,10 @@ export function siteRules(base: string, sandbox: boolean): Rule[] {
   return rules;
 }
 
-/** A search whose whole query is a `.dash` address, on a listed engine, goes to the viewer before it is sent. */
+/**
+ * A search whose whole query is a `.dash` address, on a listed engine, goes to the viewer before it
+ * is sent. Only the Chrome worker calls this, so the Firefox bundle carries no engine list.
+ */
 export function searchRules(base: string): Rule[] {
   return SEARCH_ENGINES.map(
     (engine, i) =>
@@ -143,9 +145,6 @@ export function searchRules(base: string): Rule[] {
       }) as Rule,
   );
 }
-
-/** Every rule for these settings: the site rules, and the search rules when catching is on. */
-export const redirectRules = (base: string, settings: Settings, sandbox: boolean): Rule[] => [...siteRules(base, sandbox), ...(settings.catchSearches ? searchRules(base) : [])];
 
 const SEARCH_PARAMS = ['q', 'query', 'p', 'text', 'wd'];
 /** Other search engines whose results the fallback acts on. Only these: on other sites `?q=x.dash` is not a search the browser made. */

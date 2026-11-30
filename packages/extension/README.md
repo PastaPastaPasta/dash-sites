@@ -209,7 +209,7 @@ into Firefox).
 Remaining leaks: the browser itself may resolve `alice.dash` in DNS while you
 type, through Chrome's omnibox preconnect or Firefox's "did you mean" check.
 The extension cannot stop that. Turning off page preloading in the browser
-does. Search catching (Chrome only) is off until the user turns it on in the settings.
+does. Search catching (Chrome only) is off until the user turns it on, in the settings or from the popup's offer.
 
 ## Origin, CSP and storage
 

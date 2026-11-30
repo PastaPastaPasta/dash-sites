@@ -116,7 +116,7 @@ async function capture(target, out, firefox) {
   try {
     const engine = firefox ? 'Firefox' : 'your browser';
     const shots = [
-      ['1-open-a-site', 'Open .dash sites', 'Type forg3.dash and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
+      ['1-open-a-site', 'Open .dash sites', 'Type forg3.dash/ and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
       ['2-verified', 'Verified in your browser', `Each file is checked against proofs from the Dash chain, in ${engine}, with no gateway or DNS.`, `<img class="shot" src="${dataUrl(raw.details)}">`],
       ['3-popup', 'Any name, one click', 'The toolbar button opens a name and shows how far the chain is verified.', `<div class="stack"><img class="bg" src="${dataUrl(raw.other)}"><img class="fg" width="330" src="${dataUrl(raw.popup)}"></div>`],
       ['4-dark', 'Light or dark', 'The viewer follows your system theme.', `<img class="shot" src="${dataUrl(raw.dark)}">`],

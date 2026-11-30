@@ -57,6 +57,11 @@ for (const target of ['chrome', 'firefox']) {
   if (!search) {
     delete manifest.optional_permissions;
     delete manifest.optional_host_permissions;
+    const options = join(dir, 'options.html');
+    const html = readFileSync(options, 'utf8');
+    const row = /\n\s*<label class="check" id="searches-row"[^\n]*<\/label>\n/;
+    if (!row.test(html)) throw new Error('options.html: the search row changed; update the Firefox strip in build.mjs');
+    writeFileSync(options, html.replace(row, '\n'));
   }
   if (!sandbox) {
     delete manifest.sandbox;

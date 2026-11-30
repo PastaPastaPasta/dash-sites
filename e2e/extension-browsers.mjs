@@ -174,7 +174,7 @@ async function driveFirefox(child, port, uuid) {
       await send('browser.close').catch(() => undefined);
       ws.close();
       await new Promise((r) => {
-        if (child.exitCode !== null) return r();
+        if (child.exitCode !== null || child.signalCode !== null) return r();
         const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
         child.on('exit', () => {
           clearTimeout(timer);
@@ -264,11 +264,14 @@ try {
     const saved = await waitFor(browser, options, () => document.getElementById('status')?.textContent || undefined, 10000);
     check(saved === 'Saved.', `settings: switching to testnet says ${JSON.stringify(saved)}`);
     await browser.go(options, `${browser.base}options.html`);
-    const kept = await waitFor(browser, options, () => document.getElementById('network')?.value, 10000);
+    // The select reads mainnet until the stored settings load, so wait for the saved value itself.
+    const kept = (await waitFor(browser, options, () => (document.getElementById('network')?.value === 'testnet' ? 'testnet' : undefined), 10000)) ?? 'mainnet';
     check(kept === 'testnet', `settings: the network is still ${kept} after a reload`);
-    const searches = await browser.evaluate(options, () => document.getElementById('searches').checked);
+    const searches = await browser.evaluate(options, () => document.getElementById('searches')?.checked ?? false);
     check(searches === false, `settings: catching searches is off until the user grants it (${searches})`);
-    const row = await browser.evaluate(options, () => !document.getElementById('searches-row').hidden);
+    // Chrome shows the row once its search handlers are attached, which also enables the checkbox.
+    if (browserName === 'chrome') await waitFor(browser, options, () => !document.getElementById('searches').disabled || undefined, 10000);
+    const row = await browser.evaluate(options, () => Boolean(document.getElementById('searches-row')) && !document.getElementById('searches-row').hidden);
     // Firefox builds leave search catching out (AMO forbids intercepting searches bound for an engine).
     check(row === (browserName === 'chrome'), `settings: the search option is ${row ? 'shown' : 'left out'} in ${browserName}`);
     const build = await browser.evaluate(options, async () => ({
