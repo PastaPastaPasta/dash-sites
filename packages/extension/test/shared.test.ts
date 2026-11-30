@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { asFrameMessage } from '../src/protocol.js';
-import { DEFAULT_SETTINGS, gatewayUrl, parseTarget, redirectRules, targetForSearch, viewerHash } from '../src/shared.js';
+import { DEFAULT_SETTINGS, gatewayUrl, parseTarget, targetForSearch, viewerHash } from '../src/shared.js';
+import { redirectRules } from './redirect-rules.js';
 
 const BASE = 'chrome-extension://abc/';
 

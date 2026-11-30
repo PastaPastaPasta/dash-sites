@@ -43,7 +43,9 @@ async function launchChrome() {
     const cdp = await context.browser().newBrowserCDPSession();
     ({ id } = await cdp.send('Extensions.loadUnpacked', { path: build }));
     const worker = context.serviceWorkers().find((w) => w.url().includes(id)) ?? (await context.waitForEvent('serviceworker', { predicate: (w) => w.url().includes(id) }));
-    for (let i = 0; i < 100 && (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length === 0; i++) await sleep(100);
+    let rules = 0;
+    for (let i = 0; i < 100 && (rules = (await worker.evaluate(() => chrome.declarativeNetRequest.getDynamicRules())).length) === 0; i++) await sleep(100);
+    if (rules === 0) throw new Error('the extension installed no redirect rules within 10 s');
   } catch (error) {
     await context.close();
     throw error;
@@ -129,6 +131,7 @@ async function driveFirefox(child, port, uuid) {
   };
   const send = (method, params = {}) =>
     new Promise((ok, fail) => {
+      if (ws.readyState !== WebSocket.OPEN) return fail(new Error(`${method}: the WebDriver BiDi connection is closed`));
       const id = ++next;
       pending.set(id, (message) => (message.type === 'success' ? ok(message.result) : fail(new Error(`${method}: ${message.error} ${message.message ?? ''}`))));
       ws.send(JSON.stringify({ id, method, params }));
@@ -171,7 +174,7 @@ async function driveFirefox(child, port, uuid) {
       await send('browser.close').catch(() => undefined);
       ws.close();
       await new Promise((r) => {
-        if (child.exitCode !== null) return r();
+        if (child.exitCode !== null || child.signalCode !== null) return r();
         const timer = setTimeout(() => child.kill('SIGKILL'), 15000);
         child.on('exit', () => {
           clearTimeout(timer);
@@ -261,10 +264,26 @@ try {
     const saved = await waitFor(browser, options, () => document.getElementById('status')?.textContent || undefined, 10000);
     check(saved === 'Saved.', `settings: switching to testnet says ${JSON.stringify(saved)}`);
     await browser.go(options, `${browser.base}options.html`);
-    const kept = await waitFor(browser, options, () => document.getElementById('network')?.value, 10000);
+    // The select reads mainnet until the stored settings load, so wait for the saved value itself.
+    await waitFor(browser, options, () => document.getElementById('network')?.value === 'testnet', 10000);
+    const kept = await browser.evaluate(options, () => document.getElementById('network')?.value ?? 'no network select');
     check(kept === 'testnet', `settings: the network is still ${kept} after a reload`);
-    const searches = await browser.evaluate(options, () => document.getElementById('searches').checked);
+    const searches = await browser.evaluate(options, () => document.getElementById('searches')?.checked ?? false);
     check(searches === false, `settings: catching searches is off until the user grants it (${searches})`);
+    // Chrome shows the row once its search handlers are attached, which also enables the checkbox.
+    if (browserName === 'chrome') check(Boolean(await waitFor(browser, options, () => !document.getElementById('searches').disabled, 10000)), 'settings: the search handlers are attached in chrome');
+    const row = await browser.evaluate(options, () => Boolean(document.getElementById('searches-row')) && !document.getElementById('searches-row').hidden);
+    // Firefox builds leave search catching out (AMO forbids intercepting searches bound for an engine).
+    check(row === (browserName === 'chrome'), `settings: the search option is ${row ? 'shown' : 'left out'} in ${browserName}`);
+    const build = await browser.evaluate(options, async () => ({
+      // Firefox reports omitted keys as empty lists.
+      optional: Object.entries(chrome.runtime.getManifest())
+        .filter(([key, value]) => key.startsWith('optional_') && Array.isArray(value) && value.length > 0)
+        .map(([key]) => key),
+      searchRules: (await chrome.declarativeNetRequest.getDynamicRules()).filter((rule) => rule.id >= 100).length,
+    }));
+    if (browserName === 'firefox') check(build.optional.length === 0 && build.searchRules === 0, `firefox build: no optional permissions (${build.optional.join(', ') || 'none'}) and no search rules (${build.searchRules})`);
+    else check(build.optional.length === 2 && build.searchRules > 0, `chrome build: optional permissions (${build.optional.join(', ')}) and ${build.searchRules} search rules, inert until granted`);
     await browser.evaluate(options, () => {
       document.getElementById('network').value = 'mainnet';
       document.querySelector('#form button:not([type])').click();

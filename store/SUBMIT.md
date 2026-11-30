@@ -155,7 +155,7 @@ Dash Sites opens websites published on Dash Platform names (e.g. forg3.dash). No
 How to test (mainnet, the default):
 1. Type forg3.dash/ (with the slash) in the address bar, or click the toolbar button, type forg3.dash, Open. The first visit verifies the Dash chain from the checkpoint bundled with this release (a few seconds, up to about a minute if the checkpoint is a month old); the badge then says "Verified from Dash Platform" and the site appears. Click the badge to see what was checked.
 2. Other sites: built4.dash, d4shhq.dash. A registered name with no site: p2p.dash ("has no site"). An unregistered name: dashhq.dash ("is not registered").
-3. Settings (gear icon, or the extension's options page): network, opt-in search catching (asks for its optional permissions when ticked), an off-by-default web fallback, and "Forget the verified chain".
+3. Settings (gear icon, or the extension's options page): network, an off-by-default web fallback, and "Forget the verified chain". Chrome only: "Open the site when the address bar turns alice.dash into a search", off until ticked; ticking it asks for the optional search-engine and webNavigation permissions, and then a search whose whole query is a .dash address (e.g. a Google search for forg3.dash) opens that site instead. The Firefox build has no search catching and no optional permissions.
 
 Network: only Dash Core and Platform nodes, by IP address, plus files a site itself lists outside Platform (npm CDNs, IPFS gateways). No analytics or telemetry.
 
@@ -171,7 +171,7 @@ Source: https://github.com/PastaPastaPasta/dash-sites (packages/extension). Perm
 - **Chrome, remote code (Blue Argon).** Reply through the dashboard's appeal link with the remote-code justification above, pointing at `sandbox.html` and `content_security_policy.sandbox`. If they hold the line, the fallback is a Chrome build with the Firefox renderer (no site scripts): build with `__SANDBOX__` false for Chrome. That needs a small change to `build.mjs` and the viewer's "scripts are off" note; ask an agent for it, then submit that zip as a new version.
 - **Chrome, permissions (Purple Potassium).** Point at PERMISSIONS.md: the install-time host access is `*.dash` only; the search engines are optional permissions.
 - **AMO, source does not build.** Ask which step failed; the release run's log shows the same build passing on `ubuntu-latest` with Node 22.
-- **AMO, search interception.** The policy forbids intercepting searches bound for a third-party provider. Ours is opt-in, acts only when the whole query is a `.dash` address, and sends nothing anywhere. If the reviewer still objects, the feature can be dropped from the Firefox build only; ask an agent for it.
+- **AMO, search interception.** Not applicable: the Firefox build leaves search catching out (no search rules, no optional permissions), because the policy forbids intercepting searches bound for a search engine.
 
 ## Part F. Shipping an update
 

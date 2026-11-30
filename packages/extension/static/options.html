@@ -12,6 +12,7 @@ h1{font-size:22px;margin:0 0 20px}
 label{display:block;font-weight:600;margin:20px 0 6px}
 label.check{display:flex;gap:10px;font-weight:500;align-items:flex-start}
 label.check input{margin-top:4px}
+label.check[hidden]{display:none}
 p{margin:6px 0 0;color:var(--muted)}
 .row{display:flex;gap:8px}
 fieldset{border:1px solid var(--line);border-radius:10px;padding:4px 14px 14px;margin:22px 0 0}
@@ -30,7 +31,7 @@ legend{font-weight:600;padding:0 6px}
   <select id="network"><option value="mainnet">Mainnet</option><option value="testnet">Testnet</option></select>
   <p>The Dash network names are read from. Both are verified from this release’s checkpoint.</p>
 
-  <label class="check"><input type="checkbox" id="searches" disabled><span>Open the site when the address bar turns <code>alice.dash</code> into a search<br><span class="muted">Turning this on asks for access to the listed search engines, so the search is redirected before it leaves your browser, and to the pages your tabs open, to catch it on other engines.</span></span></label>
+  <label class="check" id="searches-row" hidden><input type="checkbox" id="searches" disabled><span>Open the site when the address bar turns <code>alice.dash</code> into a search<br><span class="muted">Turning this on asks for access to the listed search engines, so the search is redirected before it leaves your browser, and to the pages your tabs open, to catch it on other engines.</span></span></label>
 
   <fieldset>
     <legend>Fallback</legend>

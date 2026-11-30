@@ -116,11 +116,11 @@ async function capture(target, out, firefox) {
   try {
     const engine = firefox ? 'Firefox' : 'your browser';
     const shots = [
-      ['1-open-a-site', 'Open .dash sites', 'Type forg3.dash and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
+      ['1-open-a-site', 'Open .dash sites', 'Type forg3.dash/ and the site opens, read straight from Dash Platform.', `<img class="shot" src="${dataUrl(raw.site)}">`],
       ['2-verified', 'Verified in your browser', `Each file is checked against proofs from the Dash chain, in ${engine}, with no gateway or DNS.`, `<img class="shot" src="${dataUrl(raw.details)}">`],
       ['3-popup', 'Any name, one click', 'The toolbar button opens a name and shows how far the chain is verified.', `<div class="stack"><img class="bg" src="${dataUrl(raw.other)}"><img class="fg" width="330" src="${dataUrl(raw.popup)}"></div>`],
       ['4-dark', 'Light or dark', 'The viewer follows your system theme.', `<img class="shot" src="${dataUrl(raw.dark)}">`],
-      ['5-settings', 'Private by default', 'No accounts, no analytics. Catching searches and any web fallback are opt-in.', `<img class="shot" src="${dataUrl(raw.options)}">`],
+      ['5-settings', 'Private by default', firefox ? 'No accounts, no analytics. Any web fallback is opt-in.' : 'No accounts, no analytics. Catching searches and any web fallback are opt-in.', `<img class="shot" src="${dataUrl(raw.options)}">`],
     ];
     for (const [file, title, line, body] of shots) await compose(browser, page(band(title, line) + body, { width: W, height: 800 }), W, 800, join(out, `screenshot-${file}.png`));
     if (!firefox) {

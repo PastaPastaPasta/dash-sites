@@ -77,11 +77,10 @@ export const SEARCH_ENGINES: { name: string; prefix: string; param: string }[] =
 type Rule = chrome.declarativeNetRequest.Rule;
 
 /**
- * The redirect rules, given the extension's own base URL. They act before a request leaves the
- * browser: a `.dash` address is never looked up in DNS, and a search for exactly a `.dash` name is
- * never sent to the search engine.
+ * The rules for `.dash` addresses, given the extension's own base URL. They act before a request
+ * leaves the browser: a `.dash` address is never looked up in DNS.
  */
-export function redirectRules(base: string, settings: Settings, sandbox: boolean): Rule[] {
+export function siteRules(base: string, sandbox: boolean): Rule[] {
   const viewer = `${base}site.html#`;
   const rules: Rule[] = [
     {
@@ -124,21 +123,27 @@ export function redirectRules(base: string, settings: Settings, sandbox: boolean
       condition: { regexFilter: DIRECT, resourceTypes: ['sub_frame'], isUrlFilterCaseSensitive: false },
     } as Rule);
   }
-  if (settings.catchSearches) {
-    SEARCH_ENGINES.forEach((engine, i) => {
-      rules.push({
+  return rules;
+}
+
+/**
+ * A search whose whole query is a `.dash` address, on a listed engine, goes to the viewer before it
+ * is sent. Only the Chrome worker calls this, so the Firefox bundle carries no engine list.
+ */
+export function searchRules(base: string): Rule[] {
+  return SEARCH_ENGINES.map(
+    (engine, i) =>
+      ({
         id: RULE_IDS.searchBase + i,
         priority: 1,
-        action: { type: 'redirect', redirect: { regexSubstitution: `${viewer}\\1.dash\\2` } },
+        action: { type: 'redirect', redirect: { regexSubstitution: `${base}site.html#\\1.dash\\2` } },
         condition: {
           regexFilter: `^${engine.prefix}(?:[^#]*&)?${engine.param}=${LABEL}\\.dash((?:/|%2[fF])[^&#+%]*)?(?:[&#].*)?$`,
           resourceTypes: ['main_frame'],
           isUrlFilterCaseSensitive: false,
         },
-      } as Rule);
-    });
-  }
-  return rules;
+      }) as Rule,
+  );
 }
 
 const SEARCH_PARAMS = ['q', 'query', 'p', 'text', 'wd'];
@@ -193,13 +198,29 @@ export const searchPermissions = (): chrome.permissions.Permissions => ({
   origins: (chrome.runtime.getManifest() as chrome.runtime.ManifestV3).optional_host_permissions ?? [],
 });
 
-export const searchesAllowed = (): Promise<boolean> => chrome.permissions.contains(searchPermissions()).catch(() => false);
+/** Firefox throws, rather than rejects, for a permission its manifest does not list. */
+export async function searchesAllowed(): Promise<boolean> {
+  try {
+    return await chrome.permissions.contains(searchPermissions());
+  } catch {
+    return false;
+  }
+}
+
+/** The settings as stored, without the defaults: what the user actually chose. */
+export async function storedSettings(): Promise<Partial<Settings>> {
+  return ((await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined) ?? {};
+}
 
 export async function loadSettings(): Promise<Settings> {
-  const stored = (await chrome.storage.local.get('settings')).settings as Partial<Settings> | undefined;
-  return { ...DEFAULT_SETTINGS, ...stored };
+  return { ...DEFAULT_SETTINGS, ...(await storedSettings()) };
 }
 
 export async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ settings });
+}
+
+/** Changes only the given fields, over the stored settings as they are now. */
+export async function updateSettings(patch: Partial<Settings>): Promise<void> {
+  await saveSettings({ ...(await loadSettings()), ...patch });
 }

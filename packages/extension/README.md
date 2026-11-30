@@ -194,10 +194,10 @@ too.
 
 | What is typed | Chrome | Firefox |
 | --- | --- | --- |
-| `alice.dash` | `.dash` is not a TLD Chrome knows, so the omnibox runs a search. A DNR rule matches the search URL of the engines in `SEARCH_ENGINES` (Google ccTLDs in the host permissions, Bing, DuckDuckGo, Brave, Yahoo, Ecosia, Startpage, Kagi, Qwant) when the query is exactly a `.dash` address, and redirects before the request is sent. Tested: no response from Google. | Same: Firefox searches for names under unknown suffixes, and the same DNR rules apply. |
+| `alice.dash` | `.dash` is not a TLD Chrome knows, so the omnibox runs a search. Once the user turns catching on (it asks for the optional host permissions then), a DNR rule matches the search URL of the engines in `SEARCH_ENGINES` (google.com and 14 Google country domains, Bing, DuckDuckGo, Brave, Yahoo, Ecosia, Startpage, Kagi, Qwant) when the query is exactly a `.dash` address, and redirects before the request is sent. Tested: no response from Google. | The search goes to the search engine. The Firefox build leaves search catching out: AMO's policies forbid intercepting searches bound for a search engine. |
 | `alice.dash/`, `http://alice.dash/blog` | Parsed as a URL. A DNR `main_frame` rule redirects to the viewer before any DNS lookup. Tested. | Same. |
 | `dash alice` (keyword, then space) | `omnibox` API. | Same API. |
-| Another search engine (Yandex, Baidu, Naver, Seznam, Mojeek, Presearch, You.com, AOL, Ask, MetaGer, Swisscows, Yahoo Japan), or a listed engine the extension has no host access to (a Google domain not in its host permissions, or access the user withheld) | `webNavigation.onBeforeNavigate` sees the search URL and opens the viewer. By then the engine has the query. | Same. |
+| Another search engine (Yandex, Baidu, Naver, Seznam, Mojeek, Presearch, You.com, AOL, Ask, MetaGer, Swisscows, Yahoo Japan), or a listed engine the extension has no host access to (a Google domain not in its host permissions, or access the user withheld) | `webNavigation.onBeforeNavigate` sees the search URL and opens the viewer. By then the engine has the query. | Not caught (no search catching in Firefox). |
 
 Every other request to a `.dash` address (an image, style, media file or fetch
 the viewer has no file for, such as a missing file or one kept outside
@@ -209,7 +209,7 @@ into Firefox).
 Remaining leaks: the browser itself may resolve `alice.dash` in DNS while you
 type, through Chrome's omnibox preconnect or Firefox's "did you mean" check.
 The extension cannot stop that. Turning off page preloading in the browser
-does. Search catching can be turned off in the settings.
+does. Search catching (Chrome only) is off until the user turns it on, in the settings or from the popup's offer.
 
 ## Origin, CSP and storage
 
@@ -301,7 +301,7 @@ does. Search catching can be turned off in the settings.
 | --- | --- |
 | `declarativeNetRequestWithHostAccess`, host access to `*.dash` | Redirect `.dash` addresses to the viewer, and block any other `.dash` request, before it leaves the browser |
 | `storage` | Settings, and the proven chain state, so the next visit only checks new blocks |
-| Optional: host access to the listed search engines, `webNavigation` | Asked for when "Open the site when the address bar turns alice.dash into a search" is turned on (settings or popup): redirect a search for exactly a `.dash` name, and catch it on engines the rules do not list |
+| Optional, Chrome only: host access to the listed search engines, `webNavigation` | Asked for when "Open the site when the address bar turns alice.dash into a search" is turned on (settings or popup): redirect a search for exactly a `.dash` name, and catch it on engines the rules do not list |
 
 [store/PERMISSIONS.md](../../store/PERMISSIONS.md) has the full justification for each.
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ruleInstaller, type DynamicRules } from '../src/rules.js';
-import { DEFAULT_SETTINGS, redirectRules } from '../src/shared.js';
+import { DEFAULT_SETTINGS } from '../src/shared.js';
+import { redirectRules } from './redirect-rules.js';
 
 type Rule = chrome.declarativeNetRequest.Rule;
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));

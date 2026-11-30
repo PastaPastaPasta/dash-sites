@@ -24,7 +24,7 @@ Open websites published on Dash Platform names, such as alice.dash. Your browser
 
 ## Description (both stores)
 
-Chrome takes plain text (16,000 at most). AMO takes the same text; its basic Markdown renders the list.
+Chrome takes plain text (16,000 at most). AMO takes the same text, without the two lines marked *(Chrome only)*; its basic Markdown renders the list.
 
 ```
 Dash Sites opens websites published on Dash Platform names. Type alice.dash/ in the address bar (or "dash", a space and the name), or use the toolbar button, and the site opens straight from the Dash network.
@@ -34,14 +34,15 @@ Nothing sits in between. The extension starts from a checkpoint of the Dash chai
 - Verified in your browser: proof of work, the masternode list and the quorum commitments are checked locally, and every file's SHA-256 hash is checked against the record its owner signed on Platform.
 - Fast after the first visit: the verified chain is kept, so later visits only check new blocks, and recently opened sites are kept for quick reloads.
 - Isolated: in Chrome, a site's scripts run in a sandboxed page with no access to the extension, your other tabs or its storage. In Firefox, sites are shown without their scripts.
-- Private: no account, no analytics, no telemetry. Catching searches for .dash names and the optional web fallback are both off until you turn them on.
+- Private: no account, no analytics, no telemetry. The optional web fallback is off until you turn it on.
+- (Chrome only) Catching searches for .dash names is off until you turn it on.
 - Mainnet by default, with testnet in the settings for developers.
 
 How to open a site:
 - Type alice.dash/ (with the slash) or http://alice.dash in the address bar.
 - Type "dash", a space, then the name.
 - Click the toolbar button and enter the name.
-- Optional: turn on "Open the site when the address bar turns alice.dash into a search" in the settings, and a search for exactly a .dash name opens the site instead, before the search leaves your browser.
+- (Chrome only) Optional: turn on "Open the site when the address bar turns alice.dash into a search" in the settings, and a search for exactly a .dash name opens the site instead, before the search leaves your browser.
 
 Anyone can publish a site on a Dash Platform name with the builder at https://dash.site/new. The extension is open source (MIT): https://github.com/PastaPastaPasta/dash-sites
 ```
@@ -79,10 +80,10 @@ Open websites published on Dash Platform names (such as alice.dash) by reading t
 
 Screenshot captions (AMO asks for one per image; Chrome has none):
 
-1. Type forg3.dash and the site opens, read straight from Dash Platform.
+1. Type forg3.dash/ and the site opens, read straight from Dash Platform.
 2. Each file is checked against proofs from the Dash chain, with no gateway or DNS.
 3. The toolbar button opens any name and shows how far the chain is verified.
 4. The viewer follows your system's light or dark theme.
-5. No accounts, no analytics. Catching searches and the web fallback are opt-in.
+5. No accounts, no analytics. Any web fallback is opt-in.
 
 `npm run build:extension && npm run store:assets` renders the images again from live mainnet sites; `npm run store:icons` renders the toolbar icons from `packages/extension/static/icons/*.svg`.
