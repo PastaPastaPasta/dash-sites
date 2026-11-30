@@ -11,14 +11,14 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
 
 ## Part A. Cut the release (once per version)
 
-**0.3.0 is already cut:** release https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0, built from `91a0c80` by run https://github.com/PastaPastaPasta/dash-sites/actions/runs/46487279662 on 30 November 2026. Start at step 6. Running the workflow again for `ext-v0.3.0` fails on purpose, because the release exists.
+**0.3.0 is already cut:** release https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0, built from `91a0c80` with the checkpoints moved to mainnet 2581031 and testnet 1601455, by run https://github.com/PastaPastaPasta/dash-sites/actions/runs/46487279662 on 30 November 2026. Start at step 6. Running the workflow again for `ext-v0.3.0` fails on purpose, because the release exists.
 
 1. Check that `main` is green: https://github.com/PastaPastaPasta/dash-sites/actions (CI on the latest commit).
 2. Check the version: `packages/extension/package.json` says `"version": "0.3.0"`. The tag must be `ext-v` plus that version.
 3. Open https://github.com/PastaPastaPasta/dash-sites/actions/workflows/extension-release.yml.
 4. Click **Run workflow**. Branch: **main**. Tag: `ext-v0.3.0`. Leave "Tag the release notes start from" empty. Leave **Publish as a prerelease** unticked. Click **Run workflow**.
    (Pushing the tag `ext-v0.3.0` does the same.)
-5. Wait for the run to go green: 2 to 15 minutes, mostly spent moving the checkpoints (the 0.3.0 run took 2). It moves the chain checkpoints to a recent block, tests, builds, lints the Firefox build as AMO does, builds the source zip, rebuilds both zips from that source zip and checks they are identical, then publishes the release.
+5. Wait for the run to go green: usually about 2 minutes (the 0.3.0 run took 1m47s). Moving the checkpoints can add up to 20 minutes if nodes are slow. It moves the chain checkpoints to a recent block, tests, builds, lints the Firefox build as AMO does, builds the source zip, rebuilds both zips from that source zip and checks they are identical, then publishes the release.
 6. Open the release it made: https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0. Download these into one folder:
    - `dash-sites-extension-chrome-0.3.0.zip` (Chrome Web Store upload)
    - `dash-sites-extension-firefox-0.3.0.zip` (AMO upload)
