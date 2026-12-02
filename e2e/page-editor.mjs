@@ -120,7 +120,9 @@ async function open({ phone = false, dark = false, draft, stubs = {}, expectedEr
     if (saved && window === window.top) for (const [key, value] of Object.entries(saved)) localStorage.setItem(key, value);
   }, draft);
   const page = await context.newPage();
-  page.on('console', (m) => m.type() === 'error' && !expectedError(m) && violations.push(m.text()));
+  // The script this test adds to every document is refused in the preview frame, where no script may run: that is the frame working.
+  const ownScript = (m) => /^Blocked script execution in 'about:srcdoc[^']*' because the document's frame is sandboxed/.test(m.text());
+  page.on('console', (m) => m.type() === 'error' && !expectedError(m) && !ownScript(m) && violations.push(m.text()));
   page.on('pageerror', (e) => violations.push(`page error: ${e.message}`));
   page.on('request', (r) => requested.push(r.url()));
   await page.goto(`http://${host}/new`);

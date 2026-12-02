@@ -151,7 +151,9 @@ function costText(site: SiteBundle): string {
 function renderPreview(): void {
   const frame = $<HTMLIFrameElement>('frame');
   const html = mode === 'write' ? pagePreview(`${label()}.dash`) : previewHtml(keepOutside(madeFiles()));
-  frame.srcdoc = html ?? '<body style="color-scheme:light dark;background:Canvas;color:GrayText;color:color-mix(in srgb,CanvasText 62%,Canvas);font:15px system-ui;display:grid;place-items:center;height:90vh;margin:0">Your site will show here.</body>';
+  const shown = html ?? '<body style="color-scheme:light dark;background:Canvas;color:GrayText;color:color-mix(in srgb,CanvasText 62%,Canvas);font:15px system-ui;display:grid;place-items:center;height:90vh;margin:0">Your site will show here.</body>';
+  // Writing the same document again would send a visitor who was looking at another page of it back to the first.
+  if (frame.srcdoc !== shown) frame.srcdoc = shown;
 }
 
 async function refreshBalance(): Promise<void> {
