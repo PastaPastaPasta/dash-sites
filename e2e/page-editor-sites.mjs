@@ -27,7 +27,10 @@ export async function testGallery({ open, check, shots, renderSite }) {
       const count = await page.locator('#templates .tpl').count();
       check(count >= 12 && await page.locator('main.bench.blank').isVisible() && await page.locator('aside').isHidden(), `the empty builder shows ${count} templates and hides the preview (${mode})`);
       check(await fits(page, 'main.bench', width), `the gallery fits ${width}px (${mode})`);
-      if (shots) await page.locator('#step-content').screenshot({ path: join(shots, `gallery-${mode}.png`) });
+      if (shots) {
+        await page.locator('#step-content').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+        await screenshot(page, shots, `gallery-${mode}`);
+      }
       const preview = await previewTemplate(page, 'Journal');
       check((await preview.locator('h1').innerText()) === journal && await fits(page, 'dialog.tpl-view', width), `the Journal dialog shows its live preview and fits ${width}px (${mode})`);
       if (!dark) await screenshot(page, shots, `template-dialog-${mode}`);
@@ -213,7 +216,10 @@ export async function testImports({ open, check, shots }) {
     check((await page.textContent('#import-status')).startsWith('Fetched ') && await page.locator('#upload-files li').count() === 2 && (await page.textContent('#upload-files')).includes(asset), `Fetch fills the upload and preview from a ${kind} address`);
     if (kind === 'GitHub') {
       check((await page.textContent('#import-notes')).includes('docs folder was used'), 'the GitHub import explains which folder supplied the site');
-      await screenshot(page, shots, 'upload-import');
+      if (shots) {
+        await page.locator('#step-content').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+        await screenshot(page, shots, 'upload-import');
+      }
     }
   }
   await page.fill('#import-url', 'https://refused.example.com/');
