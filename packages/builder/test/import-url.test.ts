@@ -91,7 +91,7 @@ describe('what an address is', () => {
   });
 
   it('takes nothing that is not an https address it can read', () => {
-    for (const input of ['', 'hello', 'two words.com', 'http://example.com/', 'ftp://example.com/a.zip', 'https://user:pw@example.com/', 'javascript:alert(1)', 'https://github.com/alice', 'https://github.com/alice/site/issues/1', 'ipfs://not-a-cid', 'file:///etc/passwd']) {
+    for (const input of ['', 'hello', 'two words.com', 'http://example.com/', 'ftp://example.com/a.zip', 'https://user:pw@example.com/', 'javascript:alert(1)', 'https://github.com/alice', 'https://github.com/alice/site/issues/1', 'ipfs://not-a-cid', 'file:///etc/passwd', 'https://github.com/a/b/tree/%ZZ']) {
       expect(describeSource(input), input).toBeUndefined();
     }
     return expectFailure(importSite('http://example.com/'), 'invalid', /https address/);
@@ -347,6 +347,11 @@ describe('a live website', () => {
     const site = await importSite('https://example.com/download?id=7', { fetch });
     expect(site).toMatchObject({ kind: 'zip', source: 'the archive at example.com/download' });
     expect(paths(site)).toEqual(['index.html']);
+  });
+
+  it('stores a file whose address is not properly written under that address as it is', async () => {
+    const { fetch } = web({ 'https://alice.example/': html('<img src="50%25.png"><img src="bad%ZZ.png">'), 'https://alice.example/50%25.png': { body: 'a', type: 'image/png' }, 'https://alice.example/bad%ZZ.png': { body: 'b', type: 'image/png' } });
+    expect(paths(await importSite('https://alice.example/', { fetch }))).toEqual(['50%.png', 'bad%ZZ.png', 'index.html']);
   });
 
   it('keeps the first twenty notes and counts the rest', async () => {

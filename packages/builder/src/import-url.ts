@@ -52,6 +52,15 @@ type Source =
   | { kind: 'ipfs'; cid: string; path: string; gateway?: string }
   | { kind: 'zip' | 'tar' | 'website'; url: URL };
 
+/** A part of an address with its `%20`s read, or nothing when it is not properly written. */
+function unescaped(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
+  }
+}
+
 const isLocal = (url: URL): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 
 function parseSource(input: string): Source | undefined {
@@ -74,7 +83,8 @@ function parseSource(input: string): Source | undefined {
   if (url.hostname === 'github.com' || url.hostname === 'www.github.com') {
     const [owner, repo, marker, ...rest] = parts;
     if (!owner || !repo || (marker !== undefined && marker !== 'tree')) return undefined;
-    return { kind: 'github', owner, repo: repo.replace(/\.git$/, ''), rest: rest.map(decodeURIComponent) };
+    const decoded = rest.map(unescaped);
+    return decoded.includes(undefined) ? undefined : { kind: 'github', owner, repo: repo.replace(/\.git$/, ''), rest: decoded as string[] };
   }
   const subdomain = /^([a-z0-9]+)\.ipfs\.(.+)$/i.exec(url.hostname);
   if (subdomain && CID.test(subdomain[1] as string)) return { kind: 'ipfs', cid: subdomain[1] as string, path: parts.join('/'), gateway: subdomain[2] };
@@ -434,7 +444,8 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
       const packed = bytes[0] === 0x50 && bytes[1] === 0x4b ? 'zip' : bytes[0] === 0x1f && bytes[1] === 0x8b ? 'tar' : undefined;
       if (packed) throw new Packed(packed, bytes);
     }
-    let path = decodeURIComponent(landed.pathname.startsWith(scope) ? landed.pathname.slice(scope.length) : '');
+    const inside = landed.pathname.startsWith(scope) ? landed.pathname.slice(scope.length) : '';
+    let path = unescaped(inside) ?? inside;
     if (path === '' || path.endsWith('/')) path += 'index.html';
     else if (html && !hasExtension(path)) path += '.html';
     const kept = files.get(path);

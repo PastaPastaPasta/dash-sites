@@ -546,6 +546,9 @@ describe('published site', () => {
     expect(html).toContain('.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #p-about{display:block}');
     expect(html).toContain('src="data:image/webp;base64,AAAA"');
     expect(renderPreview(emptyPageModel(), 'a.dash', () => undefined)).toBe('');
+    const alike = renderPreview(tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [newBlock('menu')]), newPage('/a-b', 'Dash', [newBlock('divider')]), newPage('/a/b', 'Slash', [newBlock('divider')])] }), 'a.dash', () => undefined);
+    expect(alike.match(/ id="p-a-b(-2)?"/g)).toEqual([' id="p-a-b"', ' id="p-a-b-2"']);
+    expect(alike).toContain('href="about:srcdoc#p-a-b">Dash</a><a target="_self" href="about:srcdoc#p-a-b-2">Slash</a>');
   });
 });
 

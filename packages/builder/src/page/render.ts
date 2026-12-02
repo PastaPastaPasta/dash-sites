@@ -339,7 +339,15 @@ export function renderPreview(model: PageModel, siteName: string, src: (ref: str
   const routes = siteRoutes(tidy);
   if (routes.length === 0) return '';
   const context = { src: (ref: string) => (isSiteImage(ref) ? src(ref) : browserUrl(ref)), site: siteView(tidy), network: 'mainnet' as const, still: true };
-  const known = new Map(routes.map((route) => [route.path, anchorOf(route.path)]));
+  // `/a-b` and `/a/b` would both be `p-a-b`: the later one takes a number.
+  const known = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const route of routes) {
+    let anchor = anchorOf(route.path);
+    for (let n = 2; taken.has(anchor); n++) anchor = `${anchorOf(route.path)}-${n}`;
+    taken.add(anchor);
+    known.set(route.path, anchor);
+  }
   const opening = known.get(start === '/' ? '/' : start.replace(/\/$/, '')) ?? anchorOf('/');
   const relink = (body: string): string =>
     body.replace(/ href="(\/[^"#?]*)(#[^"]*)?"/g, (whole, path: string) => {
