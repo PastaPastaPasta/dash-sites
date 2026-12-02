@@ -371,9 +371,9 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   return (
     <>
       <p className="ed-head">Look</p>
-      <div className="ed-looks" role="radiogroup" aria-label="Look">
+      <div className="ed-looks" role="group" aria-label="Look">
         {(Object.keys(THEMES) as Theme[]).map((name) => (
-          <button key={name} type="button" role="radio" aria-checked={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change({ ...model, theme: name })}>
+          <button key={name} type="button" aria-pressed={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change({ ...model, theme: name })}>
             <span className="ed-swatch" aria-hidden="true">
               {swatch(name).map((colors, index) => (
                 <span key={index} style={{ background: colors.bg, color: colors.fg }}>
@@ -439,9 +439,9 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
 
 function WidthPicker({ width, choose }: { width: Width; choose: (width: Width) => void }) {
   return (
-    <div className="ed-seg" role="radiogroup" aria-label="Screen size">
+    <div className="ed-seg" role="group" aria-label="Screen size">
       {(Object.keys(WIDTHS) as Width[]).map((name) => (
-        <button key={name} type="button" role="radio" aria-checked={width === name} aria-label={WIDTHS[name].label} title={WIDTHS[name].label} onClick={() => choose(name)}>
+        <button key={name} type="button" aria-pressed={width === name} aria-label={WIDTHS[name].label} title={WIDTHS[name].label} onClick={() => choose(name)}>
           <Icon d={GLYPHS[name]} size={18} />
         </button>
       ))}

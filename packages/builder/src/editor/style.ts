@@ -48,7 +48,7 @@ html.editing,html.editing body{overflow:hidden}
 .ed-btn[aria-expanded=true]{border-color:var(--blue);color:var(--blue)}
 .ed-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--field)}
 .ed-seg button{display:inline-flex;align-items:center;justify-content:center;width:40px;height:34px;border:0;background:none;color:var(--muted);cursor:pointer}
-.ed-seg button[aria-checked=true]{background:color-mix(in srgb,var(--blue) 14%,var(--field));color:var(--blue)}
+.ed-seg button[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 14%,var(--field));color:var(--blue)}
 .ed-cost{flex:none;display:flex;flex-direction:column;align-items:flex-end;font-size:12px;line-height:1.25;color:var(--muted);white-space:nowrap;min-width:7.5rem}
 .ed-cost b{color:var(--ink);font-size:13.5px;font-weight:650}
 .ed-add{height:36px;font:600 13.5px var(--display);color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:8px;padding:0 8px;cursor:pointer;max-width:10rem}
@@ -73,7 +73,7 @@ html.editing,html.editing body{overflow:hidden}
 .ed-new:disabled{opacity:.45;cursor:default}
 .ed-looks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .ed-looks button{display:grid;gap:6px;justify-items:center;padding:8px 4px 6px;border:1.5px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);font:600 12.5px var(--display);cursor:pointer}
-.ed-looks button[aria-checked=true]{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
+.ed-looks button[aria-pressed=true]{border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
 .ed-swatch{display:flex;width:100%;height:34px;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
 .ed-swatch span{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;font:700 14px Georgia,serif}
 .ed-swatch i{width:9px;height:9px;border-radius:50%}

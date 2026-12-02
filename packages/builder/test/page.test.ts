@@ -541,7 +541,7 @@ describe('published site', () => {
     expect(html).toContain('<a target="_self" href="about:srcdoc#p-blog-page-2" rel="next">Older →</a>');
     expect(html).toContain('<a class="brand" target="_self" href="about:srcdoc#p-home">');
     expect(html).not.toMatch(/ href="#/);
-    expect(renderPreview(site([newBlock('button', { label: 'Prices', url: '#prices' }), newBlock('heading', { text: 'Prices', anchor: 'prices' })]), 'a.dash', () => undefined)).toContain('<a class="btn" target="_self" href="about:srcdoc#prices">Prices</a>');
+    expect(renderPreview(site([newBlock('button', { label: 'Prices', url: '#prices' }), newBlock('heading', { text: 'Prices', anchor: 'prices' })]), 'a.dash', () => undefined)).toContain('<a class="btn" target="_self" href="about:srcdoc#p-home--prices">Prices</a>');
     expect(html).toContain('<a href="https://github.com/x">Code</a>');
     expect(html).toContain('.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #p-about{display:block}');
     expect(html).toContain('src="data:image/webp;base64,AAAA"');
@@ -594,6 +594,15 @@ describe('cost', () => {
 });
 
 describe('looks', () => {
+  const luminance = (hex: string): number => {
+    const channel = (at: number): number => {
+      const value = parseInt(hex.slice(at, at + 2), 16) / 255;
+      return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+  };
+  const contrast = (a: string, b: string): number => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+
   it('starts a new site on the look that follows each visitor’s light or dark setting', () => {
     expect(emptyPageModel().theme).toBe('auto');
     const html = renderHomePage({ ...reference, theme: 'auto' }, 'alice.dash');
@@ -611,14 +620,6 @@ describe('looks', () => {
   });
 
   it('gives every look text that reads on its background and on its accent', () => {
-    const luminance = (hex: string): number => {
-      const channel = (at: number): number => {
-        const value = parseInt(hex.slice(at, at + 2), 16) / 255;
-        return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      };
-      return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
-    };
-    const contrast = (a: string, b: string): number => (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
     for (const theme of Object.keys(THEMES) as Theme[]) {
       const vars = Object.fromEntries([...themeCss(theme).matchAll(/--(\w+):(light-dark\((#[0-9a-f]{6}),(#[0-9a-f]{6})\)|#[0-9a-f]{6})[;}]/g)].map((m) => [m[1], m[3] ? [m[3], m[4]] : [m[2], m[2]]])) as Record<string, [string, string]>;
       for (const mode of [0, 1] as const) {
@@ -632,12 +633,18 @@ describe('looks', () => {
   });
 
   it('takes an accent colour and a type of the owner’s choosing', () => {
-    expect(themeCss('paper', { accent: '#ffe45c' })).toContain('--accent:#ffe45c;--on:#141414');
+    expect(themeCss('paper', { accent: '#ffe45c' })).toContain('--accent:#ffe45c;--on:#000000');
     expect(themeCss('paper', { accent: '#7c3aed' })).toContain('--accent:#7c3aed;--on:#ffffff');
-    expect(themeCss('auto', { accent: '#7c3aed' })).toContain('--accent:light-dark(#7c3aed,color-mix(in oklab,#7c3aed 55%,#fff));--on:light-dark(#ffffff,#04121f)');
+    expect(themeCss('auto', { accent: '#7c3aed' })).toContain('--accent:light-dark(#7c3aed,#b793f5);--on:light-dark(#ffffff,#000000)');
     expect(themeCss('night', { font: 'mix' })).toMatch(/--head:Georgia.*body\{font-family:system-ui/);
     expect(themeCss('night', { font: 'theme' })).toBe(themeCss('night'));
     expect(inkOn('#000000')).toBe('#ffffff');
+    expect(inkOn('#888888')).toBe('#000000');
+    for (const accent of ['#000000', '#888888', '#ffffff', '#7c3aed', '#ff0000', '#00ff00', '#0000ff', '#767676']) {
+      const [, light, dark, onLight, onDark] = /--accent:light-dark\((#\w+),(#\w+)\);--on:light-dark\((#\w+),(#\w+)\)/.exec(themeCss('auto', { accent })) ?? [];
+      expect(contrast(onLight ?? '', light ?? ''), `${accent} in light`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(onDark ?? '', dark ?? ''), `${accent} in dark`).toBeGreaterThanOrEqual(4.5);
+    }
     const html = renderHomePage(tidyPageModel({ ...reference, site: { accent: '#7c3aed', font: 'mono' } }), 'alice.dash');
     expect(html).toContain('--accent:#7c3aed');
     expect(html).toContain('body{font-family:ui-monospace');
@@ -769,5 +776,87 @@ describe('reopening a published page', () => {
     await platform.as('owner1').createChunk(site!.id, sha256Hex(piece), piece);
     site!.content = `dash-manifest:v1:${sha256Hex(piece)}`;
     await expect(readPublishedPage(platform.as('visitor'), 'alice.dash')).rejects.toThrow(/newer builder than this one\. Reload/);
+  });
+});
+
+describe('edges of a site', () => {
+  const pay = 'yLxkT1fv7WDyVnHnGmVUW17gmEde4DzmcZ';
+
+  it('never cuts a label through the middle of an emoji, and a payment link survives one that was', () => {
+    const cut = site([newBlock('pay', { to: pay, label: `${'a'.repeat(79)}😀` })]);
+    expect((cut.pages[0]!.blocks[0]!.props as { label: string }).label).toBe('a'.repeat(79));
+    expect(() => renderSite(cut, 'alice.dash', [])).not.toThrow();
+    expect(payment(pay, '', 'tea \uD83D')?.uri).toBe(`dash:${pay}?label=tea`);
+    expect(payment(pay, '', 'tea 😀')?.uri).toBe(`dash:${pay}?label=tea%20%F0%9F%98%80`);
+  });
+
+  it('gives every post an address that stays the same the next time the site is tidied', () => {
+    const title = 'a'.repeat(59) + '-bcd';
+    const many = tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [])], posts: Array.from({ length: 120 }, () => newPost('', title, [])) });
+    const slugs = many.posts.map((post) => post.slug);
+    expect(new Set(slugs).size).toBe(120);
+    expect(slugs.every((slug) => slug.length <= 63 && !slug.includes('--'))).toBe(true);
+    expect(tidyPageModel(many).posts.map((post) => post.slug)).toEqual(slugs);
+    const fewer = removeEntry(many, { kind: 'post', index: 9 });
+    expect(fewer.posts.map((post) => post.slug)).toEqual(slugs.filter((_, index) => index !== 9));
+  });
+
+  it('keeps a page whose title is an address the site keeps for itself', () => {
+    const start = tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [])] });
+    const paged = addPage(start, 'Page')!.model;
+    const both = addPage(paged, 'Images')!.model;
+    expect(both.pages.map((page) => page.path)).toEqual(['/', '/page-1', '/images-1']);
+    expect(readPageModel(JSON.parse(serializePageModel(both))).pages.map((page) => page.path)).toEqual(['/', '/page-1', '/images-1']);
+  });
+
+  it('shows the menu when the only page it lists is not the home page', () => {
+    const hidden = tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [newBlock('divider')], { menu: 'hide' }), newPage('/about', 'About', [newBlock('divider')])] });
+    expect(file(renderSite(hidden, 'alice.dash', []), '/index.html')).toContain('<a href="/about/">About</a>');
+    const alone = tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [newBlock('divider')])] });
+    expect(file(renderSite(alone, 'alice.dash', []), '/index.html')).not.toContain('class="top"');
+  });
+
+  it('names the way back from a post for what is there, and ends the page nobody finds like any other', () => {
+    const latestOnly = tidyPageModel({ ...blog, pages: blog.pages.filter((page) => page.path !== '/blog') });
+    const files = renderSite(latestOnly, 'alice.dash', [picture]);
+    expect(file(files, '/blog/post-1/index.html')).toContain('<a href="/">Latest posts</a>');
+    expect(file(files, '/404.html')).toContain('<footer class="foot">The end.</footer>');
+    expect(file(renderSite(site([newBlock('divider')]), 'alice.dash', []), '/404.html')).not.toContain('<footer');
+  });
+
+  it('lists posts on a post without pages of its own', () => {
+    const listed = tidyPageModel({ ...blog, posts: blog.posts.map((post, index) => (index === 0 ? { ...post, blocks: [newBlock('posts', { show: 'all', count: '3' })] } : post)) });
+    const files = renderSite(listed, 'alice.dash', [picture]);
+    const post = file(files, `/blog/${listed.posts[0]!.slug}/index.html`);
+    expect(post).toContain('<article class="post">');
+    expect(post).not.toContain('/page/2/');
+    expect(files.some((entry) => /^\/blog\/[^/]+\/page\//.test(entry.path))).toBe(false);
+  });
+
+  it('keeps a heading of one page apart from the same name on another in the preview', () => {
+    const jump = (url: string) => newBlock('button', { label: 'Go', url });
+    const named = tidyPageModel({
+      theme: 'auto',
+      pages: [
+        newPage('/', '', [jump('#details'), jump('/about/#details'), jump('/about/#nowhere'), jump('#nowhere'), newBlock('heading', { text: 'Home details', anchor: 'details' })]),
+        newPage('/about', 'About', [jump('#details'), newBlock('heading', { text: 'About details', anchor: 'details' })]),
+      ],
+    });
+    const html = renderPreview(named, 'a.dash', () => undefined);
+    const [home, about] = html.split('<section class="pv" id="p-about">') as [string, string];
+    expect(home).toContain('id="p-home--details"');
+    expect(about).toContain('id="p-about--details"');
+    expect([...home.matchAll(/href="about:srcdoc#([^"]+)"/g)].map((match) => match[1]).slice(-4)).toEqual(['p-home--details', 'p-about--details', 'p-about', 'p-home']);
+    expect(about).toContain('<a class="btn" target="_self" href="about:srcdoc#p-about--details">Go</a>');
+    expect(file(renderSite(named, 'a.dash', []), '/about/index.html')).toContain(' id="details"');
+  });
+
+  it('keeps the key of an unlisted Vimeo video, and reads the address of a frame from its src alone', () => {
+    expect(playable('https://player.vimeo.com/video/123456789?h=abcdef1234&badge=0')).toEqual({ kind: 'frame', src: 'https://player.vimeo.com/video/123456789?h=abcdef1234', provider: 'Vimeo' });
+    expect(playable('https://vimeo.com/123456789/abcdef1234')).toEqual({ kind: 'frame', src: 'https://player.vimeo.com/video/123456789?h=abcdef1234', provider: 'Vimeo' });
+    expect(playable('https://vimeo.com/123456789')).toEqual({ kind: 'frame', src: 'https://player.vimeo.com/video/123456789', provider: 'Vimeo' });
+    expect(pastedAddress(`<iframe title="Use src='https://wrong.example/' for help" src="https://right.example/form?a=1&amp;b=2" width="600"></iframe>`)).toBe('https://right.example/form?a=1&b=2');
+    expect(pastedAddress('<iframe SRC=https://right.example/x></iframe>')).toBe('https://right.example/x');
+    expect(pastedAddress('<iframe title="no address"></iframe>')).toBe('');
   });
 });

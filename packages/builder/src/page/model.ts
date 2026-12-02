@@ -302,6 +302,8 @@ function fitRichText(value: string): string {
   return fits;
 }
 
+const SLUG_MAX = 63;
+
 /** A page address or a post's short name from whatever was typed: `About us` gives `about-us`. */
 export function slugify(value: string): string {
   return value
@@ -309,7 +311,7 @@ export function slugify(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 63)
+    .slice(0, SLUG_MAX)
     .replace(/-+$/, '');
 }
 
@@ -318,15 +320,21 @@ function tidyPath(value: string): string {
   return `/${segments.join('/')}`;
 }
 
+/** `value` cut to `max`, without leaving half of a character that takes two units, such as an emoji. */
+function clip(value: string, max: number): string {
+  const cut = value.slice(0, max);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+}
+
 function tidyValue(field: Field, value: unknown): unknown {
   if (field.kind === 'list') return Array.isArray(value) ? value.slice(0, field.max).map((item) => tidyProps(field.item, item)) : [];
   if (field.kind === 'choice') return typeof value === 'string' && field.options.includes(value) ? value : field.options[0];
   if (typeof value !== 'string') return field.kind === 'path' ? '/' : '';
   switch (field.kind) {
     case 'text':
-      return value.trim().slice(0, field.max);
+      return clip(value.trim(), field.max);
     case 'code':
-      return value.replace(/\r\n?/g, '\n').replace(/\s+$/, '').slice(0, field.max);
+      return clip(value.replace(/\r\n?/g, '\n').replace(/\s+$/, ''), field.max);
     case 'rich':
       return fitRichText(value);
     case 'url':
@@ -366,10 +374,16 @@ function pathIsFree(path: string): boolean {
   return !RESERVED.has(first) && !path.startsWith(`${POSTS_PREFIX}/`) && !/\/page\/\d+$/.test(path);
 }
 
-/** `wanted`, or `wanted-2`, `wanted-3`… until `taken` does not have it; then it is added to `taken`. */
+/**
+ * `wanted`, or `wanted-2`, `wanted-3`… until `taken` does not have it; then it is added to `taken`.
+ * The result is one `slugify` leaves alone, so an address never changes the next time the model is tidied.
+ */
 function unique(wanted: string, taken: Set<string>): string {
   let name = wanted;
-  for (let n = 2; taken.has(name); n++) name = `${wanted.slice(0, 60)}-${n}`;
+  for (let n = 2; taken.has(name); n++) {
+    const suffix = `-${n}`;
+    name = `${wanted.slice(0, SLUG_MAX - suffix.length).replace(/[-/]+$/, '')}${suffix}`;
+  }
   taken.add(name);
   return name;
 }
@@ -392,7 +406,8 @@ export function tidyPageModel(model: Loose): PageModel {
   const pages = (Array.isArray(model.pages) ? model.pages : []).slice(0, MAX_PAGES).map((entry, index) => {
     const source = isRecord(entry) ? entry : {};
     const props = tidyProps(PAGE_SCHEMA, source) as PropsOf<typeof PAGE_SCHEMA>;
-    const fallback = `/${slugify(props.title) || 'page'}`;
+    const titled = `/${slugify(props.title) || 'page'}`;
+    const fallback = pathIsFree(titled) ? titled : `${titled}-1`;
     const wanted = index === 0 ? '/' : props.path === '/' || !pathIsFree(props.path) ? fallback : props.path;
     return { ...props, path: unique(wanted, paths), blocks: tidyBlocks(source.blocks) };
   });

@@ -149,6 +149,27 @@ describe('archives', () => {
     await expectFailure(importSite('https://example.com/big.tar', { fetch, maxBytes: 1000 }), 'too-large');
     await expectFailure(importSite('https://closed.example/site.zip', { fetch }), 'blocked', /closed\.example does not let other websites read its files/);
   });
+
+  it('gives up on an archive that unpacks to far more than a site may hold, before unpacking all of it', async () => {
+    const bomb = gzipSync(new Uint8Array(64 * 1024 * 1024));
+    expect(bomb.length).toBeLessThan(200_000);
+    const { fetch } = web({ 'https://example.com/bomb.tar.gz': { body: bomb }, 'https://example.com/cut.tar.gz': { body: gzipSync(tar(tarEntry('index.html', 'hello'))).subarray(0, 40) } });
+    await expectFailure(importSite('https://example.com/bomb.tar.gz', { fetch, maxBytes: 100_000 }), 'too-large');
+    await expectFailure(importSite('https://example.com/cut.tar.gz', { fetch }), 'failed', /damaged/);
+  });
+
+  it('stops reading an answer once it is larger than a site may be', async () => {
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(1000));
+      },
+    });
+    const fetch = (async () => new Response(endless, { headers: { 'content-type': 'application/zip' } })) as typeof globalThis.fetch;
+    await expectFailure(importSite('https://example.com/endless.zip', { fetch, maxBytes: 10_000 }), 'too-large');
+    expect(sent).toBeLessThan(20);
+  });
 });
 
 describe('a GitHub repository', () => {
@@ -329,6 +350,27 @@ describe('a live website', () => {
     expect(slow.asked.length).toBeLessThan(10);
     abort.abort();
     await expectFailure(importSite('https://alice.example/', { fetch: slow.fetch, signal: abort.signal }), 'failed', /Stopped/);
+  });
+
+  it('fetches nothing more, and reports nothing more, once it has failed', async () => {
+    const pages = Object.fromEntries([['https://alice.example/', html(Array.from({ length: 40 }, (_, n) => `<a href="p${n}.html">${n}</a>`).join(''))], ...Array.from({ length: 40 }, (_, n) => [`https://alice.example/p${n}.html`, html('x'.repeat(400))])]) as Record<string, Answer>;
+    const site = web(pages);
+    let failed = false;
+    let late = 0;
+    const run = importSite('https://alice.example/', { fetch: site.fetch, maxBytes: 3000, concurrency: 4, onProgress: () => failed && late++ });
+    await expectFailure(run.finally(() => (failed = true)), 'too-large');
+    const asked = site.asked.length;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(site.asked.length).toBe(asked);
+    expect(asked).toBeLessThan(20);
+    expect(late).toBe(0);
+  });
+
+  it('scans a page of unclosed tags in time that grows with its length', () => {
+    const started = performance.now();
+    expect(references('<base '.repeat(40_000) + '<meta '.repeat(40_000), 'html')).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(references(`<meta ${'data-x="y" '.repeat(50)}http-equiv="refresh" content="0; url=/next/">`, 'html')).toEqual(['/next/']);
   });
 
   it('explains a site that does not let itself be read, or is not there, or lives elsewhere', async () => {

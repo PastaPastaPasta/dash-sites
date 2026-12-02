@@ -31,12 +31,15 @@ export interface Payment {
   uri: string;
 }
 
+const HALF_CHARACTER = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
 /** A payment request for a wallet, or nothing when `to` is not a Dash address. */
 export function payment(to: string, amount: string, label: string): Payment | undefined {
   const address = to.trim().replace(/^dash:/i, '').split('?')[0] ?? '';
   if (!addressNetwork(address)) return undefined;
   const wanted = amount.trim().replace(',', '.');
   const sum = AMOUNT.test(wanted) && Number(wanted) > 0 ? wanted.replace(/^\./, '0.') : '';
-  const query = [sum ? `amount=${sum}` : '', label.trim() ? `label=${encodeURIComponent(label.trim())}` : ''].filter(Boolean).join('&');
+  const said = label.replace(HALF_CHARACTER, '').trim();
+  const query = [sum ? `amount=${sum}` : '', said ? `label=${encodeURIComponent(said)}` : ''].filter(Boolean).join('&');
   return { address, amount: sum, uri: `dash:${address}${query ? `?${query}` : ''}` };
 }

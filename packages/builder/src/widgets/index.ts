@@ -15,8 +15,11 @@ function start(element: Element): void {
   if (element.getAttribute('v') !== '1') return;
   const nodes = SEEDS[element.getAttribute('net') === 'testnet' ? 'testnet' : 'mainnet'] ?? [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let reading = false;
   const tick = async (): Promise<void> => {
+    if (reading) return;
     clearTimeout(timer);
+    reading = true;
     if (document.visibilityState === 'visible') {
       try {
         fill(element, await readStatus(nodes));
@@ -25,6 +28,7 @@ function start(element: Element): void {
         fail(element);
       }
     }
+    reading = false;
     timer = setTimeout(() => void tick(), REFRESH_MS);
   };
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void tick());

@@ -149,8 +149,20 @@ function luminance(hex: string): number {
   return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
 }
 
-/** Black or white, whichever reads better on `hex`. */
-export const inkOn = (hex: string): string => (luminance(hex) > 0.4 ? '#141414' : '#ffffff');
+/** Black or white, whichever stands out more on `hex`. One of the two always reaches 4.5:1. */
+export function inkOn(hex: string): string {
+  const light = luminance(hex);
+  return (light + 0.05) / 0.05 > 1.05 / (light + 0.05) ? '#000000' : '#ffffff';
+}
+
+/** `hex` brought 45% of the way to white, for an accent that has to show on a dark background. */
+function lightened(hex: string): string {
+  const channel = (at: number): string =>
+    Math.round(parseInt(hex.slice(at, at + 2), 16) * 0.55 + 255 * 0.45)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
 
 export interface StyleOptions {
   /** `#rrggbb`, or empty for the look's own accent. */
@@ -166,9 +178,9 @@ export function themeCss(theme: Theme, options: StyleOptions = {}): string {
   const look = LOOKS[theme];
   const colors: Record<string, string | [string, string]> = { ...look.colors };
   if (options.accent) {
-    const on = inkOn(options.accent);
-    colors.accent = look.both ? [options.accent, `color-mix(in oklab,${options.accent} 55%,#fff)`] : options.accent;
-    colors.on = look.both ? [on, '#04121f'] : on;
+    const dark = lightened(options.accent);
+    colors.accent = look.both ? [options.accent, dark] : options.accent;
+    colors.on = look.both ? [inkOn(options.accent), inkOn(dark)] : inkOn(options.accent);
   }
   const fonts = options.font && options.font !== 'theme' ? FONTS[options.font] : look;
   const vars = Object.entries(colors)
