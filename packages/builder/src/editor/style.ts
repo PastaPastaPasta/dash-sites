@@ -83,6 +83,7 @@ html.editing,html.editing body{overflow:hidden}
 .ed-check{display:flex;align-items:center;gap:8px;font-size:13.5px}
 .ed-linkrow{display:grid;grid-template-columns:1fr 1.4fr auto;gap:6px;align-items:center}
 .ed-panel input[type=text],.ed-panel textarea,.ed-panel select,.ed-size input,.ed-size textarea,.ed-size select{font:inherit;font-size:13.5px;color:var(--ink);background:var(--field);border:1px solid var(--line);border-radius:6px;padding:7px 9px;width:100%;min-width:0}
+.ed-size select{font-size:12.5px;letter-spacing:-.01em;padding-left:7px;padding-right:4px;text-overflow:ellipsis}
 .ed-panel .ed-image{padding:0}
 .ed-image{display:grid;gap:8px;font-size:13px;padding:var(--puck-space-3,12px) var(--puck-space-4,16px)}
 .ed-label{font-weight:600;font-size:var(--puck-font-size-xxs,13px)}
