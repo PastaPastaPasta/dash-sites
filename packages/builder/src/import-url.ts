@@ -413,8 +413,8 @@ async function importWebsite(url: URL, fetcher: Fetcher, options: ImportOptions,
       let path = relativePath(new URL(target.href).pathname, scope);
       if (/html/.test(type) && !/\.[^/]+$/.test(path)) path += '.html';
       const oldQuery = pathQueries.get(path);
-      if (oldQuery && oldQuery !== new URL(target.href).search) addNote(notes, `Different query strings pointed to ${path}; the first file was kept.`);
-      if (!oldQuery) { pathQueries.set(path, new URL(target.href).search); files.push({ path, bytes }); done++; options.onProgress?.({ phase: 'fetching', done, current: target.href }); ensureLimits(files, limits); }
+      if (pathQueries.has(path) && oldQuery !== new URL(target.href).search) addNote(notes, `Different query strings pointed to ${path}; the first file was kept.`);
+      if (!pathQueries.has(path)) { pathQueries.set(path, new URL(target.href).search); files.push({ path, bytes }); done++; options.onProgress?.({ phase: 'fetching', done, current: target.href }); ensureLimits(files, limits); }
       const text = /html|css|javascript|json/.test(type) ? new TextDecoder().decode(bytes) : '';
       if (/html/.test(type)) {
         if (/<script\b[^>]*type=["']module["']/i.test(text) || (/<script\b/i.test(text) && /<[^>]+id=["'][^"']+["'][^>]*>\s*<\/[^>]+>/i.test(text))) addNote(notes, 'Some files may be loaded by scripts at run time and were not discovered.');
