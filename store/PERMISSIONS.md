@@ -41,7 +41,7 @@ search fallback) need no permission.
 | --- | --- |
 | `web_accessible_resources`: `site.html` (and `sandbox.html` in Chrome) for `<all_urls>` | A redirect rule can only send a navigation to an extension page that is web accessible, and a `.dash` link can be clicked on any site. The side effect is that a page can detect the extension is installed; the README says so. |
 | `sandbox.pages`: `sandbox.html` (Chrome only) | The site the user opened runs here: an opaque origin, with no extension APIs and no access to the viewer, other tabs or the extension's storage. |
-| `content_security_policy.extension_pages`: `script-src 'self' 'wasm-unsafe-eval'` | The proof verifier is WebAssembly bundled in the package (`verifier.wasm`). No remote script, no `eval`. |
+| `content_security_policy.extension_pages`: `script-src 'self' 'wasm-unsafe-eval'` | The proof verifier (`verifier.wasm`) and X11 header hasher (`x11.wasm`) are WebAssembly bundled in the package. No remote script, no `eval`. |
 | `content_security_policy.sandbox` (Chrome only) | The sandbox renders a third-party website the user navigated to, so it allows what a web page may do (its inline and blob: scripts, https: resources). It still blocks form submission (`form-action 'none'`) and top-level navigation. |
 | `omnibox` keyword `dash` | Type `dash`, then a name, in the address bar. |
 | Firefox `data_collection_permissions.required: ["browsingActivity"]` | The name a user opens is sent to Dash Platform nodes (independent operators) to read the site. Nothing goes to the developer. |

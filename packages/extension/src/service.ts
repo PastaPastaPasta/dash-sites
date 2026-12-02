@@ -130,7 +130,6 @@ class NetworkService {
       const raced = await prefetch.takeAddresses(NODE_GRACE_MS, READY_RACED);
       const addresses = raced && raced.length >= MIN_RACED ? raced : await respondingNodes(snapshot.nodes, NODES);
       if (raced && raced.length >= MIN_RACED) this.rememberFastNodes(await fastPromise, raced);
-      else this.rememberFastNodes(await fastPromise, addresses.slice(0, KEEP));
       return EvoReader.connect(readerConfig(this.network), { addresses, quorums });
     })();
     this.reader.catch(() => {

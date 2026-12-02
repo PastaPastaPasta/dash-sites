@@ -360,6 +360,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       return true;
     } catch (error) {
       invalid.add(tip.node);
+      if (tip.seed) seedLost = true;
       if (error instanceof LinkError && from === start.height + 1) unlinked++;
       // Past the stored chain's start, a seed whose headers do not link is on another branch than
       // the nodes that served the chain so far. At the start it is the stored chain that is stale.

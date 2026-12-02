@@ -880,6 +880,23 @@ describe('syncing from several nodes', () => {
     await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: dapi(nodes), previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
   });
 
+  it('still requires a seed list when the only seed fails early header verification before firstTips settles', async () => {
+    const bad = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count).map((raw, i) => (i === count - 1 ? Uint8Array.from(raw).fill(0, 0, 4) : raw));
+    const stored = Array.from({ length: 8 }, (_, i) => `n${i}`);
+    const good = await sync({ a: {}, b: {} });
+    const nodes = Object.fromEntries([['s', { headers: bad }], ...stored.map((node) => [node, {}])]);
+    const base = dapi(nodes);
+    const delayedStored: Dapi = {
+      ...base,
+      // Seed reports its tip first and fails early headers before the stored nodes report their tips.
+      bestBlockHeight: async (address, options) => {
+        if (address !== 's') await new Promise((resolve) => setTimeout(resolve, 40));
+        return base.bestBlockHeight(address, options);
+      },
+    };
+    await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: delayedStored, previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
+  });
+
   it('takes the headers of whichever node streams them first', async () => {
     const base = dapi({});
     const slow = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count);
