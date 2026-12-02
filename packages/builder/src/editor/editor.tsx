@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
 import puckCss from '@puckeditor/core/no-external.css';
 import { formatDash } from '@dash-sites/core';
-import { BLOCKS, CATEGORIES, longDate, type Category, type ViewContext } from '../page/blocks.js';
+import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
 import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
@@ -310,7 +310,7 @@ function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; clo
             <button type="button" className="ed-row-main" aria-current={is('post', index) ? 'page' : undefined} onClick={() => open({ kind: 'post', index })}>
               <Icon d={GLYPHS.post} size={16} />
               <span>{post.title || 'Untitled'}</span>
-              <small>{longDate(post.date)}</small>
+              <small>{post.date}</small>
             </button>
             <span className="ed-row-tools">
               <button type="button" aria-label={`Delete ${post.title}`} title="Delete" onClick={() => remove({ kind: 'post', index }, post.title || 'this post')}>
