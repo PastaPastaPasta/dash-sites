@@ -388,6 +388,8 @@ async function importWebsite(url: URL, fetcher: Fetcher, options: ImportOptions,
   const pathQueries = new Map<string, string>();
   let first = true;
   let done = 0;
+  const sitemap = new URL(`${scope}sitemap.xml`, url.origin);
+  if (sitemap.href !== url.href) queue.push(sitemap);
   while (queue.length) {
     const batch = queue.splice(0, Math.max(1, options.concurrency ?? 6));
     await Promise.all(batch.map(async (target) => {
@@ -397,12 +399,14 @@ async function importWebsite(url: URL, fetcher: Fetcher, options: ImportOptions,
       seen.add(key);
       let response: Response;
       try { response = first ? startResponse : await request(fetcher, target, { signal: options.signal, mode: 'cors', credentials: 'omit', redirect: 'follow' }, false); } catch (error) {
-        if (error instanceof TypeError) addNote(notes, `Could not read ${target.href} because the website does not allow it to be copied.`);
-        else addNote(notes, `Could not read ${target.href}.`);
+        if (!target.pathname.endsWith('/sitemap.xml')) {
+          if (error instanceof TypeError) addNote(notes, `Could not read ${target.href} because the website does not allow it to be copied.`);
+          else addNote(notes, `Could not read ${target.href}.`);
+        }
         return;
       } finally { first = false; }
       if (response.url && new URL(response.url).origin !== url.origin) { addNote(notes, `Skipped ${target.href} because it redirected to a different website.`); return; }
-      if (response.status === 404) { if (target.href !== url.href) addNote(notes, `The linked file ${target.pathname} was not found.`); return; }
+      if (response.status === 404) { if (target.href !== url.href && !target.pathname.endsWith('/sitemap.xml')) addNote(notes, `The linked file ${target.pathname} was not found.`); return; }
       if (!response.ok) { addNote(notes, `Could not read ${target.pathname} (${response.status}).`); return; }
       const bytes = await responseBytes(response);
       const type = response.headers.get('content-type')?.toLowerCase() ?? '';
