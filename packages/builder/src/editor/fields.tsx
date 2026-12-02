@@ -1,4 +1,5 @@
 import type { Fields } from '@puckeditor/core';
+import type { ReactElement } from 'react';
 import { newBlock, type Block, type BlockType } from '../page/model.js';
 import { AddressField, ImageField } from './image-field.js';
 
@@ -6,21 +7,13 @@ type Options = ReadonlyArray<readonly [value: string, label: string]>;
 
 const text = (label: string, inline = true) => ({ type: 'text', label, contentEditable: inline }) as const;
 const area = (label: string, inline = true) => ({ type: 'textarea', label, contentEditable: inline }) as const;
-const pick = (label: string, options: Options) => ({ type: 'select', label, options: options.map(([value, name]) => ({ value, label: name })) }) as const;
-const toggle = (label: string, options: Options) => ({ type: 'radio', label, options: options.map(([value, name]) => ({ value, label: name })) }) as const;
+const choices = (options: Options) => options.map(([value, label]) => ({ value, label }));
+const pick = (label: string, options: Options) => ({ type: 'select', label, options: choices(options) }) as const;
+const toggle = (label: string, options: Options) => ({ type: 'radio', label, options: choices(options) }) as const;
 const link = (label = 'Link') => text(label, false);
-export const image = (label: string, kind: 'picture' | 'image' = 'image') =>
-  ({
-    type: 'custom',
-    label,
-    render: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => <ImageField value={value ?? ''} onChange={onChange} kind={kind} label={label} />,
-  }) as const;
-const address = (label: string, hint: string, placeholder: string) =>
-  ({
-    type: 'custom',
-    label,
-    render: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => <AddressField value={value ?? ''} onChange={onChange} label={label} hint={hint} placeholder={placeholder} />,
-  }) as const;
+const custom = (label: string, render: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => ReactElement) => ({ type: 'custom', label, render }) as const;
+export const image = (label: string, kind: 'picture' | 'image' = 'image') => custom(label, ({ value, onChange }) => <ImageField value={value ?? ''} onChange={onChange} kind={kind} label={label} />);
+const address = (label: string, hint: string, placeholder: string) => custom(label, ({ value, onChange }) => <AddressField value={value ?? ''} onChange={onChange} label={label} hint={hint} placeholder={placeholder} />);
 
 const ALIGN = toggle('Align', [
   ['left', 'Left'],
