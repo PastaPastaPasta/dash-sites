@@ -44,9 +44,20 @@ change. It also lists every format version that has been written.
 | Content URI | `dash-manifest:vN:` | 1 | A gzip-compressed manifest split over the listed chunks of the same site record. (`ipfs://<cid>` is a pointer form with no version.) | `FORMATS.contentUri` |
 | Manifest | `v` in the manifest | 1, 2, 3 | 1: files stored in chunks, plain or gzip. 2: adds `enc: "br"` (brotli) and `ext` (a file of a published npm package that the site does not store), from #25. 3: adds `src` (a file kept at places outside Platform, as `https://` and `ipfs://` URIs), from #16, and is [open](#manifest-version-3-is-open) | `FORMATS.manifest` |
 | Page model | `v` in `/dash-site.json` | 1 | The builder's block list | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
+| Comment | `v` in the `comment` document of `dash-sites-social` ([SOCIAL.md](SOCIAL.md)) | 1 | A comment on a site record's thread under the author's DPNS name, plain text, with an optional `replyTo` | `SOCIAL_FORMATS.comment` in `packages/core/src/social.ts` |
+| Hide | `v` in the `hide` document | 1 | The site's owner hides one comment (`comment`) or every comment of an author (`author`) | `SOCIAL_FORMATS.hide` |
+| Poll | `v` in the `poll` document | 1 | A question with 2 to 8 options on a site, under a slug, with an optional `closesAt` | `SOCIAL_FORMATS.poll` |
+| Vote | `v` in the `vote` document | 1 | One identity's choice in a poll, by option index, under its DPNS name | `SOCIAL_FORMATS.vote` |
 | Widgets | `v` attribute on each tag, proposed in [VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2 | none yet | | |
 
 Taken and not yet written: none.
+
+The four `dash-sites-social` formats are read by `@dash-sites/core/social`; the contract is on
+testnet only. Their `v` is capped at 1 in the contract, so nobody can write a newer one until a
+contract update raises the cap. Hides and polls, which only a site's owner writes, are refused
+as a whole when newer (`NewerSocialFormatError`). Comments and votes are written by anyone with a
+name, so one newer document must not break a thread: a reader leaves it out and counts it in the
+page's `newer` instead ([SOCIAL.md](SOCIAL.md)).
 
 A document without `v` counts as version 1. No contract that is read holds
 any: the testnet contract `zVqSAuc1…`, registered before `v` existed, was
@@ -257,6 +268,9 @@ format version, with the chunk bytes as they were written:
   places. It fixes what version 3 being open means: the reader serves the
   files it lists as served, refuses the others one by one, and marks the
   manifest partial.
+- `social-v1.json` holds version 1 `comment`, `hide`, `poll` and `vote`
+  documents as the social client wrote them to the testnet contract, read back
+  from Platform. `packages/core/test/social.test.ts` decodes each.
 
 The fixture tests:
 

@@ -265,6 +265,10 @@ Suffix List.
 
 ### 5.3 Contract
 
+Built and rehearsed on testnet (2026-12-02): [SOCIAL.md](SOCIAL.md) has the
+schema as registered, what Platform enforces, the measured costs and what
+differs from the sketch below. Not on mainnet.
+
 One new contract, working name `dash-sites-social`, registered by the same
 identity that owns the `dash-sites` contract (the wallet rule in §5.5 needs
 that). It is separate on purpose: a key for commenting must never be a key
