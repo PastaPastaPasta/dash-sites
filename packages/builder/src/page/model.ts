@@ -390,15 +390,17 @@ export function tidyPageModel(model: Loose): PageModel {
   const theme: Theme = typeof model.theme === 'string' && isTheme(model.theme) ? model.theme : 'auto';
   const paths = new Set<string>();
   const pages = (Array.isArray(model.pages) ? model.pages : []).slice(0, MAX_PAGES).map((entry, index) => {
-    const props = tidyProps(PAGE_SCHEMA, entry) as PropsOf<typeof PAGE_SCHEMA>;
+    const source = isRecord(entry) ? entry : {};
+    const props = tidyProps(PAGE_SCHEMA, source) as PropsOf<typeof PAGE_SCHEMA>;
     const fallback = `/${slugify(props.title) || 'page'}`;
     const wanted = index === 0 ? '/' : props.path === '/' || !pathIsFree(props.path) ? fallback : props.path;
-    return { ...props, path: unique(wanted, paths), blocks: tidyBlocks(isRecord(entry) ? entry.blocks : undefined) };
+    return { ...props, path: unique(wanted, paths), blocks: tidyBlocks(source.blocks) };
   });
   const slugs = new Set<string>(['page']);
   const posts = (Array.isArray(model.posts) ? model.posts : []).slice(0, MAX_POSTS).map((entry) => {
-    const props = tidyProps(POST_SCHEMA, entry) as PropsOf<typeof POST_SCHEMA>;
-    return { ...props, slug: unique(props.slug || slugify(props.title) || 'post', slugs), blocks: tidyBlocks(isRecord(entry) ? entry.blocks : undefined) };
+    const source = isRecord(entry) ? entry : {};
+    const props = tidyProps(POST_SCHEMA, source) as PropsOf<typeof POST_SCHEMA>;
+    return { ...props, slug: unique(props.slug || slugify(props.title) || 'post', slugs), blocks: tidyBlocks(source.blocks) };
   });
   return { v: PAGE_MODEL_VERSION, theme, site: tidyProps(SITE_SCHEMA, model.site) as SiteSettings, pages, posts };
 }

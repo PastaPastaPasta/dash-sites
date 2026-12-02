@@ -55,9 +55,12 @@ function useSite(): Site {
 }
 
 function viewContext(site: Site): ViewContext {
-  const entry = entryAt(site.model, site.at);
-  const path = site.at.kind === 'post' ? `/blog/${(entry as Post | undefined)?.slug ?? ''}` : ((entry as Page | undefined)?.path ?? '/');
-  return { src: imageUrl, site: siteView(site.model), at: { path, kind: site.at.kind, postsPage: 1 }, network: site.network, editing: true, still: true };
+  return { src: imageUrl, site: siteView(site.model), at: { path: entryPath(site.model, site.at), kind: site.at.kind, postsPage: 1 }, network: site.network, editing: true, still: true };
+}
+
+function entryPath(model: PageModel, at: At): string {
+  const entry = entryAt(model, at);
+  return at.kind === 'post' ? `/blog/${(entry as Post | undefined)?.slug ?? ''}` : ((entry as Page | undefined)?.path ?? '/');
 }
 
 function BlockView({ type, props }: { type: BlockType; props: Record<string, unknown> }) {
@@ -450,8 +453,7 @@ function WidthPicker({ width, choose }: { width: Width; choose: (width: Width) =
 function Preview({ site, close }: { site: Site; close: () => void }) {
   useAssets();
   const [width, setWidth] = useState<Width>(site.width);
-  const entry = entryAt(site.model, site.at);
-  const start = site.at.kind === 'post' ? `/blog/${(entry as Post | undefined)?.slug ?? ''}` : ((entry as Page | undefined)?.path ?? '/');
+  const start = entryPath(site.model, site.at);
   const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start), [site.model, site.siteName, start]);
   useEffect(() => {
     const escape = (event: KeyboardEvent): void => {

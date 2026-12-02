@@ -184,5 +184,6 @@ export const THEMES = Object.fromEntries((Object.keys(LOOKS) as Theme[]).map((th
 export function swatch(theme: Theme): Array<{ bg: string; fg: string; accent: string }> {
   const { colors, both } = LOOKS[theme];
   const pick = (value: string | [string, string], at: 0 | 1): string => (typeof value === 'string' ? value : value[at]);
-  return (both ? [0, 1] : [0]).map((at) => ({ bg: pick(colors.bg, at as 0 | 1), fg: pick(colors.fg, at as 0 | 1), accent: pick(colors.accent, at as 0 | 1) }));
+  const shades: ReadonlyArray<0 | 1> = both ? [0, 1] : [0];
+  return shades.map((at) => ({ bg: pick(colors.bg, at), fg: pick(colors.fg, at), accent: pick(colors.accent, at) }));
 }
