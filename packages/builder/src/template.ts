@@ -1,7 +1,9 @@
 import { marked } from 'marked';
 import { utf8, type SiteFile } from '@dash-sites/core';
 
-export type Theme = 'auto' | 'paper' | 'night' | 'signal';
+import { THEMES, type Theme } from './page/theme.js';
+
+export { THEMES, type Theme };
 
 export interface PageLink {
   label: string;
@@ -25,26 +27,6 @@ export interface PageDraft {
 }
 
 export const EMPTY_DRAFT: PageDraft = { title: '', tagline: '', body: '', links: [], theme: 'paper' };
-
-export const THEMES: Record<Theme, { label: string; css: string }> = {
-  /** Follows each visitor's light or dark setting. One flat rule, because the page's stylesheet is filtered rule by rule. */
-  auto: {
-    label: 'Auto',
-    css: ':root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0d1420);--fg:light-dark(#141a22,#e9eef6);--muted:light-dark(#5b6577,#93a1b5);--line:light-dark(#dde2ea,#243247);--accent:light-dark(#0b5cad,#6cc2ff)}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}h1{font-weight:700;letter-spacing:-.03em}',
-  },
-  paper: {
-    label: 'Paper',
-    css: ':root{--bg:#f6f4ef;--fg:#1c1b19;--muted:#6b675e;--line:#dcd7cb;--accent:#0b5cad}body{font-family:Georgia,"Iowan Old Style","Times New Roman",serif}h1{font-weight:400;letter-spacing:-.02em}',
-  },
-  night: {
-    label: 'Night',
-    css: ':root{--bg:#0d1420;--fg:#e9eef6;--muted:#93a1b5;--line:#243247;--accent:#6cc2ff}body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}h1{font-weight:700;letter-spacing:-.03em}',
-  },
-  signal: {
-    label: 'Signal',
-    css: ':root{--bg:#ffe45c;--fg:#141414;--muted:#4a4424;--line:#14141433;--accent:#141414}body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}h1{font-weight:800;text-transform:lowercase;letter-spacing:-.04em}a{text-decoration-thickness:2px}',
-  },
-};
 
 const BASE_CSS =
   '*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}body{margin:0;background:var(--bg);color:var(--fg);font-size:18px;line-height:1.6}' +

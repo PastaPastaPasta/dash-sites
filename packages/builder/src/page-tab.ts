@@ -1,14 +1,20 @@
-import { formatCredits, formatDash, parseName, readerConfig, type Network, type PlaceFetchers, type SiteFile } from '@dash-sites/core';
+import { formatDash, parseName, readerConfig, type Network, type PlaceFetchers, type SiteFile } from '@dash-sites/core';
 import type { EvoReader } from '@dash-sites/core/evo';
-import { onSiteAssetsChange, setSiteAssets, siteAssets } from './assets.js';
+import { findSiteAsset, onSiteAssetsChange, setSiteAssets, siteAssets } from './assets.js';
+import { dataUrl } from './files.js';
 import { keepOutside, onOutsideChange, outsidePlaces, rememberOutside } from './outside.js';
-import { BLOCKS } from './page/blocks.js';
 import { costSplit, currentFees, onFeesChange, pendingCostText, platformPrice, sizeText, type CostSplit } from './page/cost.js';
 import { loadPageDraft, savePageDraft } from './page/draft.js';
-import { imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
-import { renderSite } from './page/render.js';
-import { THEMES, type Theme } from './template.js';
+import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
+import { describeSite, renderPreview, renderSite } from './page/render.js';
+import { starterPage, TEMPLATES, type Template } from './page/templates.js';
+import { THEMES, type Theme } from './page/theme.js';
+import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
+
+/** The script a site with a live Dash block carries, bundled into the builder when it is built. */
+declare const __WIDGETS_JS__: string | undefined;
+const WIDGET_SCRIPT = typeof __WIDGETS_JS__ === 'string' ? __WIDGETS_JS__ : undefined;
 
 export interface PageTabOptions {
   network: Network;
@@ -33,23 +39,33 @@ let revision = 0;
 let reopening = false;
 let editing = false;
 
-/** The files of the page being built, or none while it is empty. */
+/** The files of the site being built, or none while it is empty. */
 export function pageFiles(siteName: string): SiteFile[] {
-  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets());
+  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets(), { network: options.network, widgetScript: WIDGET_SCRIPT });
+}
+
+const assetUrl = (path: string): string | undefined => {
+  const asset = findSiteAsset(path);
+  return asset && dataUrl(asset.bytes, asset.type);
+};
+
+/** The site being built as one document for the builder's preview, where scripts do not run; nothing while it is empty. */
+export function pagePreview(siteName: string): string | undefined {
+  return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl);
 }
 
 function costText(split: CostSplit | undefined): string {
   if (!split) return '';
-  const images = split.imageCount === 0 ? 'no images' : `${split.imageCount === 1 ? 'one image' : `${split.imageCount} images`} (${sizeText(split.imageBytes)}) about ${formatDash(split.images)}`;
-  const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One image is kept outside Platform and costs' : `${split.outsideCount} images are kept outside Platform and cost`} nothing to store on it.`;
-  return `Estimated cost to publish: about ${formatDash(split.total)} (${formatCredits(split.total)} credits). Text about ${formatDash(split.text)}, ${images}.${outside}`;
+  const images = split.imageCount === 0 ? '' : ` Of that, ${split.imageCount === 1 ? 'one picture' : `${split.imageCount} pictures`} (${sizeText(split.imageBytes)}) ${split.imageCount === 1 ? 'is' : 'are'} about ${formatDash(split.images)}.`;
+  const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One picture is kept outside Platform and costs' : `${split.outsideCount} pictures are kept outside Platform and cost`} nothing to store on it.`;
+  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}`;
 }
 
 const DRAFT_NOTES = {
   saved: 'Your draft is kept in this browser.',
-  'without-images': 'Your draft is kept in this browser, but its images are too large to keep: if you reload, add them again.',
-  failed: 'This browser does not keep drafts, so the page lasts only while this tab is open.',
-  newer: 'This browser holds a draft made with a newer builder, and it is left as it is. Reload to get the latest builder. A page built here lasts only while this tab is open.',
+  'without-images': 'Your draft is kept in this browser, but its pictures are too large to keep: if you reload, add them again.',
+  failed: 'This browser does not keep drafts, so the site lasts only while this tab is open.',
+  newer: 'This browser holds a draft made with a newer builder, and it is left as it is. Reload to get the latest builder. A site built here lasts only while this tab is open.',
 };
 
 function save(): void {
@@ -76,6 +92,7 @@ function renderThemes(): void {
       button.type = 'button';
       button.setAttribute('role', 'radio');
       button.setAttribute('aria-checked', String(model.theme === theme));
+      button.title = THEMES[theme].hint;
       button.textContent = THEMES[theme].label;
       button.addEventListener('click', () => setPageModel({ ...model, theme }));
       return button;
@@ -84,11 +101,11 @@ function renderThemes(): void {
 }
 
 function render(): void {
-  renderThemes();
-  const blocks = model.pages['/'];
-  $('page-summary').textContent = blocks.length === 0 ? 'The page is empty. Open the editor to add a header, text, links and images.' : `${blocks.length} ${blocks.length === 1 ? 'block' : 'blocks'}: ${blocks.map((block) => BLOCKS[block.type].label).join(', ')}.`;
-  $<HTMLButtonElement>('edit-page').textContent = blocks.length === 0 ? 'Start a page' : 'Open the editor';
-  $('clear-page').hidden = blocks.length === 0;
+  const blank = isBlankModel(model);
+  $('start').hidden = !blank;
+  $('site-card').hidden = blank;
+  $('page-summary').textContent = blank ? '' : `Your site: ${describeSite(model)}.`;
+  if (!blank) renderThemes();
   const stored = new Map(siteAssets().map((asset) => [asset.path, asset]));
   const used = imagePaths(model);
   const missing = used.filter((path) => !stored.has(path)).length;
@@ -107,12 +124,11 @@ function render(): void {
   );
   const files = keepOutside(pageFiles(options.siteName()));
   $('page-cost').textContent = files.length > 0 && !currentFees() ? pendingCostText() : costText(costSplit(files));
-  $('page-draft').textContent = [missing > 0 ? `${missing === 1 ? 'One image was' : `${missing} images were`} not kept with the draft; add ${missing === 1 ? 'it' : 'them'} again in the editor.` : '', draftNote].filter(Boolean).join(' ');
+  $('page-draft').textContent = blank ? '' : [missing > 0 ? `${missing === 1 ? 'One picture was' : `${missing} pictures were`} not kept with the draft; add ${missing === 1 ? 'it' : 'them'} again in the editor.` : '', draftNote].filter(Boolean).join(' ');
 }
 
-async function openEditor(): Promise<void> {
-  const button = $<HTMLButtonElement>('edit-page');
-  if (reopening) return;
+async function openEditor(button: HTMLButtonElement): Promise<void> {
+  if (reopening || editing) return;
   const text = button.textContent;
   button.disabled = true;
   button.textContent = 'Loading the editor…';
@@ -120,14 +136,16 @@ async function openEditor(): Promise<void> {
   try {
     const editor = await import('./editor/editor.js');
     if (reopening) return;
-    if (isBlankModel(model)) setPageModel(editor.starterPage(model.theme));
+    if (isBlankModel(model)) setPageModel(starterPage(model.theme));
     editor.openEditor({
       model,
+      network: options.network,
+      widgetScript: WIDGET_SCRIPT,
       siteName: options.siteName,
       onChange: setPageModel,
       onClose: () => {
         editing = false;
-        button.focus();
+        $('edit-page').focus();
       },
     });
     editing = true;
@@ -139,6 +157,12 @@ async function openEditor(): Promise<void> {
   }
 }
 
+function useTemplate(template: Template): void {
+  setSiteAssets([]);
+  setPageModel(template.build());
+  void openEditor($<HTMLButtonElement>('edit-page'));
+}
+
 async function reopen(input: string): Promise<void> {
   const status = $('reopen-status');
   const name = parseName(input);
@@ -147,7 +171,7 @@ async function reopen(input: string): Promise<void> {
     return;
   }
   if (editing || reopening) return;
-  if (!isBlankModel(model) && !confirm(`Replace the page you are building with the one published at ${name.label}.dash?`)) return;
+  if (!isBlankModel(model) && !confirm(`Replace the site you are building with the one published at ${name.label}.dash?`)) return;
   const button = $<HTMLFormElement>('reopen-form').querySelector('button') as HTMLButtonElement;
   const edit = $<HTMLButtonElement>('edit-page');
   button.disabled = true;
@@ -164,7 +188,7 @@ async function reopen(input: string): Promise<void> {
     const { readPublishedPage, trustedOutside } = await import('./page/reopen.js');
     const opened = await readPublishedPage(connected, `${name.label}.dash`, options.places);
     if (revision !== started) {
-      status.textContent = `The page you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
+      status.textContent = `The site you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
       return;
     }
     const trusted = trustedOutside(opened, options.identity());
@@ -175,7 +199,7 @@ async function reopen(input: string): Promise<void> {
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;
     const dropped = trusted.length === 0 || opened.unknownPlaces === 0 ? '' : ` Its images also list ${opened.unknownPlaces === 1 ? 'a place' : `${opened.unknownPlaces} places`} of a kind this builder does not know, and publishing from here leaves ${opened.unknownPlaces === 1 ? 'it' : 'them'} out: reload to get the latest builder first.`;
     const lost = opened.lost.length === 0 ? '' : ` ${opened.lost.length === 1 ? 'One image is' : `${opened.lost.length} images are`} kept outside Platform and could not be fetched (${opened.lost.join(', ')}); add ${opened.lost.length === 1 ? 'it' : 'them'} again in the editor.`;
-    status.textContent = `Opened the page published at ${opened.name}. Publishing again stores only what changed.${unkept}${dropped}${lost}`;
+    status.textContent = `Opened the site published at ${opened.name}. Publishing again stores only what changed.${unkept}${dropped}${lost}`;
   } catch (error) {
     status.textContent = message(error);
   } finally {
@@ -194,12 +218,13 @@ export function mountPageTab(given: PageTabOptions): void {
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
+  mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, use: useTemplate });
   render();
-  $('edit-page').addEventListener('click', () => void openEditor());
+  for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));
   $('clear-page').addEventListener('click', () => {
-    if (confirm('Remove every block and start over? This cannot be undone.')) {
+    if (confirm('Throw this site away and start over with a template? This cannot be undone.')) {
       setSiteAssets([]);
-      setPageModel({ ...model, pages: { '/': [] } });
+      setPageModel(emptyPageModel(model.theme));
     }
   });
   $('reopen-name').addEventListener('input', (event) => delete (event.target as HTMLElement).dataset.suggested);

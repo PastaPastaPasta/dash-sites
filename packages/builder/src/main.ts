@@ -27,7 +27,8 @@ import { browserFetchers } from './elsewhere.js';
 import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
-import { mountPageTab, pageFiles, suggestReopen } from './page-tab.js';
+import { mountPageTab, pageFiles, pagePreview, suggestReopen } from './page-tab.js';
+import { describeSource, importSite, ImportError } from './import-url.js';
 
 declare const __GATEWAY_DOMAIN__: string;
 declare const __NETWORK__: string;
@@ -100,6 +101,7 @@ function refresh(): void {
   for (const id of ['gc', 'unpublish']) $<HTMLButtonElement>(id).disabled = publishing || working > 0;
 
   const made = madeFiles();
+  document.querySelector('.bench')?.classList.toggle('blank', mode === 'write' && made.length === 0);
   outsidePanel?.show(made);
   const current = keepOutside(made);
   bundle = undefined;
@@ -123,13 +125,13 @@ function refresh(): void {
   if ($('upload-cost').textContent !== uploadCost) $('upload-cost').textContent = uploadCost;
   const cost = $('cost');
   if (!bundle) {
-    cost.textContent = mode === 'write' ? 'Build a page in step 3 first.' : 'Add your site in step 3 first.';
+    cost.textContent = mode === 'write' ? 'Make a site in step 1 first.' : 'Add your site in step 1 first.';
   } else {
     const kb = Math.max(1, Math.round(bundle.stats.storedBytes / 1024));
     const noIndex = bundle.manifest.files['/index.html'] ? '' : ' There is no index.html at the top, so the home page will be empty.';
     const { elsewhere } = bundle.stats;
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
-    const next = writer && chosen ? '' : writer ? ' Pick a name in step 2 to publish this.' : ' Sign in and pick a name to publish this. Your draft is kept.';
+    const next = writer && chosen ? '' : writer ? ' Pick a name in step 3 to publish this.' : ' Sign in and pick a name to publish this. Your draft is kept.';
     cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${outside}${noIndex}${next}`;
   }
   const button = $<HTMLButtonElement>('publish');
@@ -150,8 +152,8 @@ function costText(site: SiteBundle): string {
 
 function renderPreview(): void {
   const frame = $<HTMLIFrameElement>('frame');
-  const html = previewHtml(keepOutside(madeFiles()));
-  frame.srcdoc = html ?? '<body style="color-scheme:light dark;background:Canvas;color:GrayText;color:color-mix(in srgb,CanvasText 62%,Canvas);font:15px system-ui;display:grid;place-items:center;height:90vh;margin:0">Your home page will show here.</body>';
+  const html = mode === 'write' ? pagePreview(`${label()}.dash`) : previewHtml(keepOutside(madeFiles()));
+  frame.srcdoc = html ?? '<body style="color-scheme:light dark;background:Canvas;color:GrayText;color:color-mix(in srgb,CanvasText 62%,Canvas);font:15px system-ui;display:grid;place-items:center;height:90vh;margin:0">Your site will show here.</body>';
 }
 
 async function refreshBalance(): Promise<void> {
@@ -552,6 +554,56 @@ async function fromDrop(items: DataTransferItemList): Promise<void> {
   setUpload(out);
 }
 
+const IMPORT_KEY = 'dash-sites.import-url';
+let importing: AbortController | undefined;
+
+/** Fetches a whole site from an address into the upload, the same as dropping its folder. */
+async function importFromUrl(address: string): Promise<void> {
+  const status = $('import-status');
+  const notes = $('import-notes');
+  const button = $<HTMLButtonElement>('import-button');
+  if (importing) {
+    importing.abort();
+    return;
+  }
+  notes.replaceChildren();
+  $('content-error').textContent = '';
+  if (!describeSource(address)) {
+    status.textContent = 'Enter the address of a site: a GitHub repository, a link to a .zip, an IPFS address or a web address.';
+    return;
+  }
+  const abort = new AbortController();
+  importing = abort;
+  button.textContent = 'Stop';
+  status.textContent = 'Fetching…';
+  try {
+    const site = await importSite(address, {
+      signal: abort.signal,
+      onProgress: (progress) => {
+        const of = progress.total ? ` of ${progress.total}` : '';
+        status.textContent = progress.phase === 'unpacking' ? 'Unpacking…' : progress.phase === 'listing' ? 'Finding its files…' : `Fetching file ${progress.done}${of}…`;
+      },
+    });
+    if (abort.signal.aborted) return;
+    quietly(() => storage('localStorage')?.setItem(IMPORT_KEY, address.trim()));
+    setUpload(site.files);
+    status.textContent = `Fetched from ${site.source}. Fetch it again at any time to bring in a newer copy.`;
+    notes.replaceChildren(
+      ...site.notes.map((note) => {
+        const item = document.createElement('li');
+        item.textContent = note;
+        return item;
+      }),
+    );
+  } catch (caught) {
+    if (abort.signal.aborted) status.textContent = 'Stopped. Nothing was changed.';
+    else status.textContent = caught instanceof ImportError ? caught.message : `That address could not be fetched: ${message(caught)}`;
+  } finally {
+    if (importing === abort) importing = undefined;
+    button.textContent = 'Fetch';
+  }
+}
+
 async function publish(): Promise<void> {
   const signer = writer;
   if (!signer || !chosen || !bundle || publishing || working > 0) return;
@@ -750,6 +802,12 @@ function start(): void {
       if (list?.length) void fromFileList(list).catch((error) => ($('content-error').textContent = message(error)));
     });
   }
+
+  $<HTMLInputElement>('import-url').value = quietly(() => storage('localStorage')?.getItem(IMPORT_KEY)) ?? '';
+  $<HTMLFormElement>('import-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void importFromUrl($<HTMLInputElement>('import-url').value);
+  });
 
   $('publish').addEventListener('click', () => void publish());
   $<HTMLButtonElement>('unpublish').addEventListener('click', (event) => {
