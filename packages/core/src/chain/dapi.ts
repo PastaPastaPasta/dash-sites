@@ -77,19 +77,65 @@ async function* messages(response: Response, where: string, peek?: (partial: Uin
   if (early) throw early;
   if (!response.body) return;
   const reader = response.body.getReader();
-  let buffer = new Uint8Array(0);
+  const chunks: Uint8Array[] = [];
+  let buffered = 0;
+  let peekedLimit = false;
+  const copy = (offset: number, length: number): Uint8Array => {
+    const out = new Uint8Array(length);
+    let skip = offset;
+    let written = 0;
+    for (const chunk of chunks) {
+      if (skip >= chunk.length) {
+        skip -= chunk.length;
+        continue;
+      }
+      const take = Math.min(chunk.length - skip, length - written);
+      out.set(chunk.subarray(skip, skip + take), written);
+      written += take;
+      skip = 0;
+      if (written === length) break;
+    }
+    return out;
+  };
+  const consume = (length: number): Uint8Array => {
+    buffered -= length;
+    const first = chunks[0];
+    if (first && first.length >= length) {
+      if (first.length === length) chunks.shift();
+      else chunks[0] = first.subarray(length);
+      return first.subarray(0, length);
+    }
+    const out = new Uint8Array(length);
+    let written = 0;
+    while (written < length) {
+      const head = chunks[0] as Uint8Array;
+      const take = Math.min(head.length, length - written);
+      out.set(head.subarray(0, take), written);
+      written += take;
+      if (take === head.length) chunks.shift();
+      else chunks[0] = head.subarray(take);
+    }
+    return out;
+  };
   try {
     for (;;) {
-      while (buffer.length >= 5) {
-        const length = new DataView(buffer.buffer, buffer.byteOffset).getUint32(1);
+      while (buffered >= 5) {
+        const first = chunks[0] as Uint8Array;
+        const header = first.length >= 5 ? first : copy(0, 5);
+        const flag = header[0] as number;
+        const length = new DataView(header.buffer, header.byteOffset).getUint32(1);
         if (length > MAX_MESSAGE) throw new ChainError(`${where}: message too large`);
-        if (buffer.length < 5 + length) {
-          if (peek?.(buffer.subarray(5, 5 + PEEK_LIMIT))) return;
+        if (buffered < 5 + length) {
+          if (peek && !(flag & 0x80) && !peekedLimit) {
+            const avail = Math.min(buffered - 5, PEEK_LIMIT);
+            if (avail >= PEEK_LIMIT) peekedLimit = true;
+            if (avail > 0 && peek(copy(5, avail))) return;
+          }
           break;
         }
-        const flag = buffer[0] as number;
-        const body = buffer.slice(5, 5 + length);
-        buffer = buffer.slice(5 + length);
+        peekedLimit = false;
+        consume(5);
+        const body = consume(length);
         if (flag & 0x80) {
           const trailers = new Map<string, string>();
           for (const line of new TextDecoder().decode(body).split('\r\n')) {
@@ -104,13 +150,13 @@ async function* messages(response: Response, where: string, peek?: (partial: Uin
       }
       const { value, done } = await reader.read();
       if (done) {
-        if (buffer.length > 0) throw new ChainError(`${where}: truncated response`);
+        if (buffered > 0) throw new ChainError(`${where}: truncated response`);
         return;
       }
-      const next = new Uint8Array(buffer.length + value.length);
-      next.set(buffer);
-      next.set(value, buffer.length);
-      buffer = next;
+      if (value.length > 0) {
+        chunks.push(value);
+        buffered += value.length;
+      }
     }
   } finally {
     reader.cancel().catch(() => undefined);

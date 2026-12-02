@@ -358,8 +358,9 @@ const bitCount = (bytes: Uint8Array): number => bytes.reduce((count, byte) => {
 
 function mnListRoot(entries: MnListEntry[]): Uint8Array | undefined {
   try {
-    entries.sort((a, b) => compareBytes(fromDisplay(a.proRegTxHash), fromDisplay(b.proRegTxHash)));
-    return merkleRoot(entries.map((e) => sha256d(serializeEntry(e))));
+    const keyed = entries.map((entry) => ({ entry, key: fromDisplay(entry.proRegTxHash) }));
+    keyed.sort((a, b) => compareBytes(a.key, b.key));
+    return merkleRoot(keyed.map(({ entry }) => sha256d(serializeEntry(entry))));
   } catch (error) {
     if (error instanceof ChainError) return undefined;
     throw error;
@@ -388,14 +389,13 @@ export function verifyHead(head: ListHead, headerMerkleRoot: Uint8Array): { heig
  */
 export function verifyDiff(diff: MnListDiff, headerMerkleRoot: Uint8Array): VerifiedMnList {
   const coinbase = parseCoinbase(fromHex(hex(diff.cbTx, 'cbTx')));
-  verifyHead(diff, headerMerkleRoot);
+  if (!equalBytes(partialMerkleRoot(fromHex(diff.cbTxMerkleTree), coinbase.txid), headerMerkleRoot)) throw new ChainError('the coinbase is not in the block');
   if (toDisplay(coinbase.merkleRootQuorums) !== diff.merkleRootQuorums.toLowerCase()) throw new ChainError('the diff states another quorum root than its coinbase');
   const commitments = diff.newQuorums.map((q) => sha256d(serializeCommitment(q))).sort(compareBytes);
   if (!equalBytes(merkleRoot(commitments), coinbase.merkleRootQuorums)) throw new ChainError('the quorum list does not match the root in the coinbase');
   // The member count comes from the hashed bitset, not the diff's own count.
   const quorums = diff.newQuorums.map((q) => ({ llmqType: q.llmqType, quorumHash: q.quorumHash.toLowerCase(), publicKey: q.quorumPublicKey.toLowerCase(), validMembers: bitCount(fromHex(q.validMembers)) }));
-  const entries = [...diff.mnList];
-  const listRoot = mnListRoot(entries);
-  const nodes = listRoot && equalBytes(listRoot, coinbase.merkleRootMNList) ? nodeAddresses(entries) : undefined;
+  const listRoot = mnListRoot(diff.mnList);
+  const nodes = listRoot && equalBytes(listRoot, coinbase.merkleRootMNList) ? nodeAddresses(diff.mnList) : undefined;
   return { blockHash: diff.blockHash.toLowerCase(), height: coinbase.height, roots: listRoots(coinbase), quorums, ...(nodes ? { nodes } : {}) };
 }

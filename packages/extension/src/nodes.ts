@@ -65,6 +65,52 @@ const originOf = (url: string): string | undefined => {
   }
 };
 
+/**
+ * Picks up to `total` candidate nodes from `pool`: up to `rememberLimit` recently fastest nodes
+ * that still belong to `pool` (fastest first), filled out with fresh random nodes from the rest
+ * of `pool` so faster or newer nodes are continually discovered.
+ */
+export function pickCandidates(
+  pool: readonly string[],
+  remembered: readonly string[],
+  total: number,
+  rememberLimit: number,
+  random: () => number = Math.random,
+): string[] {
+  const allowed = new Set(pool);
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  for (const node of remembered) {
+    if (picked.length >= Math.min(rememberLimit, total)) break;
+    if (!allowed.has(node) || seen.has(node)) continue;
+    seen.add(node);
+    picked.push(node);
+  }
+  if (picked.length < total) {
+    const rest = pool.filter((node) => !seen.has(node));
+    for (const node of shuffle(rest, random)) {
+      if (picked.length >= total) break;
+      if (seen.has(node)) continue;
+      seen.add(node);
+      picked.push(node);
+    }
+  }
+  return picked;
+}
+
+/** Merges newly fastest responding nodes ahead of previously remembered ones, capped at `limit`. */
+export function mergeFastNodes(previous: readonly string[], answered: readonly string[], limit = 12): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const node of [...answered, ...previous]) {
+    if (out.length >= limit) break;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    out.push(node);
+  }
+  return out;
+}
+
 /** Sends a request for a node one of `races` raced through that race, and every other request to `inner`. */
 export function raceRouter(races: () => Iterable<Race | undefined>, inner: typeof fetch): typeof fetch {
   return (input, init) => {

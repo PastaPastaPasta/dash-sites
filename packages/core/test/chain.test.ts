@@ -331,6 +331,17 @@ describe('choosing nodes and agreeing lists', () => {
     expect(nodeOrder({ seeds }, { nodes: ['n1'] })).toEqual(expect.arrayContaining(seeds));
   });
 
+  it('orders preferred nodes first within seeds and within stored nodes without breaking round quotas', () => {
+    const seeds = ['s1', 's2', 's3', 's4'];
+    const stored = Array.from({ length: 12 }, (_, i) => `n${i}`);
+    const order = nodeOrder({ seeds, prefer: ['n9', 's3', 'n2', 's4', 'foreign'] }, { nodes: stored });
+    expect(order.slice(0, 2)).toEqual(['s3', 's4']);
+    expect(order.slice(2, 4)).toEqual(['n9', 'n2']);
+    expect(order.slice(0, 6).filter((node) => node.startsWith('s'))).toHaveLength(2);
+    expect(order).not.toContain('foreign');
+    expect(new Set(order).size).toBe(order.length);
+  });
+
   it('asks learned seeds in the stored list’s place when there is none', () => {
     const seeds = ['s1', 's2', 's3', 's4'];
     const learnedSeeds = Array.from({ length: 12 }, (_, i) => `l${i}`);
@@ -867,6 +878,23 @@ describe('syncing from several nodes', () => {
     const nodes = Object.fromEntries([['s', { headers: bad }], ...stored.map((node) => [node, { reported: tip - 1 }])]);
     // Only the seed claims the tip at first, so it is asked for the headers; lists from stored nodes alone are not enough.
     await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: dapi(nodes), previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
+  });
+
+  it('still requires a seed list when the only seed fails early header verification before firstTips settles', async () => {
+    const bad = (from: number, count: number): Uint8Array[] => raws.slice(from - first, from - first + count).map((raw, i) => (i === count - 1 ? Uint8Array.from(raw).fill(0, 0, 4) : raw));
+    const stored = Array.from({ length: 8 }, (_, i) => `n${i}`);
+    const good = await sync({ a: {}, b: {} });
+    const nodes = Object.fromEntries([['s', { headers: bad }], ...stored.map((node) => [node, {}])]);
+    const base = dapi(nodes);
+    const delayedStored: Dapi = {
+      ...base,
+      // Seed reports its tip first and fails early headers before the stored nodes report their tips.
+      bestBlockHeight: async (address, options) => {
+        if (address !== 's') await new Promise((resolve) => setTimeout(resolve, 40));
+        return base.bestBlockHeight(address, options);
+      },
+    };
+    await expect(syncChain({ network: 'testnet', checkpoint, seeds: ['s'], dapi: delayedStored, previous: { ...good, nodes: stored }, random: () => 0.5 })).rejects.toThrow(/no bundled seed sent its masternode list/);
   });
 
   it('takes the headers of whichever node streams them first', async () => {

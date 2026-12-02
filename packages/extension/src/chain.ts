@@ -1,11 +1,24 @@
 import type { Network } from '@dash-sites/core';
-import { CHECKPOINTS, SEEDS, SNAPSHOT_VERSION, syncChain, type ChainSnapshot } from '@dash-sites/core/chain';
+import { CHECKPOINTS, SEEDS, setX11, SNAPSHOT_VERSION, syncChain, x11FromWasm, type ChainSnapshot } from '@dash-sites/core/chain';
 import { chainKey, seedsKey } from './shared.js';
 
 /** The SDK asks again when it meets a quorum it has no key for; the chain is not proven again sooner than this. */
 const REFRESH_FLOOR_MS = 30_000;
 /** A stored proof older than this is used as it is and refreshed in the background. */
 const BACKGROUND_REFRESH_MS = 10 * 60_000;
+
+let x11Ready: Promise<void> | undefined;
+/** Compiles and installs the bundled WebAssembly X11 hasher once per worker (~15x faster than pure JS). */
+function loadX11(): Promise<void> {
+  x11Ready ??= (async () => {
+    if (typeof chrome === 'undefined' || typeof chrome.runtime?.getURL !== 'function') return;
+    const module = await WebAssembly.compileStreaming(fetch(chrome.runtime.getURL('x11.wasm')));
+    setX11(await x11FromWasm(module));
+  })().catch(() => {
+    x11Ready = undefined;
+  });
+  return x11Ready;
+}
 
 async function stored(network: Network): Promise<ChainSnapshot | undefined> {
   const value = await chrome.storage.local
@@ -55,10 +68,10 @@ export class ChainKeeper {
    * for newer ones when a response needs them), refreshed in the background once they are a while
    * old. Only a browser that never proved the chain waits for a sync.
    */
-  async get(progress?: (message: string) => void): Promise<ChainSnapshot> {
+  async get(progress?: (message: string) => void, prefer?: readonly string[]): Promise<ChainSnapshot> {
     const current = await this.current();
-    if (!current) return this.sync(progress);
-    if (Date.now() - current.syncedAt > BACKGROUND_REFRESH_MS) this.sync().catch(() => undefined);
+    if (!current) return this.sync(progress, prefer);
+    if (Date.now() - current.syncedAt > BACKGROUND_REFRESH_MS) this.sync(undefined, prefer).catch(() => undefined);
     return current;
   }
 
@@ -74,20 +87,20 @@ export class ChainKeeper {
     }
   }
 
-  sync(progress?: (message: string) => void): Promise<ChainSnapshot> {
+  sync(progress?: (message: string) => void, prefer?: readonly string[]): Promise<ChainSnapshot> {
     if (progress) this.listeners.add(progress);
     this.running ??= (async () => {
       try {
         const checkpoint = CHECKPOINTS[this.network];
         const seeds = SEEDS[this.network];
         if (!checkpoint || !seeds) throw new Error(`This build has no checkpoint for ${this.network}`);
-        const previous = await this.current();
-        const learned = await learnedSeeds(this.network);
+        const [, previous, learned] = await Promise.all([loadX11(), this.current(), learnedSeeds(this.network)]);
         const next = await syncChain({
           network: this.network,
           checkpoint,
           seeds,
           learnedSeeds: learned,
+          ...(prefer?.length ? { prefer } : {}),
           ...(previous ? { previous } : {}),
           onProgress: (message) => {
             for (const listener of this.listeners) listener(message);

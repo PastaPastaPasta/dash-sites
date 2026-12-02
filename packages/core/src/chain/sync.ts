@@ -58,6 +58,12 @@ export interface SyncOptions extends DapiOptions {
    * bundled seed corroborates a sync. So a build whose bundled seeds have all gone away still starts.
    */
   learnedSeeds?: readonly NodeAddress[];
+  /**
+   * Untrusted ordering hint (e.g. nodes that already have open connections or answered fastest
+   * recently). Only orders nodes within `seeds` and within the stored/learned pool; never promotes
+   * a non-seed into a seed slot or adds nodes outside those sets.
+   */
+  prefer?: readonly NodeAddress[];
   previous?: ChainSnapshot;
   onProgress?: (message: string) => void;
   random?: () => number;
@@ -66,10 +72,13 @@ export interface SyncOptions extends DapiOptions {
 
 const RANGE = 2000;
 /** Nodes asked for the same headers at once: the fastest to stream them decides how long a sync waits. */
-const HEADER_RACE = 3;
-const HEADER_HEDGE_MS = 1000;
+const HEADER_RACE = 4;
+const HEADER_PREFETCH_RACE = 2;
+const HEADER_HEDGE_MS = 400;
 /** Racers the hedge adds up to; a racer that failed is still replaced past it. */
 const HEADER_RACE_MAX = 5;
+/** Header ranges downloaded concurrently; verification still runs strictly in order. */
+const HEADER_PIPELINE = 4;
 const KEEP_QUORUMS = 64;
 const KEEP_HEADERS = 2048;
 /** How far below the verified tip the stored chain stays, so a reorg of the last blocks does not strand it. */
@@ -83,7 +92,7 @@ const LISTS_ASKED = 2;
 const SPARE_LISTS = 1;
 const SEED_LIST_GRACE_MS = 5000;
 /** How long nodes whose list heads match one being read wait for it before one of them reads its own. */
-const LIST_HEDGE_MS = 2500;
+const LIST_HEDGE_MS = 800;
 const ROUNDS = 2;
 
 export const SNAPSHOT_VERSION = 1;
@@ -130,14 +139,20 @@ class Recent {
 
 /** Tips wanted before the sync goes on; it also goes on after `TIP_GRACE_MS` with `CORROBORATING_LISTS` of them. */
 const TIPS_WANTED = 4;
-const TIP_GRACE_MS = 2500;
+const TIP_GRACE_MS = 1200;
 
 /**
  * The tips of the first nodes to answer, so that one hung node does not hold the sync; the rest are
  * cancelled, and returned so the next round can ask them again. A seed's tip is waited for until the
  * grace period ends, so that a stored list that answers fastest cannot keep the seeds out.
  */
-async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeAddress>, dapi: Dapi, options: DapiOptions): Promise<{ tips: Tip[]; cancelled: NodeAddress[] }> {
+async function firstTips(
+  nodes: readonly NodeAddress[],
+  seeds: ReadonlySet<NodeAddress>,
+  dapi: Dapi,
+  options: DapiOptions,
+  onTip?: (tip: Tip) => void,
+): Promise<{ tips: Tip[]; cancelled: NodeAddress[] }> {
   const cancel = new AbortController();
   const signal = options.signal ? AbortSignal.any([options.signal, cancel.signal]) : cancel.signal;
   const tips: Tip[] = [];
@@ -168,7 +183,11 @@ async function firstTips(nodes: readonly NodeAddress[], seeds: ReadonlySet<NodeA
       dapi
         .bestBlockHeight(node, { ...options, signal })
         .then((height) => {
-          if (!finished) tips.push({ node, height, seed: seeds.has(node) });
+          if (!finished) {
+            const tip: Tip = { node, height, seed: seeds.has(node) };
+            tips.push(tip);
+            onTip?.(tip);
+          }
         })
         .catch(() => {
           if (!finished) failed.add(node);
@@ -243,15 +262,25 @@ export function learnSeeds(previous: readonly NodeAddress[], proven: readonly No
   return [...kept, ...shuffle(proven.filter((node) => !kept.includes(node)), random)].slice(0, LEARNED_SEEDS);
 }
 
+function prioritize(items: NodeAddress[], prefer: readonly NodeAddress[] | undefined): NodeAddress[] {
+  if (!prefer?.length) return items;
+  const rank = new Map<NodeAddress, number>();
+  prefer.forEach((node, i) => {
+    if (!rank.has(node)) rank.set(node, i);
+  });
+  const preferred = items.filter((node) => rank.has(node)).sort((a, b) => (rank.get(a) as number) - (rank.get(b) as number));
+  return [...preferred, ...items.filter((node) => !rank.has(node))];
+}
+
 /**
  * The order nodes are asked in: each round of `ASK` takes `SEEDS_PER_ROUND` from the bundled seeds
  * and the rest from the stored list, so a stale or captured stored list cannot lock a browser out.
  * With no stored list, learned seeds take its place, so bundled seeds that have gone away cannot either.
  */
-export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'learnedSeeds' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
-  const seeds = shuffle(options.seeds, options.random);
+export function nodeOrder(options: Pick<SyncOptions, 'seeds' | 'learnedSeeds' | 'prefer' | 'random'>, previous: Pick<ChainSnapshot, 'nodes'> | undefined): NodeAddress[] {
+  const seeds = prioritize(shuffle(options.seeds, options.random), options.prefer);
   const known = (previous?.nodes ?? []).filter((node) => !options.seeds.includes(node));
-  const stored = shuffle(known.length >= 8 ? known : (options.learnedSeeds ?? []).filter((node) => !options.seeds.includes(node)), options.random);
+  const stored = prioritize(shuffle(known.length >= 8 ? known : (options.learnedSeeds ?? []).filter((node) => !options.seeds.includes(node)), options.random), options.prefer);
   const out: NodeAddress[] = [];
   while (stored.length > 0 || seeds.length > 0) {
     out.push(...seeds.splice(0, stored.length > 0 ? SEEDS_PER_ROUND : ASK), ...stored.splice(0, ASK - SEEDS_PER_ROUND));
@@ -318,53 +347,85 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     tips.push(tip);
   };
 
-  /** Extends the verified chain toward `target` as far as nodes that claim those heights serve valid headers. */
+  let tipping = false;
+  const tipWaiters = new Set<() => void>();
+  const wakeTipWaiters = (): void => {
+    for (const wake of tipWaiters) wake();
+  };
+  const verifyChunk = (tip: Tip, from: number, raws: Uint8Array[]): boolean => {
+    try {
+      const result = extend(state, raws);
+      state = result.state;
+      recent.add(result.headers, state.height);
+      return true;
+    } catch (error) {
+      invalid.add(tip.node);
+      if (tip.seed) seedLost = true;
+      if (error instanceof LinkError && from === start.height + 1) unlinked++;
+      // Past the stored chain's start, a seed whose headers do not link is on another branch than
+      // the nodes that served the chain so far. At the start it is the stored chain that is stale.
+      if (error instanceof LinkError && tip.seed && from !== start.height + 1) seedConflict = true;
+      progress(`${tip.node} sent invalid headers: ${(error as Error).message}`);
+      return false;
+    }
+  };
+
   /**
-   * Asks `HEADER_RACE` of `candidates` for the same headers at once and takes the first answer that
-   * verifies; the others are cancelled. A node that fails or answers short is moved back and the next
-   * candidate asked in its place, one whose headers break the rules is dropped, and while none has
-   * answered another candidate joins every `HEADER_HEDGE_MS`, up to `HEADER_RACE_MAX` at once. True
-   * if the chain was extended.
+   * Races up to `initial` eligible nodes for headers `from..to`, rotating the starting node by
+   * `rotate` so pipelined chunks spread across nodes, and returns the first result accepted by
+   * `onAnswer`. While `firstTips` is still collecting tips, newly arrived nodes join immediately.
+   * A node that fails or answers short is demoted and replaced; while none has answered, another
+   * candidate joins every `HEADER_HEDGE_MS`, up to `HEADER_RACE_MAX` at once.
    */
-  const race = (candidates: Tip[], from: number, to: number): Promise<boolean> =>
+  const headerRace = <T>(
+    from: number,
+    to: number,
+    rotate: number,
+    initial: number,
+    outerSignal: AbortSignal | undefined,
+    onAnswer: (tip: Tip, raws: Uint8Array[]) => T | undefined,
+  ): Promise<T | undefined> =>
     new Promise((done) => {
+      if (outerSignal?.aborted || options.signal?.aborted) return done(undefined);
       const cancel = new AbortController();
-      const raceOptions: DapiOptions = { ...options, signal: options.signal ? AbortSignal.any([options.signal, cancel.signal]) : cancel.signal };
-      let next = 0;
+      const signals = [cancel.signal, ...(options.signal ? [options.signal] : []), ...(outerSignal ? [outerSignal] : [])];
+      const raceOptions: DapiOptions = { ...options, signal: signals.length === 1 ? cancel.signal : AbortSignal.any(signals) };
+      const tried = new Set<NodeAddress>();
       let running = 0;
       let settled = false;
       let checking = Promise.resolve();
-      const end = (extended: boolean): void => {
+      const onOuterAbort = (): void => end(undefined);
+      const end = (value: T | undefined): void => {
         if (settled) return;
         settled = true;
         clearInterval(hedge);
+        tipWaiters.delete(onTips);
+        outerSignal?.removeEventListener('abort', onOuterAbort);
+        options.signal?.removeEventListener('abort', onOuterAbort);
         cancel.abort();
-        done(extended);
+        done(value);
+      };
+      outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+      options.signal?.addEventListener('abort', onOuterAbort, { once: true });
+      const pick = (): Tip | undefined => {
+        const eligible = usable().filter((candidate) => candidate.height >= to && !tried.has(candidate.node));
+        if (eligible.length === 0) return undefined;
+        return tried.size === 0 ? eligible[rotate % eligible.length] : eligible[0];
       };
       const accept = (tip: Tip, raws: Uint8Array[]): void => {
         if (settled) return;
         if (raws.length !== to - from + 1) return demote(tip);
-        try {
-          const result = extend(state, raws);
-          state = result.state;
-          recent.add(result.headers, state.height);
-          end(true);
-        } catch (error) {
-          invalid.add(tip.node);
-          if (error instanceof LinkError && from === start.height + 1) unlinked++;
-          // Past the stored chain's start, a seed whose headers do not link is on another branch than
-          // the nodes that served the chain so far. At the start it is the stored chain that is stale.
-          if (error instanceof LinkError && tip.seed && from !== start.height + 1) seedConflict = true;
-          progress(`${tip.node} sent invalid headers: ${(error as Error).message}`);
-        }
+        const value = onAnswer(tip, raws);
+        if (value !== undefined) end(value);
       };
-      const launch = (): void => {
-        if (settled) return;
-        const tip = candidates[next++];
+      const launch = (): boolean => {
+        if (settled) return false;
+        const tip = pick();
         if (!tip) {
-          if (running === 0) end(false);
-          return;
+          if (running === 0 && !tipping) end(undefined);
+          return false;
         }
+        tried.add(tip.node);
         running++;
         Promise.resolve()
           .then(() => dapi.blockHeaders(tip.node, from, to - from + 1, raceOptions))
@@ -378,38 +439,106 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
             running--;
             launch();
           });
+        return true;
       };
+      const onTips = (): void => {
+        if (settled) return;
+        while (running < initial && launch());
+        if (running === 0 && !tipping && !pick()) end(undefined);
+      };
+      tipWaiters.add(onTips);
       const hedge = setInterval(() => {
         if (running < HEADER_RACE_MAX) launch();
       }, HEADER_HEDGE_MS);
-      for (let i = 0; i < HEADER_RACE; i++) launch();
+      onTips();
     });
 
-  /** Extends the verified chain toward `target` as far as nodes that claim those heights serve valid headers. */
+  const race = async (from: number, to: number, rotate = 0): Promise<boolean> =>
+    (await headerRace<true>(from, to, rotate, HEADER_RACE, undefined, (tip, raws) => (verifyChunk(tip, from, raws) ? true : undefined))) === true;
+
+  /**
+   * Extends the verified chain toward `target` as far as nodes that claim those heights serve valid
+   * headers. When multiple `RANGE`-sized chunks are needed, downloads are pipelined up to
+   * `HEADER_PIPELINE` chunks ahead while cryptographic verification still runs strictly in order.
+   */
   const extendTo = async (target: number): Promise<void> => {
-    while (state.height < target) {
-      const from = state.height + 1;
-      const to = Math.min(state.height + RANGE, target);
-      progress(`Verifying block headers ${from}–${to}`);
-      if (!(await race(usable().filter((candidate) => candidate.height >= to), from, to))) return;
+    if (state.height >= target) return;
+    const base = state.height + 1;
+    const totalChunks = Math.ceil((target - state.height) / RANGE);
+    if (totalChunks === 1) {
+      progress(`Verifying block headers ${base}–${target}`);
+      await race(base, target, 0);
+      return;
+    }
+    const pipelineAbort = new AbortController();
+    const prefetched = new Map<number, Promise<{ tip: Tip; raws: Uint8Array[] } | undefined>>();
+    const rangeOf = (i: number): [number, number] => [base + i * RANGE, Math.min(base + (i + 1) * RANGE - 1, target)];
+    const fill = (fromIndex: number): void => {
+      const limit = Math.min(totalChunks, fromIndex + HEADER_PIPELINE);
+      for (let j = fromIndex + 1; j < limit; j++) {
+        if (prefetched.has(j)) continue;
+        const [from, to] = rangeOf(j);
+        prefetched.set(
+          j,
+          headerRace(from, to, j, HEADER_PREFETCH_RACE, pipelineAbort.signal, (tip, raws) => ({ tip, raws })),
+        );
+      }
+    };
+    try {
+      for (let i = 0; i < totalChunks; i++) {
+        const [from, to] = rangeOf(i);
+        if (state.height + 1 !== from) return;
+        fill(i);
+        progress(`Verifying block headers ${from}–${to}`);
+        if (i === 0) {
+          if (!(await race(from, to, 0))) return;
+          continue;
+        }
+        const fetched = await prefetched.get(i);
+        prefetched.delete(i);
+        if (fetched && !invalid.has(fetched.tip.node) && verifyChunk(fetched.tip, from, fetched.raws)) continue;
+        if (!(await race(from, to, i))) return;
+      }
+    } finally {
+      pipelineAbort.abort();
     }
   };
   /** Extensions run one at a time, in the order asked: lists are fetched while the headers stream. */
   let extending = Promise.resolve();
-  const extendInTurn = (target: number): Promise<void> => (extending = extending.catch(() => undefined).then(() => extendTo(target)));
+  const extendInTurn = (target: number, source?: Tip): Promise<void> =>
+    (extending = extending.catch(() => undefined).then(() => {
+      if (source) source.height = Math.max(source.height, target);
+      return extendTo(target);
+    }));
 
   const seedListed = (): boolean => lists.some((list) => seeds.has(list.node));
   let cancelled: NodeAddress[] = [];
   for (let round = 0; round < ROUNDS && (lists.length < CORROBORATING_LISTS || (seedLost && !seedListed())); round++) {
     const asked = [...cancelled, ...pool.slice(round * ASK, (round + 1) * ASK)];
+    let earlyHeaders: Promise<void> | undefined;
+    let earlyTarget = -1;
     if (asked.length > 0) {
       progress(`Asking ${asked.length} nodes for the chain tip`);
-      const answered = await firstTips(asked, seeds, dapi, options);
-      tips.push(...answered.tips);
-      cancelled = answered.cancelled;
+      tipping = true;
+      try {
+        const answered = await firstTips(asked, seeds, dapi, options, (tip) => {
+          tips.push(tip);
+          wakeTipWaiters();
+          if (!earlyHeaders && tip.height > state.height) {
+            earlyTarget = tip.height;
+            earlyHeaders = extendInTurn(tip.height);
+            earlyHeaders.catch(() => undefined);
+          }
+        });
+        cancelled = answered.cancelled;
+      } finally {
+        tipping = false;
+        wakeTipWaiters();
+      }
     } else if (!usable().some((tip) => !listed.has(tip.node))) break;
     if (tips.length === 0) continue;
-    const headers = extendInTurn(Math.max(...usable().map((tip) => tip.height), state.height));
+    const maxHeight = Math.max(...usable().map((tip) => tip.height), state.height);
+    const headers = earlyHeaders && maxHeight <= earlyTarget ? earlyHeaders : extendInTurn(maxHeight);
 
     progress('Proving the masternode lists and quorum keys');
     // One list comes from a seed, the rest from nodes picked at random, not by speed, plus a spare.
@@ -436,9 +565,9 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
         return false;
       }
       // The node holds the list's block, which may be newer than the tip it reported a moment ago.
-      tip.height = Math.max(tip.height, height);
+      // Raising its height inside the turn keeps an earlier queued extension from crediting it first.
       // The list is proven only against headers verified up to its block.
-      await extendInTurn(height);
+      await extendInTurn(height, tip);
       if (invalid.has(tip.node)) {
         errors.push(`${tip.node}: sent invalid headers`);
         return false;

@@ -36,9 +36,14 @@ export const equalBytes = (a: Uint8Array, b: Uint8Array): boolean => compareByte
 export function merkleRoot(leaves: Uint8Array[]): Uint8Array {
   if (leaves.length === 0) return new Uint8Array(32);
   let level = leaves;
+  const pair = new Uint8Array(64);
   while (level.length > 1) {
     const next: Uint8Array[] = [];
-    for (let i = 0; i < level.length; i += 2) next.push(sha256d(concat([level[i] as Uint8Array, (level[i + 1] ?? level[i]) as Uint8Array])));
+    for (let i = 0; i < level.length; i += 2) {
+      pair.set(level[i] as Uint8Array, 0);
+      pair.set((level[i + 1] ?? level[i]) as Uint8Array, 32);
+      next.push(sha256d(pair));
+    }
     level = next;
   }
   return level[0] as Uint8Array;

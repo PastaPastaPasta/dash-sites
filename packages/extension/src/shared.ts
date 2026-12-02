@@ -54,6 +54,8 @@ export const displayAddress = (target: Target): string => `${target.label}.dash$
 export const chainKey = (network: Network): string => `chain:${network}`;
 /** Nodes of proven lists kept as seeds, apart from the chain proof: they outlive it, so a build whose bundled seeds are gone still starts. */
 export const seedsKey = (network: Network): string => `seeds:${network}`;
+/** Recently fastest responding Platform nodes, an untrusted hint filtered against the proven list on load. */
+export const fastNodesKey = (network: Network): string => `fast:${network}`;
 
 export const RULE_IDS = { direct: 1, frame: 2, subresources: 3, nested: 4, searchBase: 100 } as const;
 
