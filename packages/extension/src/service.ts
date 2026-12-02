@@ -1,13 +1,14 @@
 // Runs in the background worker: one chain proof, one SDK and one read of each site for every tab.
 import { cdnSource, httpsFetcher, loadManifest, normalizeLabel, readElsewhere, readerConfig, resolveName, siteChunks, type Network, type Outside, type PlatformReader, type Resolution } from '@dash-sites/core';
-import { SEEDS, shuffle } from '@dash-sites/core/chain';
+import { SEEDS } from '@dash-sites/core/chain';
 import { EvoReader } from '@dash-sites/core/evo';
 import { CACHE_TTL_MS, PlatformPrefetch } from '@dash-sites/core/prefetch';
 import { deleteSite, getMeta, getSite, putSite, siteKey, touchSite } from './cache.js';
 import { ChainKeeper } from './chain.js';
-import { raceRouter, respondingNodes, type Race } from './nodes.js';
+import { mergeFastNodes, pickCandidates, raceRouter, respondingNodes, type Race } from './nodes.js';
 import type { OpenResult } from './protocol.js';
 import { ipfsThrough, loadFiles, mergeRetry, outsidePaths, PER_PLACE_MS, planCheck, RETRY_OUTSIDE_MS } from './files.js';
+import { fastNodesKey } from './shared.js';
 
 declare global {
   var dashSitesSdk: WebAssembly.Module | undefined;
@@ -18,8 +19,20 @@ const NODES = 16;
 /** Nodes raced with the chain proof, and how many of those that answer the SDK is given. */
 const RACED = 10;
 const KEEP = 6;
-const NODE_GRACE_MS = 400;
+/** Return from the node race as soon as this many fast nodes answer; accept MIN_RACED after grace. */
+const READY_RACED = 3;
+const NODE_GRACE_MS = 1000;
 const MIN_RACED = 2;
+const FAST_STORED = 12;
+
+async function readFastNodes(network: Network): Promise<string[]> {
+  const key = fastNodesKey(network);
+  const value = await chrome.storage.local
+    .get(key)
+    .then((items) => items[key] as unknown)
+    .catch(() => undefined);
+  return Array.isArray(value) ? value.filter((node): node is string => typeof node === 'string' && node.startsWith('https://')) : [];
+}
 
 /** Public IPFS gateways for `ipfs://` places. They are relied on to answer: every file is checked against its SHA-256. */
 const IPFS_GATEWAYS = ['https://ipfs.filebase.io/ipfs/', 'https://gateway.pinata.cloud/ipfs/', 'https://dweb.link/ipfs/'];
@@ -65,11 +78,11 @@ class NetworkService {
    * their proofs like any other, so nothing they hold is used unverified. Before the first proof the
    * nodes raced are the bundled seeds: they only have to answer, as any node the SDK asks.
    */
-  private startPrefetch(label: string): PlatformPrefetch {
+  private startPrefetch(label: string, candidates: Promise<string[]>): PlatformPrefetch {
     const config = readerConfig(this.network);
     const prefetch = new PlatformPrefetch({
       fetch: nativeFetch,
-      candidates: async () => shuffle((await this.keeper.current())?.nodes ?? SEEDS[this.network] ?? []).slice(0, RACED),
+      candidates: () => candidates,
       contractId: config.contractId,
       normalizedLabel: normalizeLabel(label),
       preload: true,
@@ -84,11 +97,25 @@ class NetworkService {
     return prefetch;
   }
 
+  private rememberFastNodes(previous: readonly string[], answered: readonly string[]): void {
+    if (this.disposed || answered.length === 0) return;
+    const merged = mergeFastNodes(previous, answered, FAST_STORED);
+    void chrome.storage.local.set({ [fastNodesKey(this.network)]: merged }).catch(() => undefined);
+  }
+
   private connect(label: string, progress: Progress): Promise<PlatformReader> {
     this.reader ??= (async () => {
-      const prefetch = this.startPrefetch(label);
+      // Pick candidate nodes once so PlatformPrefetch and cold syncChain reuse the same warm TLS/HTTP2 connections.
+      const fastPromise = readFastNodes(this.network);
+      const candidatesPromise = Promise.all([this.keeper.current(), fastPromise]).then(([current, fast]) =>
+        pickCandidates(current?.nodes ?? SEEDS[this.network] ?? [], fast, RACED, KEEP),
+      );
+      const prefetch = this.startPrefetch(label, candidatesPromise);
       progress('Loading the verifier and the proven chain state');
-      const [snapshot, module] = await Promise.all([this.keeper.get(progress), compileVerifier()]);
+      const [snapshot, module] = await Promise.all([
+        candidatesPromise.then((candidates) => this.keeper.get(progress, candidates)),
+        compileVerifier(),
+      ]);
       globalThis.dashSitesSdk = module;
       // The SDK asks for the keys once as it connects, then again only for a quorum it has none for.
       let connected = false;
@@ -100,8 +127,10 @@ class NetworkService {
         return this.keeper.refresh();
       };
       progress('Finding Dash Platform nodes that answer');
-      const raced = await prefetch.takeAddresses(NODE_GRACE_MS, KEEP);
+      const raced = await prefetch.takeAddresses(NODE_GRACE_MS, READY_RACED);
       const addresses = raced && raced.length >= MIN_RACED ? raced : await respondingNodes(snapshot.nodes, NODES);
+      if (raced && raced.length >= MIN_RACED) this.rememberFastNodes(await fastPromise, raced);
+      else this.rememberFastNodes(await fastPromise, addresses.slice(0, KEEP));
       return EvoReader.connect(readerConfig(this.network), { addresses, quorums });
     })();
     this.reader.catch(() => {

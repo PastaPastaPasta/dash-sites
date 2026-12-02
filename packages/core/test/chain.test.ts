@@ -331,6 +331,17 @@ describe('choosing nodes and agreeing lists', () => {
     expect(nodeOrder({ seeds }, { nodes: ['n1'] })).toEqual(expect.arrayContaining(seeds));
   });
 
+  it('orders preferred nodes first within seeds and within stored nodes without breaking round quotas', () => {
+    const seeds = ['s1', 's2', 's3', 's4'];
+    const stored = Array.from({ length: 12 }, (_, i) => `n${i}`);
+    const order = nodeOrder({ seeds, prefer: ['n9', 's3', 'n2', 's4', 'foreign'] }, { nodes: stored });
+    expect(order.slice(0, 2)).toEqual(['s3', 's4']);
+    expect(order.slice(2, 4)).toEqual(['n9', 'n2']);
+    expect(order.slice(0, 6).filter((node) => node.startsWith('s'))).toHaveLength(2);
+    expect(order).not.toContain('foreign');
+    expect(new Set(order).size).toBe(order.length);
+  });
+
   it('asks learned seeds in the stored list’s place when there is none', () => {
     const seeds = ['s1', 's2', 's3', 's4'];
     const learnedSeeds = Array.from({ length: 12 }, (_, i) => `l${i}`);

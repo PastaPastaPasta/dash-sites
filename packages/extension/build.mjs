@@ -50,6 +50,7 @@ for (const target of ['chrome', 'firefox']) {
   });
   if (!wasm) throw new Error('the extension build did not load the SDK');
   writeFileSync(join(dir, 'verifier.wasm'), wasm);
+  cpSync(join(root, '..', 'core', 'x11', 'x11.wasm'), join(dir, 'x11.wasm'));
   if (sandbox) await build({ ...common, entryPoints: [join(root, 'src', 'sandbox.ts')], outdir: dir, format: 'iife' });
   cpSync(join(root, 'static'), dir, { recursive: true });
   const manifest = JSON.parse(readFileSync(join(root, 'static', 'manifest.json'), 'utf8'));

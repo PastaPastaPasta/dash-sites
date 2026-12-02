@@ -1,7 +1,7 @@
 import type { Network } from '@dash-sites/core';
 import { clearSites } from './cache.js';
 import { searchesOn } from './searches.js';
-import { chainKey, loadSettings, parseGateway, searchPermissions, seedsKey, updateSettings } from './shared.js';
+import { chainKey, fastNodesKey, loadSettings, parseGateway, searchPermissions, seedsKey, updateSettings } from './shared.js';
 
 declare const __SEARCH__: boolean;
 
@@ -55,9 +55,10 @@ async function main(): Promise<void> {
     });
   });
   $('reset-chain').addEventListener('click', () => {
-    void Promise.all([chrome.storage.local.remove([chainKey('mainnet'), chainKey('testnet'), seedsKey('mainnet'), seedsKey('testnet')]), clearSites()]).then(() =>
-      say(true, 'The next site you open verifies the chain again from the bundled checkpoint.'),
-    );
+    void Promise.all([
+      chrome.storage.local.remove([chainKey('mainnet'), chainKey('testnet'), seedsKey('mainnet'), seedsKey('testnet'), fastNodesKey('mainnet'), fastNodesKey('testnet')]),
+      clearSites(),
+    ]).then(() => say(true, 'The next site you open verifies the chain again from the bundled checkpoint.'));
   });
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { raceRouter, respondingNodes } from '../src/nodes.js';
+import { mergeFastNodes, pickCandidates, raceRouter, respondingNodes } from '../src/nodes.js';
 
 const nodes = Array.from({ length: 10 }, (_, i) => `https://10.0.0.${i}:443`);
 /** Nodes 0–3 answer at once, 4–5 answer UNAVAILABLE, the rest never answer until cancelled. */
@@ -40,5 +40,22 @@ describe('routing the SDK to the node race', () => {
     expect(await (await route(new Request('https://10.0.0.2:1443/x'))).text()).toBe('race');
     expect(await (await route('https://10.0.0.2/x')).text()).toBe('direct');
     expect(await (await route('chrome-extension://abc/verifier.wasm')).text()).toBe('direct');
+  });
+});
+
+describe('remembering fast nodes', () => {
+  it('picks remembered fast nodes still in the proven pool, filled out with fresh random nodes', () => {
+    const pool = Array.from({ length: 20 }, (_, i) => `https://10.0.0.${i}:443`);
+    const remembered = ['https://10.0.0.15:443', 'https://9.9.9.9:443', 'https://10.0.0.3:443', 'https://10.0.0.15:443', 'https://10.0.0.7:443', 'https://10.0.0.9:443'];
+    const picked = pickCandidates(pool, remembered, 6, 3, () => 0.5);
+    expect(picked).toHaveLength(6);
+    expect(picked.slice(0, 3)).toEqual(['https://10.0.0.15:443', 'https://10.0.0.3:443', 'https://10.0.0.7:443']);
+    expect(picked).not.toContain('https://9.9.9.9:443');
+    expect(new Set(picked).size).toBe(6);
+    expect(picked.every((node) => pool.includes(node))).toBe(true);
+  });
+
+  it('merges newly fast nodes ahead of older ones without duplicates, up to the cap', () => {
+    expect(mergeFastNodes(['a', 'b', 'c', 'd'], ['c', 'e', 'e'], 4)).toEqual(['c', 'e', 'a', 'b']);
   });
 });
