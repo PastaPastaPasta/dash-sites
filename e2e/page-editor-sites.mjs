@@ -29,6 +29,8 @@ export async function testGallery({ open, check, shots, renderSite }) {
       check(await fits(page, 'main.bench', width), `the gallery fits ${width}px (${mode})`);
       if (shots) {
         await page.locator('#step-content').evaluate((element) => element.scrollIntoView({ block: 'start' }));
+        // Chromium throttles offscreen frames. Let newly visible thumbnails paint after scrolling.
+        await page.waitForTimeout(300);
         await screenshot(page, shots, `gallery-${mode}`);
       }
       const preview = await previewTemplate(page, 'Journal');
