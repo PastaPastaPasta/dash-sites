@@ -106,7 +106,7 @@ const BTN = '.btn{display:inline-block;padding:.65em 1.4em;border-radius:var(--r
 const LEAD = '.lead{font-size:1.25rem;line-height:1.5;color:var(--muted);margin:0 0 1.4em}';
 const FIG = '.fig{margin-block:2em}.fig img{display:block;width:100%;height:auto;border-radius:var(--r)}figcaption{font-size:.85rem;color:var(--muted);margin-top:.6em}';
 const CARDS = '.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:24px;margin-block:2em}.card h3{font-size:1.1rem;margin:0 0 6px}.card p{margin:0;font-size:.95rem;color:var(--muted)}.card img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:var(--r);margin-bottom:14px}.card a{color:inherit;text-decoration:none}.card a:hover{text-decoration:underline}.boxed .card{padding:20px;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}';
-const STATS = '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:24px;margin-block:2.5em;text-align:center}.stats dd{margin:0;font-family:var(--head);font-size:clamp(1.8rem,6cqi,2.8rem);font-weight:700;line-height:1.1;color:var(--accent)}.stats dt{color:var(--muted);font-size:.9rem}';
+const STATS = '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:24px;margin-block:2.5em;text-align:center}.stats dd{margin:0;font-family:var(--head);font-size:clamp(1.8rem,6cqi,2.8rem);font-weight:700;line-height:1.1;color:var(--accent)}.stats dt{color:var(--muted);font-size:.9rem}';
 const PG = '.pg{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block:2em;font-size:.95rem}.pg a{text-decoration:none;padding:.4em .9em;border:1px solid var(--line);border-radius:var(--r)}.pg span{color:var(--muted)}.nums{display:flex;gap:6px;align-items:center}.nums b{padding:.4em .9em}';
 const META = '.meta{font-size:.85rem;color:var(--muted);margin:0 0 6px}';
 
@@ -210,14 +210,13 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
     label: 'Picture and text',
     hint: 'A picture beside a few paragraphs',
     category: 'sections',
-    css: `.split{display:grid;gap:clamp(20px,5cqi,56px);align-items:center;margin-block:clamp(2em,6cqi,4em)}.split img{display:block;width:100%;height:auto;border-radius:var(--r)}.split h2{margin-top:0}@container (min-width:46rem){.split{grid-template-columns:1fr 1fr}.pr img{order:2}}${BTN}`,
-    view: ({ image, title, body, cta, ctaUrl, side }, context) =>
-      h(
-        'section',
-        { class: cls('b wide split', side === 'right' && 'pr') },
-        picture(image, context) ?? (context.editing ? h('div', { class: 'ph' }, 'Choose a picture in the panel') : null),
-        h('div', null, present(title) ? h('h2', null, title) : null, rich(body), present(cta) ? h('p', null, button(cta, ctaUrl, context)) : null),
-      ),
+    css: `.split{display:grid;gap:clamp(20px,5cqi,56px);align-items:center;margin-block:clamp(2em,6cqi,4em)}.split img{display:block;width:100%;height:auto;border-radius:var(--r)}.split h2{margin-top:0}@container (min-width:46rem){.split{grid-template-columns:1fr 1fr}.pr img,.pr .ph{order:2}}${BTN}`,
+    view: ({ image, title, body, cta, ctaUrl, side }, context) => {
+      const shown = picture(image, context) ?? (context.editing ? h('div', { class: 'ph' }, 'Choose a picture in the panel') : null);
+      const words = h('div', null, present(title) ? h('h2', null, title) : null, rich(body), present(cta) ? h('p', null, button(cta, ctaUrl, context)) : null);
+      // Without its picture it is a plain column of text, not half an empty row.
+      return shown ? h('section', { class: cls('b wide split', side === 'right' && 'pr') }, shown, words) : h('section', { class: 'b sec' }, ...words.children);
+    },
   },
   cards: {
     label: 'Cards',

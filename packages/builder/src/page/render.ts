@@ -240,8 +240,8 @@ function drawRoute(model: PageModel, route: Route, siteName: string, context: Om
   return { title, description, body };
 }
 
-function documentHtml(page: Drawn, style: { inline: string } | { href: string }, script: boolean): string {
-  const description = page.description ? `\n<meta name="description" content="${escapeHtml(page.description)}">` : '';
+function documentHtml(page: Drawn, style: { inline: string } | { href: string }, script: boolean, icon?: string): string {
+  const description = (page.description ? `\n<meta name="description" content="${escapeHtml(page.description)}">` : '') + (icon ? `\n<link rel="icon" href="${escapeHtml(icon)}">` : '');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -299,7 +299,8 @@ export function renderSite(model: PageModel, siteName: string, assets: readonly 
     style = { href: path };
     files.push({ path, bytes, type: 'text/css; charset=utf-8' });
   }
-  const page = (one: Drawn, script: boolean): Uint8Array => utf8.encode(documentHtml(one, style ?? { inline: pageStylesheet(styleOf(tidy), types, one.body) }, script));
+  const icon = tidy.site.logo ? context.src(tidy.site.logo) : undefined;
+  const page = (one: Drawn, script: boolean): Uint8Array => utf8.encode(documentHtml(one, style ?? { inline: pageStylesheet(styleOf(tidy), types, one.body) }, script, icon));
   return [
     ...routes.map((route, index) => ({ path: route.file, bytes: page(drawn[index] as Drawn, scripted && route.entry.blocks.some((block) => SCRIPTED.has(block.type))) })),
     { path: '/404.html', bytes: page(missing, false) },

@@ -505,6 +505,10 @@ describe('published site', () => {
     expect(file(files, '/secret/index.html')).not.toContain('>Secret</a>');
     expect(file(files, '/404.html')).toContain('<header class="top">');
     expect(file(renderSite({ ...blog, site: { ...blog.site, nav: 'none' } }, 'alice.dash', []), '/index.html')).not.toContain('class="top"');
+    const branded = file(renderSite({ ...blog, site: { ...blog.site, logo: picture.path } }, 'alice.dash', [picture]), '/about/index.html');
+    expect(branded).toContain(`<link rel="icon" href="${picture.path}">`);
+    expect(branded).toContain(`<a class="brand" href="/"><img src="${picture.path}" alt="">Notes</a>`);
+    expect(about).not.toContain('rel="icon"');
   });
 
   it('gives a post its heading, its tags and the way to the posts around it', () => {
