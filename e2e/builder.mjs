@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { closeEditor, fillItems, openEditor, typeInPlace } from './page-editor-steps.mjs';
+import { chooseLook, closeEditor, previewTemplate, typeInPlace, useTemplate } from './page-editor-steps.mjs';
 
 const args = process.argv.slice(2);
 const flags = args.filter((arg) => arg.startsWith('--'));
@@ -46,8 +46,20 @@ try {
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(e.message));
   await page.goto(builderUrl ?? `http://127.0.0.1:${server.address().port}/`);
-  check(await page.isVisible('#wallet-button'), 'signing in with a mobile wallet is the first choice, with the private key form folded away');
+  check(await page.isVisible('#wallet-button') && !(await page.isVisible('#signin')), 'signing in with a mobile wallet is the first choice, with the private key form folded away');
   if (shots) await page.screenshot({ path: join(shots, 'builder-start.png') });
+
+  const stamp = new Date().toISOString();
+  const heading = 'Made with the Dash Sites builder';
+  await previewTemplate(page, 'Journal');
+  await useTemplate(page);
+  await typeInPlace(page, '.dsp main h1', heading);
+  await typeInPlace(page, '.dsp p.lead', `Published from the web builder on Dash Platform. Build stamp: ${stamp}`);
+  await chooseLook(page, 'Night');
+  await closeEditor(page);
+  const preview = page.frameLocator('#frame').locator('section.pv:visible h1');
+  await preview.filter({ hasText: heading }).waitFor();
+  check((await preview.textContent()) === heading, 'the preview shows the edited Journal home page');
 
   if (withWallet) {
     const { approve } = await import('./wallet-responder.mjs');
@@ -70,6 +82,7 @@ try {
     await signedIn(page);
     check((await page.textContent('#who')) === granted.identityId, 'a reload keeps the wallet sign-in for this tab');
   } else {
+    await page.click('#key-signin summary');
     await page.setInputFiles('#identity-file', identityFile);
     await signedIn(page);
   }
@@ -86,22 +99,11 @@ try {
     check(true, `registered ${label}.dash`);
   }
   await chip.click();
-  await page.waitForSelector('#step-content:not([inert])');
+  await page.waitForSelector('#step-publish:not([inert])');
   check((await page.textContent('#addr-label')) === label, `the address shows ${label}.dash`);
 
-  const stamp = new Date().toISOString();
-  await openEditor(page);
-  await typeInPlace(page, '.dsp h1', 'Made with the Dash Sites builder');
-  await typeInPlace(page, '.dsp .tagline', 'A page written in a browser and stored on Dash Platform.');
-  await typeInPlace(page, '.dsp .tx', `This page was published from the web builder by its end-to-end test. Build stamp: ${stamp}`);
-  await fillItems(page, '.links', [{ label: 'Source code', url: 'github.com/PastaPastaPasta/dash-sites' }]);
-  await page.click('.ed-themes button:has-text("Night")');
-  await closeEditor(page);
-  await page.waitForTimeout(400);
-  const preview = await page.frameLocator('#frame').locator('h1').textContent();
-  check(preview === 'Made with the Dash Sites builder', `the preview shows the page: ${preview}`);
-  await page.waitForFunction(() => /Estimated cost to publish: about/.test(document.getElementById('cost')?.textContent ?? ''), undefined, { timeout: 60000 }).catch(() => {});
-  check(/Estimated cost to publish: about/.test(await page.textContent('#cost')), `cost: ${await page.textContent('#cost')}`);
+  await page.locator('#cost').filter({ hasText: /About [\d.]+ DASH to publish, paid once/ }).waitFor();
+  check(true, `cost: ${await page.textContent('#cost')}`);
   if (shots) await page.screenshot({ path: join(shots, 'builder-ready.png') });
 
   await page.click('#publish');
@@ -123,15 +125,26 @@ try {
   check(body.includes(stamp), `${url} shows the page that was just published, read from Dash Platform by the browser`);
   if (shots) await live.screenshot({ path: join(shots, 'builder-live.png') });
 
+  const style = live.locator('link[rel="stylesheet"]');
+  const href = await style.getAttribute('href');
+  check(/^\/style-[a-f0-9]+\.css$/.test(href) && await style.evaluate((link) => link.sheet?.cssRules.length > 0), `the gateway serves the shared stylesheet ${href}`);
+  await live.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'About' }).click();
+  await live.locator('main h2', { hasText: 'About' }).waitFor();
+  check(new URL(live.url()).pathname === '/about/' && (await live.locator('main').innerText()).includes('repair bicycles') && await style.getAttribute('href') === href, 'the About menu link opens the second page with the same stylesheet');
+  await live.getByRole('navigation', { name: 'Site' }).getByRole('link', { name: 'Blog' }).click();
+  await live.getByRole('link', { name: 'The case for boring tools', exact: true }).click();
+  await live.locator('main h1', { hasText: 'The case for boring tools' }).waitFor();
+  check(new URL(live.url()).pathname === '/blog/the-case-for-boring-tools/' && (await live.locator('main').innerText()).includes('Every workshop') && await style.getAttribute('href') === href, 'the gateway serves the post linked by the blog and its shared stylesheet');
+
   const fresh = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, ...scheme })).newPage();
   await fresh.goto(builderUrl ?? `http://127.0.0.1:${server.address().port}/`);
   await fresh.click('#reopen summary');
   await fresh.fill('#reopen-name', `${label}.dash`);
   await fresh.click('#reopen-form button');
   await fresh.waitForFunction(() => /^(Opened|.*(not|no|cannot))/.test(document.getElementById('reopen-status')?.textContent ?? '') && !/^Reading/.test(document.getElementById('reopen-status').textContent), undefined, { timeout: 180000 });
-  check(/^Opened the page published at/.test(await fresh.textContent('#reopen-status')), `another browser, not signed in, opens the published page for editing: ${await fresh.textContent('#reopen-status')}`);
+  check(/^Opened the site published at/.test(await fresh.textContent('#reopen-status')), `another browser, not signed in, opens the published page for editing: ${await fresh.textContent('#reopen-status')}`);
   check((await fresh.textContent('#page-summary')) === (await page.textContent('#page-summary')) && (await fresh.textContent('#themes button[aria-checked=true]')) === 'Night', `with its blocks and its look: ${await fresh.textContent('#page-summary')}`);
-  const shown = fresh.frameLocator('#frame').locator('p', { hasText: stamp });
+  const shown = fresh.frameLocator('#frame').locator('section.pv:visible p.lead', { hasText: stamp });
   check(await shown.waitFor({ timeout: 5000 }).then(() => true, () => false), 'and shows it in the preview');
   if (shots) await fresh.screenshot({ path: join(shots, 'builder-reopened.png'), fullPage: true });
   await fresh.context().close();
