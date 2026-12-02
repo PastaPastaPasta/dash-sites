@@ -321,6 +321,12 @@ export function renderHomePage(model: PageModel, siteName: string, src?: (ref: s
   return documentHtml(page, { inline: pageStylesheet(styleOf(tidy), usedTypes(tidy), page.body) }, false);
 }
 
+/**
+ * How a link inside the preview names the preview itself. A bare `#section` would be resolved
+ * against the builder's own address, which the frame takes from the page around it, and leave the preview.
+ */
+const HERE = 'about:srcdoc';
+
 const anchorOf = (path: string): string => `p${path.replace(/[^a-z0-9]+/g, '-').replace(/-$/, '') || '-home'}`;
 
 /**
@@ -345,7 +351,7 @@ export function renderPreview(model: PageModel, siteName: string, src: (ref: str
     return `<section class="pv" id="${known.get(route.path)}">\n${relink(page.body)}\n</section>`;
   });
   const body = sections.join('\n');
-  const css = `${pageStylesheet(styleOf(tidy), usedTypes(tidy), body)}${STILL_CSS}.pv{display:none}.pv:target{display:block}body:not(:has(.pv:target)) #${opening}{display:block}`;
+  const css = `${pageStylesheet(styleOf(tidy), usedTypes(tidy), body)}${STILL_CSS}.pv{display:none}.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #${opening}{display:block}`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -356,7 +362,7 @@ export function renderPreview(model: PageModel, siteName: string, src: (ref: str
 <style>${css}</style>
 </head>
 <body>
-${body.replace(/ href="#/g, ' target="_self" href="#')}
+${body.replace(/ href="#/g, ` target="_self" href="${HERE}#`)}
 </body>
 </html>
 `;
