@@ -328,11 +328,10 @@ export function visibleComments(comments: Comment[], hides: Hide[]): Comment[] {
 }
 
 function parseCursor(value: string): { createdAt: number; id: string } {
-  const [time, after] = value.split('.');
-  const createdAt = Number(time);
-  if (!Number.isSafeInteger(createdAt) || !after) throw new SocialInputError('not a page cursor');
-  checkId(after, 'the page cursor');
-  return { createdAt, id: after };
+  const match = /^(\d{1,16})\.([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(value);
+  if (!match) throw new SocialInputError('not a page cursor');
+  checkId(match[2] as string, 'the page cursor');
+  return { createdAt: Number(match[1]), id: match[2] as string };
 }
 
 /** Byte order of two ids, which is the order Platform keeps documents of the same time in. */
@@ -374,7 +373,16 @@ export class SocialReader {
    * One proved query. A document in a newer format is refused as a whole, except where `skipNewer`:
    * for comments and votes, which anyone with a name writes, it is left out and counted instead.
    */
-  private async fetch<T>(type: SocialType, where: Where[], orderBy: Array<[string, 'asc' | 'desc']>, decode: (document: StoredDocument) => T, limit: number, startAfter?: string, skipNewer = false): Promise<Fetched<T>> {
+  private async fetch<T>(
+    type: SocialType,
+    where: Where[],
+    orderBy: Array<[string, 'asc' | 'desc']>,
+    decode: (document: StoredDocument) => T,
+    limit: number,
+    startAfter?: string,
+    skipNewer = false,
+    keep: (document: StoredDocument) => boolean = () => true,
+  ): Promise<Fetched<T>> {
     const query = { dataContractId: this.config.contractId, documentTypeName: type, where, orderBy, limit, ...(startAfter ? { startAfter } : {}) };
     const result = (await this.sdk.documents.queryWithProof(query as never)) as unknown as ProvedDocuments;
     const out: Fetched<T> = { items: [], newer: 0, returned: 0, meta: toMeta(result.metadata) };
@@ -383,6 +391,7 @@ export class SocialReader {
       const entry = stored(entryId, document);
       out.returned++;
       out.last = entry;
+      if (!keep(entry)) continue;
       try {
         out.items.push(decode(entry));
       } catch (error) {
@@ -406,10 +415,15 @@ export class SocialReader {
       page = await this.fetch('comment', where, orderBy, decodeComment, limit, from?.id, true);
     } catch (error) {
       if (!from || !START_GONE.test(String((error as Error)?.message ?? error))) throw error;
-      const bound: Where = ['$createdAt', order === 'asc' ? '>=' : '<=', from.createdAt];
-      page = await this.fetch('comment', [...where, bound], orderBy, decodeComment, limit, undefined, true);
-      const after = order === 'asc' ? 1 : -1;
-      page.items = page.items.filter((comment) => comment.createdAt !== from.createdAt || after * compareIds(comment.id, from.id) > 0);
+      // Comments of one block share a time and come in id order (reversed for desc), so those of the
+      // cursor's time up to its id were on earlier pages. Read past them, a page at a time.
+      const bound: Where[] = [...where, ['$createdAt', order === 'asc' ? '>=' : '<=', from.createdAt]];
+      const direction = order === 'asc' ? 1 : -1;
+      const past = (document: StoredDocument): boolean => document.createdAt !== from.createdAt || direction * compareIds(document.id, from.id) > 0;
+      page = await this.fetch('comment', bound, orderBy, decodeComment, limit, undefined, true, past);
+      while (page.returned === limit && page.last && !past(page.last)) {
+        page = await this.fetch('comment', bound, orderBy, decodeComment, limit, page.last.id, true, past);
+      }
     }
     const next = page.returned === limit && page.last ? `${page.last.createdAt}.${page.last.id}` : undefined;
     return { value: { items: page.items, newer: page.newer, ...(next ? { next } : {}) }, meta: page.meta };

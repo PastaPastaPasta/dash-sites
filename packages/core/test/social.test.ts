@@ -13,11 +13,13 @@ import {
   SOCIAL_FORMATS,
   SOCIAL_LIMITS,
   SocialInputError,
+  SocialReader,
   tallyFrom,
   visibleComments,
   voteProperties,
   type Comment,
   type Hide,
+  type SocialConfig,
   type StoredDocument,
 } from '../src/social.js';
 
@@ -184,5 +186,84 @@ describe('hiding', () => {
     expect(visibleComments(comments, [])).toHaveLength(4);
     const elsewhere = hides.map((hide) => ({ ...hide, siteId: id(7) }));
     expect(visibleComments(comments, elsewhere)).toHaveLength(4);
+  });
+});
+
+describe('paging a thread', () => {
+  const T = 1_800_000_000_000;
+  const compare = (a: string, b: string): number => Buffer.compare(Buffer.from(base58.decode(a)), Buffer.from(base58.decode(b)));
+  /** A node holding `stored`: it orders by time then id, as Drive's index does, and refuses a missing `startAfter`. */
+  function reader(stored: Array<{ fill: number; at: number; v?: number }>): { reader: SocialReader; queries: number[] } {
+    const documents = stored.map(({ fill, at, v }) => ({ id: id(fill), at, v: v ?? 1 }));
+    const queries: number[] = [];
+    const sdk = {
+      documents: {
+        queryWithProof: async (query: { where: Array<[string, string, number]>; orderBy: Array<[string, string]>; limit: number; startAfter?: string }) => {
+          queries.push(query.limit);
+          const desc = query.orderBy[0]?.[1] === 'desc';
+          let rows = [...documents].sort((a, b) => a.at - b.at || compare(a.id, b.id));
+          if (desc) rows.reverse();
+          for (const [field, op, value] of query.where) {
+            if (field !== '$createdAt') continue;
+            rows = rows.filter((row) => (op === '>=' ? row.at >= value : row.at <= value));
+          }
+          if (query.startAfter) {
+            const index = rows.findIndex((row) => row.id === query.startAfter);
+            if (index < 0) throw new Error('start document not found error: startAfter document not found');
+            rows = rows.slice(index + 1);
+          }
+          const data = new Map(
+            rows.slice(0, query.limit).map((row) => [
+              row.id,
+              { ownerId: { toBase58: () => AUTHOR }, createdAt: BigInt(row.at), toObject: () => ({ site: base58.decode(SITE), thread: '/', normalizedLabel: 'b0b', label: 'Bob', text: row.id, v: row.v }) },
+            ]),
+          );
+          return { data, metadata: { toJSON: () => ({ height: 1, timeMs: T, coreChainLockedHeight: 1, protocolVersion: 15 }) } };
+        },
+      },
+    };
+    const config: SocialConfig = { network: 'testnet', contractId: id(30), sitesContractId: id(31) };
+    return { reader: new SocialReader(sdk as never, config), queries };
+  }
+  const ids = (items: Comment[]): string[] => items.map((comment) => comment.id);
+
+  it('carries on after the last comment of a page, oldest or newest first', async () => {
+    const { reader: node } = reader([1, 2, 3, 4, 5].map((fill) => ({ fill, at: T + fill })));
+    const first = await node.listComments(SITE, '/', { limit: 2 });
+    expect(ids(first.value.items)).toEqual([id(1), id(2)]);
+    expect(first.value.next).toBe(`${T + 2}.${id(2)}`);
+    const second = await node.listComments(SITE, '/', { limit: 2, startAfter: first.value.next });
+    expect(ids(second.value.items)).toEqual([id(3), id(4)]);
+    const newest = await node.listComments(SITE, '/', { limit: 2, order: 'desc', startAfter: `${T + 4}.${id(4)}` });
+    expect(ids(newest.value.items)).toEqual([id(3), id(2)]);
+  });
+
+  it('carries on from the time of a deleted last comment, past every comment of that block it already gave', async () => {
+    const block = [1, 2, 3, 4, 5].map((fill) => ({ fill, at: T }));
+    const { reader: node, queries } = reader([...block, { fill: 7, at: T + 1 }, { fill: 8, at: T + 1 }, { fill: 9, at: T - 1 }]);
+    const after = await node.listComments(SITE, '/', { limit: 2, startAfter: `${T}.${id(6)}` });
+    expect(ids(after.value.items)).toEqual([id(7)]);
+    expect(after.value.next).toBe(`${T + 1}.${id(7)}`);
+    expect(queries.length).toBe(4);
+    expect(ids((await node.listComments(SITE, '/', { limit: 2, startAfter: after.value.next })).value.items)).toEqual([id(8)]);
+    const before = await node.listComments(SITE, '/', { limit: 2, order: 'desc', startAfter: `${T}.${id(6)}` });
+    expect(ids(before.value.items)).toEqual([id(5), id(4)]);
+    const earlier = await node.listComments(SITE, '/', { limit: 2, order: 'desc', startAfter: `${T}.${id(0)}` });
+    expect(ids(earlier.value.items)).toEqual([id(9)]);
+    const end = await node.listComments(SITE, '/', { limit: 2, order: 'desc', startAfter: earlier.value.next });
+    expect(end.value).toEqual({ items: [], newer: 0 });
+  });
+
+  it('leaves out and counts a comment in a newer format, and keeps paging past it', async () => {
+    const { reader: node } = reader([{ fill: 1, at: T + 1 }, { fill: 2, at: T + 2, v: 2 }, { fill: 3, at: T + 3 }]);
+    const page = await node.listComments(SITE, '/', { limit: 2 });
+    expect(ids(page.value.items)).toEqual([id(1)]);
+    expect(page.value.newer).toBe(1);
+    expect(page.value.next).toBe(`${T + 2}.${id(2)}`);
+  });
+
+  it('refuses a cursor it did not make', async () => {
+    const { reader: node } = reader([]);
+    for (const cursor of [`.${id(1)}`, `${T}`, `${T}.${id(1)}.x`, `x.${id(1)}`]) await expect(node.listComments(SITE, '/', { startAfter: cursor })).rejects.toThrow(SocialInputError);
   });
 });
