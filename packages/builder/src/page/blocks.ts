@@ -367,7 +367,8 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
             )
           : shown.map((post) => h('article', { class: 'post' }, h('h3', null, h('a', { href: pageHref(post.path) }, post.title || 'Untitled')), meta(post), post.summary ? h('p', null, post.summary) : null));
       const nav = paged ? pagination(context.at.path, page, pages) : null;
-      return h('div', { class: cls('b posts', style === 'cards' && 'wide') }, heading, list, nav ? { ...nav, attrs: { ...nav.attrs, class: 'pg' } } : null);
+      const cut = context.editing && show === 'all' && !paged && all.length > size ? h('div', { class: 'ph' }, `Inside a post this lists the first ${size}. On a page it lists them all, a page at a time.`) : null;
+      return h('div', { class: cls('b posts', style === 'cards' && 'wide') }, heading, list, nav ? { ...nav, attrs: { ...nav.attrs, class: 'pg' } } : null, cut);
     },
   },
   menu: {

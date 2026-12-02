@@ -831,6 +831,9 @@ describe('edges of a site', () => {
     expect(post).toContain('<article class="post">');
     expect(post).not.toContain('/page/2/');
     expect(files.some((entry) => /^\/blog\/[^/]+\/page\//.test(entry.path))).toBe(false);
+    const view = (editing: boolean): string => toHtml(BLOCKS.posts.view(newBlock('posts', { show: 'all', count: '3' }).props, { src: () => undefined, site: siteView(listed), at: { path: '/blog/post-1', kind: 'post', postsPage: 1 }, network: 'mainnet', editing }));
+    expect(view(true)).toContain('Inside a post this lists the first 3.');
+    expect(view(false)).not.toContain('Inside a post');
   });
 
   it('keeps a heading of one page apart from the same name on another in the preview', () => {
