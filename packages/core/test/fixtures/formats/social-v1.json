@@ -1,0 +1,101 @@
+{
+  "about": "Version 1 documents of the dash-sites-social contract as SocialWriter wrote them to testnet contract DR13HPdR18mUjgy4JsMsCuYEZXkvrtcoNd5PVUhzp8Bo in one run of scripts/social-rehearsal.mjs (thread /rehearsal/mx6nzsug), read back with the SDK. The comment that the reply and the hide name was deleted later in that run. Identifier and byte array properties are base58. Never regenerate or edit.",
+  "identifierProperties": [
+    "site",
+    "replyTo",
+    "comment",
+    "author",
+    "poll"
+  ],
+  "documents": [
+    {
+      "type": "comment",
+      "id": "BL2PmDhBY1QYiFddjqNYaEHyzg7cXwiUZDm7J5c51s5K",
+      "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
+      "createdAt": 1796248629838,
+      "properties": {
+        "label": "outside-demo-2511",
+        "normalizedLabel": "0uts1de-dem0-2511",
+        "normalizedParentDomainName": "dash",
+        "site": "Ay8HwdqDE4jE3JqeFV1d5Vw62SVcBSmrXKVugCvRjkp9",
+        "text": "On the other site.",
+        "thread": "/rehearsal/mx6nzsug",
+        "v": 1
+      }
+    },
+    {
+      "type": "comment",
+      "id": "HJ2M1fYqAJ4SUqe5HRyRoS8YtNXtzZQ7jgeaA2AB49Hi",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796248537674,
+      "properties": {
+        "label": "demo2026",
+        "normalizedLabel": "dem02026",
+        "normalizedParentDomainName": "dash",
+        "replyTo": "BcQy5RUNCbFa8wo76PXvdJQHMwbHp5NbU7ci7uzN9vcj",
+        "site": "YmFy9U1LVvVHpHcdKFFeSWcNqeM2HgbD1tMYRAH7gqf",
+        "text": "A reply from the site owner.",
+        "thread": "/rehearsal/mx6nzsug",
+        "v": 1
+      }
+    },
+    {
+      "type": "hide",
+      "id": "9vVRNnEtx43FNCsCFaieqLfbm3c6cuqaJ6yWidMBxoxL",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796248634559,
+      "properties": {
+        "comment": "BcQy5RUNCbFa8wo76PXvdJQHMwbHp5NbU7ci7uzN9vcj",
+        "site": "YmFy9U1LVvVHpHcdKFFeSWcNqeM2HgbD1tMYRAH7gqf",
+        "v": 1
+      }
+    },
+    {
+      "type": "poll",
+      "id": "Gnbh8jpnUtR3t2kReHeyXgXtMmBdEkxSToWFyRYGTpSr",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796248785552,
+      "properties": {
+        "options": [
+          "yes",
+          "no"
+        ],
+        "question": "Does the rehearsal pass?",
+        "site": "YmFy9U1LVvVHpHcdKFFeSWcNqeM2HgbD1tMYRAH7gqf",
+        "slug": "rehearsal-mx6nzsug",
+        "v": 1
+      }
+    },
+    {
+      "type": "poll",
+      "id": "9jdy4yMkaixfzxLQve6g52L1pZAE63pJX6VJFVJQVykj",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796248792649,
+      "properties": {
+        "closesAt": 1796249032367,
+        "options": [
+          "a",
+          "b"
+        ],
+        "question": "Closes soon?",
+        "site": "YmFy9U1LVvVHpHcdKFFeSWcNqeM2HgbD1tMYRAH7gqf",
+        "slug": "rehearsal-mx6nzsug-closes",
+        "v": 1
+      }
+    },
+    {
+      "type": "vote",
+      "id": "2nkvYFR9zmRX4fTeP4rVudHwAMVSNtYF3pPeEQxtWddP",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796248972279,
+      "properties": {
+        "choice": 0,
+        "label": "demo2026",
+        "normalizedLabel": "dem02026",
+        "normalizedParentDomainName": "dash",
+        "poll": "Gnbh8jpnUtR3t2kReHeyXgXtMmBdEkxSToWFyRYGTpSr",
+        "v": 1
+      }
+    }
+  ]
+}
