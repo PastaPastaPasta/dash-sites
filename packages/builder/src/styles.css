@@ -139,3 +139,4 @@ dialog.tpl-view[open]{display:grid;grid-template:auto 1fr/15rem 1fr}
 .bench.blank .preview{display:none}
 .bench.blank .work>:not(#step-content){max-width:33rem}
 .bench.blank .templates{grid-template-columns:repeat(auto-fill,minmax(min(100%,17rem),1fr));gap:20px}
+@media (max-width:560px){.templates,.bench.blank .templates{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.tpl-about{display:none}.tpl-open{font-size:14.5px;padding:9px 10px 0}.tpl-marks{margin:8px 10px 10px;padding-top:0}}
