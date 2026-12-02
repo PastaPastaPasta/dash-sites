@@ -21,6 +21,9 @@
     },
     {
       "path": "packages/showcase"
+    },
+    {
+      "path": "packages/widgets-site"
     }
   ]
 }

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src https:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Dash Sites: comments and votes</title>
+<link rel="stylesheet" href="/styles.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <span class="mark">Dash Sites <span class="sub">comments and votes</span></span>
+  <span class="net" id="net"></span>
+  <span class="account" id="account" hidden><span id="account-name"></span> <button type="button" class="link" id="signout">Sign out</button></span>
+</header>
+<main>
+  <section id="s-loading" aria-live="polite">
+    <p class="quiet">Loading…</p>
+  </section>
+
+  <section id="s-framed" hidden>
+    <h1>Open this in a tab of its own</h1>
+    <p>This page signs comments and votes with your Dash name, so it only works in its own tab, where you can see its address.</p>
+  </section>
+
+  <section id="s-home" hidden>
+    <h1>Comments and votes on Dash Sites</h1>
+    <p>Sites built with Dash Sites open this page when you comment, reply or vote. It shows you exactly what will be written, under which name and on which site, and writes only when you confirm.</p>
+    <p id="home-state"></p>
+    <p class="note" id="home-note"></p>
+    <div class="actions"><button type="button" id="home-signin">Sign in with your Dash wallet</button></div>
+  </section>
+
+  <section id="s-waiting" hidden aria-live="polite">
+    <h1>One moment</h1>
+    <p class="quiet">Waiting for the page that opened this tab.</p>
+  </section>
+
+  <section id="s-signin" hidden>
+    <h1>Sign in with your Dash wallet</h1>
+    <p>Scan the code with DashPay, or open DashPay on this phone. It asks you to approve one key that can only write comments, replies, votes and hides, up to the limit you set there.</p>
+    <div class="wallet">
+      <a class="qr" id="qr" aria-label="Sign-in code for DashPay"></a>
+      <div class="wallet-side">
+        <a class="button" id="wallet-link" href="#">Open in DashPay</a>
+        <p class="status" id="wallet-status" aria-live="polite"></p>
+        <p class="quiet" id="wallet-countdown"></p>
+        <p class="error" id="wallet-error" role="alert"></p>
+      </div>
+    </div>
+    <p class="note">Proposed: a limit of 0.05 DASH and 90 days. Your wallet shows both, and you can change them there. The key is kept in this browser for this page only, and works on every Dash Site until it expires or you sign out.</p>
+  </section>
+
+  <section id="s-answered" hidden>
+    <h1>Is this you?</h1>
+    <p>Your wallet answered as <b id="answered-name" dir="auto"></b>.</p>
+    <dl class="facts">
+      <dt>Identity</dt><dd><code id="answered-identity"></code></dd>
+      <dt>Allowance</dt><dd id="answered-terms"></dd>
+    </dl>
+    <div class="actions"><button type="button" id="answered-yes">Continue</button><button type="button" class="second" id="answered-no">This is not me</button></div>
+    <p class="note">If you did not just approve this in your own wallet, someone else saw the code: choose "This is not me".</p>
+  </section>
+
+  <section id="s-review" hidden>
+    <h1 id="review-title"></h1>
+    <dl class="facts" id="review-facts"></dl>
+    <p class="quiet" id="review-cost"></p>
+    <p class="error" id="review-refusal" role="alert"></p>
+    <div class="actions"><button type="button" id="review-yes" disabled></button><button type="button" class="second" id="review-no">Cancel</button></div>
+  </section>
+
+  <section id="s-working" hidden aria-live="polite">
+    <h1 id="working-title">Writing to Dash Platform…</h1>
+    <p class="quiet">This takes a few seconds. Keep this tab open.</p>
+  </section>
+
+  <section id="s-done" hidden aria-live="polite">
+    <h1 id="done-title">Done</h1>
+    <p id="done-text"></p>
+  </section>
+
+  <section id="s-failed" hidden>
+    <h1>Not written</h1>
+    <p class="error" id="failed-text" role="alert"></p>
+    <div class="actions"><button type="button" id="failed-retry">Try again</button><button type="button" class="second" id="failed-back">Back to the page</button></div>
+  </section>
+</main>
+</body>
+</html>

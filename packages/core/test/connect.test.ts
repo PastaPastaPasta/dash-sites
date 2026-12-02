@@ -49,6 +49,8 @@ interface Answer {
   lag?: number;
   /** Extra keys sealed into the answer beyond the one that was asked for. */
   extraSlots?: number;
+  /** A second key, bound to this contract, granted with the first. */
+  alsoFor?: string;
 }
 
 function world() {
@@ -113,9 +115,15 @@ function world() {
           ...(totalBudget !== null ? { totalBudget } : {}),
         },
       ]);
+      const second = options.alsoFor ? secp.utils.randomSecretKey() : undefined;
+      if (second && options.alsoFor) {
+        const secondId = nextKey++;
+        keys.get(ownerId)!.push({ id: secondId, type: KeyType.ECDSA_HASH160, purpose: KeyPurpose.AUTHENTICATION, securityLevel: KeySecurityLevel.HIGH, data: ripemd160(sha256(secp.getPublicKey(second, true))), expiresAt: CHAIN_NOW + 30 * 86_400_000, bounds: { kind: 'singleContract', contractId: options.alsoFor }, totalBudget: 5_000_000_000n });
+        remaining.set(secondId, 5_000_000_000n);
+      }
       if (totalBudget !== null) remaining.set(keyId, options.remaining ?? totalBudget);
       if (options.lag) lag.set(ownerId, options.lag);
-      const sealed = await sealAppConnectPayload({ appEphemeralPubKey: pending.request.appEphemeralPubKey, ownerId: base58.decode(ownerId), slots: [secret, ...Array.from({ length: options.extraSlots ?? 0 }, () => secp.utils.randomSecretKey())] });
+      const sealed = await sealAppConnectPayload({ appEphemeralPubKey: pending.request.appEphemeralPubKey, ownerId: base58.decode(ownerId), slots: [secret, ...(second ? [second] : []), ...Array.from({ length: options.extraSlots ?? 0 }, () => secp.utils.randomSecretKey())] });
       rows.push({ ownerId, ...sealed });
       return { ownerId, keyId };
     },
@@ -144,6 +152,14 @@ describe('sign-in request', () => {
     expect(parsed.callbackUrl).toBeUndefined();
   });
 
+  it('asks for a key per contract in one approval, with the label and limit given', () => {
+    const social = id();
+    const parsed = parseAppConnectUri(newWalletRequest(CONFIG, { connectionId: new Uint8Array(16), chainNow: CHAIN_NOW, label: 'Dash Sites comments', totalBudget: 5_000_000_000n, moreContracts: [social] }).uri);
+    expect(parsed.request.label).toBe('Dash Sites comments');
+    expect(parsed.request.authBindings.map((binding) => base58.encode(binding.id))).toEqual([CONFIG.contractId, social]);
+    expect(parsed.request.authBindings.every((binding) => binding.totalBudget === 5_000_000_000n && binding.expiresAt === CHAIN_NOW + WALLET_LIFETIME_MS)).toBe(true);
+  });
+
   it('uses a new key for every request', () => {
     expect(request().uri).not.toBe(request().uri);
   });
@@ -169,6 +185,22 @@ describe('waiting for the wallet', () => {
     expect(grant.expiresAt).toBe(CHAIN_NOW + 30 * 86_400_000);
     expect(grant.privateKey).toHaveLength(32);
     expect(pending.appEphemeralPriv.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it('returns the further keys a wallet granted, and works without them', async () => {
+    const social = id();
+    const make = () => newWalletRequest(CONFIG, { connectionId: new Uint8Array(16), chainNow: CHAIN_NOW, now: Date.now(), moreContracts: [social] });
+    const both = world();
+    const pending = make();
+    await both.answer(pending, { alsoFor: social });
+    const grant = await awaitWalletGrant(both.port, pending, QUICK);
+    expect(grant.more).toHaveLength(1);
+    expect(grant.more[0]?.contractId).toBe(social);
+    expect(grant.more[0]?.privateKey).toHaveLength(32);
+    const one = world();
+    const only = make();
+    await one.answer(only);
+    expect((await awaitWalletGrant(one.port, only, QUICK)).more).toEqual([]);
   });
 
   it('ignores rows that are not answers to this request', async () => {
