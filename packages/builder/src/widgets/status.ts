@@ -7,7 +7,7 @@ export interface PlatformStatus {
   epoch: number;
   /** When the latest Platform block was made, in milliseconds since 1970. */
   blockTime: number;
-  /** The node's own clock when it answered. */
+  /** The node's own clock when it answered, in milliseconds since 1970. */
   nodeTime: number;
 }
 
@@ -58,7 +58,7 @@ const message = (from: Fields, number: number): Fields => {
   const value = from.get(number)?.[0];
   return value instanceof Uint8Array ? fields(value) : new Map();
 };
-const number = (from: Fields, at: number): number => {
+const numberAt = (from: Fields, at: number): number => {
   const value = from.get(at)?.[0];
   return typeof value === 'number' ? value : 0;
 };
@@ -71,9 +71,11 @@ export function parseStatus(body: Uint8Array): PlatformStatus {
   const v0 = message(fields(body.subarray(5, 5 + length)), 1);
   const chain = message(v0, 3);
   const time = message(v0, 6);
-  const block = number(chain, 4);
+  const block = numberAt(chain, 4);
   if (block <= 0) throw new Error('no status in the answer');
-  return { block, core: number(chain, 10), epoch: number(time, 4), blockTime: number(time, 2), nodeTime: number(time, 1) };
+  // A node gives its own clock in seconds and the block's in milliseconds.
+  const local = numberAt(time, 1);
+  return { block, core: numberAt(chain, 10), epoch: numberAt(time, 4), blockTime: numberAt(time, 2), nodeTime: local < 1e11 ? local * 1000 : local };
 }
 
 export interface StatusOptions {
@@ -125,4 +127,20 @@ export function ago(then: number, now: number): string {
   if (seconds < 90) return `${seconds} s ago`;
   if (seconds < 5400) return `${Math.round(seconds / 60)} min ago`;
   return `${Math.round(seconds / 3600)} h ago`;
+}
+
+const number = new Intl.NumberFormat('en-US');
+
+/** Writes a status into the slots of a live block: the elements marked `data-k`. */
+export function fill(element: Element, status: PlatformStatus): void {
+  const values: Record<string, string> = {
+    block: number.format(status.block),
+    core: status.core ? number.format(status.core) : '–',
+    epoch: number.format(status.epoch),
+    age: status.blockTime ? ago(status.blockTime, status.nodeTime || Date.now()) : '–',
+  };
+  for (const slot of element.querySelectorAll('[data-k]')) {
+    const value = values[slot.getAttribute('data-k') ?? ''];
+    if (value !== undefined && slot.textContent !== value) slot.textContent = value;
+  }
 }

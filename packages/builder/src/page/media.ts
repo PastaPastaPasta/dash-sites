@@ -1,7 +1,10 @@
 import { mediaUrl } from './model.js';
 
-/** The gateway an `ipfs://` address is shown through on a published page. */
-export const IPFS_GATEWAY = 'https://ipfs.io/ipfs/';
+/**
+ * The gateway an `ipfs://` address is shown through on a published page. A page without scripts can
+ * name only one, so it is one that serves files to any page today: ipfs.io and dweb.link stopped in 2026.
+ */
+export const IPFS_GATEWAY = 'https://ipfs.filebase.io/ipfs/';
 
 /** The address a browser loads for an `https://` or `ipfs://` reference. */
 export function browserUrl(ref: string): string | undefined {

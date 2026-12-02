@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
 import puckCss from '@puckeditor/core/no-external.css';
@@ -17,6 +18,7 @@ import { DEFAULTS, FIELDS, image } from './fields.js';
 import { BlockIcon, GLYPHS, Icon } from './icons.js';
 import { ImageField, imageUrl, useAssets } from './image-field.js';
 import { EDITOR_CSS, scopeCss } from './style.js';
+import { useLiveNumbers } from './live.js';
 
 export interface EditorOptions {
   model: PageModel;
@@ -70,8 +72,9 @@ function Canvas({ children }: { children?: ReactNode }) {
   const { model, at, siteName, width } = site;
   const css = useMemo(() => scopeCss(pageStylesheet({ theme: model.theme, accent: model.site.accent, font: model.site.font }, BLOCK_TYPES), `.${CANVAS}`), [model.theme, model.site.accent, model.site.font]);
   const chrome = pageChrome(model, siteName, viewContext(site), at.kind === 'post' ? (entryAt(model, at) as Post | undefined) : undefined);
+  const canvas = useLiveNumbers(site.network);
   return (
-    <div className={`${CANVAS} ${CANVAS}-${width}`} style={{ maxWidth: WIDTHS[width].max }}>
+    <div ref={canvas} className={`${CANVAS} ${CANVAS}-${width}`} style={{ maxWidth: WIDTHS[width].max }}>
       <style>{css}</style>
       <div className="dsp-chrome">{toReact(chrome.top)}</div>
       <main>
@@ -184,49 +187,68 @@ function AddBlock({ full }: { full: boolean }) {
   );
 }
 
-/** A panel that drops from a button in the bar and closes on a click outside it or on Escape. */
+/**
+ * A panel that drops from a button in the bar and closes on a click outside it or on Escape. It is
+ * drawn at the top of the editor, not inside the bar, which clips what hangs out of it.
+ */
 function Popover({ label, glyph, text, children, wide }: { label: string; glyph: string; text?: string; children: (close: () => void) => ReactNode; wide?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<{ top: number; left?: number; right?: number } | undefined>(undefined);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const open = place !== undefined;
   useEffect(() => {
     if (!open) return undefined;
     const outside = (event: PointerEvent): void => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) setPlace(undefined);
     };
     const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key === 'Escape') setPlace(undefined);
     };
+    const resized = (): void => setPlace(undefined);
     document.addEventListener('pointerdown', outside, true);
     document.addEventListener('keydown', escape);
+    window.addEventListener('resize', resized);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', resized);
     };
   }, [open]);
+  const toggle = (): void => {
+    const rect = button.current?.getBoundingClientRect();
+    if (open || !rect) return setPlace(undefined);
+    const fromRight = rect.left > window.innerWidth / 2;
+    setPlace(fromRight ? { top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) } : { top: rect.bottom + 8, left: Math.max(8, rect.left) });
+  };
   return (
-    <div className="ed-pop" ref={box}>
-      <button type="button" className="ed-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(!open)}>
+    <>
+      <button ref={button} type="button" className="ed-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label} onClick={toggle}>
         <Icon d={glyph} size={18} />
         {text ? <span className="ed-btn-text">{text}</span> : null}
       </button>
-      {open ? (
-        <div className={wide ? 'ed-panel ed-panel-wide' : 'ed-panel'} role="dialog" aria-label={label}>
-          {children(() => setOpen(false))}
-        </div>
-      ) : null}
-    </div>
+      {open && host
+        ? createPortal(
+            <div ref={panel} className={wide ? 'ed-panel ed-panel-wide' : 'ed-panel'} role="dialog" aria-label={label} style={place}>
+              {children(() => setPlace(undefined))}
+            </div>,
+            host,
+          )
+        : null}
+    </>
   );
 }
 
 interface Actions {
   go(at: At): void;
+  /** Says something in passing, at the bottom of the editor. */
+  say(text: string): void;
   /** Replaces the model. With `remount`, the page being edited is read again from it. */
   change(model: PageModel, options?: { at?: At; remount?: boolean }): void;
 }
 
 function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; close: () => void }) {
   const { model, at } = site;
-  const [note, setNote] = useState('');
   const is = (kind: At['kind'], index: number): boolean => at.kind === kind && at.index === index;
   const open = (next: At): void => {
     actions.go(next);
@@ -306,13 +328,12 @@ function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; clo
           const added = addPost(model, new Date().toISOString().slice(0, 10));
           if (!added) return;
           actions.change(added.model, { at: added.at, remount: true });
-          if (added.addedBlog) setNote('A Blog page was added to list your posts.');
-          else close();
+          if (added.addedBlog) actions.say('A Blog page was added to your menu. It lists your posts.');
+          close();
         }}
       >
         <Icon d={GLYPHS.plus} size={15} /> Write a post
       </button>
-      {note ? <p className="ed-note">{note}</p> : null}
     </>
   );
 }
@@ -344,7 +365,7 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
           <span className="ed-color">
             <input type="color" value={model.site.accent || '#0b5cad'} aria-label="Accent colour" onChange={(event) => set({ accent: event.target.value })} />
             <button type="button" className="ed-link" disabled={!model.site.accent} onClick={() => set({ accent: '' })}>
-              {model.site.accent ? "Use the look's own" : "The look's own"}
+              Reset
             </button>
           </span>
         </label>
@@ -507,9 +528,17 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
     [options],
   );
 
+  const [toast, setToast] = useState('');
+  useEffect(() => {
+    if (!toast) return undefined;
+    const hide = setTimeout(() => setToast(''), 6000);
+    return () => clearTimeout(hide);
+  }, [toast]);
+
   const actions = useMemo<Actions>(
     () => ({
       go: (next) => setAt(next),
+      say: setToast,
       change: (next, how = {}) => {
         report(tidyPageModel(next), true);
         if (how.at) setAt(how.at);
@@ -544,6 +573,11 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
         }}
       />
       {previewing ? <Preview site={site} close={() => setPreviewing(false)} /> : null}
+      {toast ? (
+        <div className="ed-toast" role="status">
+          {toast}
+        </div>
+      ) : null}
     </SiteContext.Provider>
   );
 }

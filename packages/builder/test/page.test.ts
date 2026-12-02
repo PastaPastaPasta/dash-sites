@@ -273,7 +273,7 @@ describe('blocks', () => {
 
   it('shows an image at an address, through a gateway for IPFS', () => {
     expect(html(newBlock('image', { src: 'https://cdn.example/a.png', alt: 'x' }))).toContain('<img src="https://cdn.example/a.png" alt="x" loading="lazy">');
-    expect(html(newBlock('image', { src: 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/cat.jpg' }))).toContain('<img src="https://ipfs.io/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/cat.jpg"');
+    expect(html(newBlock('image', { src: 'ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/cat.jpg' }))).toContain('<img src="https://ipfs.filebase.io/ipfs/bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi/cat.jpg"');
     expect(html(newBlock('gallery', { items: [{ src: 'https://a.example/1.jpg', alt: '', caption: 'One' }, { src: '', alt: '', caption: 'skipped' }], columns: '4' }))).toBe('<div class="b wide grid g4"><figure><img src="https://a.example/1.jpg" alt="" loading="lazy"><figcaption>One</figcaption></figure></div>');
   });
 
@@ -281,7 +281,7 @@ describe('blocks', () => {
     expect(html(newBlock('video', { url: 'https://media.example/clip.mp4', poster: 'https://media.example/p.jpg', caption: 'A clip' }))).toBe(
       '<figure class="b fig"><video src="https://media.example/clip.mp4" controls="" preload="metadata" playsinline="" poster="https://media.example/p.jpg"></video><figcaption>A clip</figcaption></figure>',
     );
-    expect(html(newBlock('video', { url: 'ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/talk.webm' }))).toContain('<video src="https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/talk.webm"');
+    expect(html(newBlock('video', { url: 'ipfs://QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/talk.webm' }))).toContain('<video src="https://ipfs.filebase.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG/talk.webm"');
     expect(html(newBlock('video', { url: 'https://media.example/show.mp3' }))).toContain('<audio src="https://media.example/show.mp3" controls="" preload="none">');
     const tube = html(newBlock('video', { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3' }));
     expect(tube).toContain('<iframe src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" title="YouTube video" loading="lazy"');

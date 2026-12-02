@@ -4,7 +4,6 @@ import {
   collectGarbage,
   describeLinkProblem,
   DEPLOYMENTS,
-  formatCredits,
   formatDash,
   isValidLabel,
   networkConfig,
@@ -146,8 +145,7 @@ function refresh(): void {
 function costText(site: SiteBundle): string {
   const cost = siteCost(site);
   if (!cost) return pendingCostText();
-  const parts = `${cost.chunkCount} ${cost.chunkCount === 1 ? 'part' : 'parts'}`;
-  return `Estimated cost to publish: about ${formatDash(cost.total)} (${formatCredits(cost.total)} credits). Storing the files in ${parts} is about ${formatDash(cost.chunks)}, and the site record about ${formatDash(cost.siteRecord)}. Parts this name already stores are not paid for again.`;
+  return `About ${formatDash(cost.total)} to publish, paid once: ${formatDash(cost.chunks)} to store the files and ${formatDash(cost.siteRecord)} for the site record. Files this name already stores are not paid for again.`;
 }
 
 function renderPreview(): void {
@@ -568,14 +566,15 @@ async function importFromUrl(address: string): Promise<void> {
   }
   notes.replaceChildren();
   $('content-error').textContent = '';
-  if (!describeSource(address)) {
+  const source = describeSource(address);
+  if (!source) {
     status.textContent = 'Enter the address of a site: a GitHub repository, a link to a .zip, an IPFS address or a web address.';
     return;
   }
   const abort = new AbortController();
   importing = abort;
   button.textContent = 'Stop';
-  status.textContent = 'Fetching…';
+  status.textContent = `Fetching ${source.label}…`;
   try {
     const site = await importSite(address, {
       signal: abort.signal,
@@ -587,7 +586,7 @@ async function importFromUrl(address: string): Promise<void> {
     if (abort.signal.aborted) return;
     quietly(() => storage('localStorage')?.setItem(IMPORT_KEY, address.trim()));
     setUpload(site.files);
-    status.textContent = `Fetched from ${site.source}. Fetch it again at any time to bring in a newer copy.`;
+    status.textContent = `Fetched ${site.source}. Fetch it again at any time to bring in a newer copy, then publish to replace the old one.`;
     notes.replaceChildren(
       ...site.notes.map((note) => {
         const item = document.createElement('li');
