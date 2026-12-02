@@ -537,11 +537,13 @@ describe('published site', () => {
     const html = renderPreview(blog, 'alice.dash', () => 'data:image/webp;base64,AAAA', '/about');
     expect(html).not.toMatch(/<script/);
     expect(html.match(/<section class="pv"/g)).toHaveLength(10);
-    expect(html).toContain('<a target="_self" href="#p-about" aria-current="page">About</a>');
-    expect(html).toContain('<a target="_self" href="#p-blog-page-2" rel="next">Older →</a>');
-    expect(html).toContain('<a class="brand" target="_self" href="#p-home">');
+    expect(html).toContain('<a target="_self" href="about:srcdoc#p-about" aria-current="page">About</a>');
+    expect(html).toContain('<a target="_self" href="about:srcdoc#p-blog-page-2" rel="next">Older →</a>');
+    expect(html).toContain('<a class="brand" target="_self" href="about:srcdoc#p-home">');
+    expect(html).not.toMatch(/ href="#/);
+    expect(renderPreview(site([newBlock('button', { label: 'Prices', url: '#prices' }), newBlock('heading', { text: 'Prices', anchor: 'prices' })]), 'a.dash', () => undefined)).toContain('<a class="btn" target="_self" href="about:srcdoc#prices">Prices</a>');
     expect(html).toContain('<a href="https://github.com/x">Code</a>');
-    expect(html).toContain('body:not(:has(.pv:target)) #p-about{display:block}');
+    expect(html).toContain('.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #p-about{display:block}');
     expect(html).toContain('src="data:image/webp;base64,AAAA"');
     expect(renderPreview(emptyPageModel(), 'a.dash', () => undefined)).toBe('');
   });

@@ -56,12 +56,14 @@ html.editing,html.editing body{overflow:hidden}
 .ed-panel{position:fixed;z-index:60;width:min(22rem,calc(100vw - 20px));max-height:min(74vh,640px);overflow:auto;padding:14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 50px -18px rgb(0 0 0 / .45);display:grid;gap:10px}
 .ed-panel-wide{width:min(24rem,calc(100vw - 20px))}
 .ed-head{margin:4px 0 0;font:700 11.5px var(--display);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.ed-list{list-style:none;margin:0;padding:0;display:grid;gap:2px}
-.ed-list li{display:flex;align-items:center;gap:4px;border-radius:8px}
+.ed-panel>*{min-width:0}
+.ed-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}
+.ed-list li{display:flex;align-items:center;gap:4px;border-radius:8px;min-width:0}
 .ed-list li.on{background:color-mix(in srgb,var(--blue) 12%,var(--surface))}
 .ed-row-main{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:8px;border:0;background:none;color:var(--ink);font:600 14px var(--display);text-align:left;cursor:pointer;border-radius:8px}
-.ed-row-main span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ed-row-main small{margin-left:auto;flex:none;color:var(--muted);font:400 12px var(--mono);max-width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-row-main span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ed-row-main svg{flex:none}
+.ed-row-main small{margin-left:auto;flex:0 1 auto;min-width:0;color:var(--muted);font:400 12px var(--mono);max-width:9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ed-row-main:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
 .ed-row-tools{display:flex;flex:none}
 .ed-row-tools button,.ed-linkrow button{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}

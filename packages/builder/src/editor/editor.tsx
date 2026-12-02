@@ -338,6 +338,29 @@ function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; clo
   );
 }
 
+/**
+ * A text field of the design panel. It shows what was typed, not what the model made of it, while
+ * the cursor is in it: the model trims text, which would eat a space before the next word is typed.
+ */
+function Typed({ value, onChange, multiline, ...rest }: { value: string; onChange: (value: string) => void; multiline?: boolean; placeholder?: string; maxLength?: number; 'aria-label'?: string }) {
+  const [typed, setTyped] = useState(value);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setTyped(value);
+  }, [value, focused]);
+  const props = {
+    ...rest,
+    value: typed,
+    onFocus: () => setFocused(true),
+    onBlur: () => setFocused(false),
+    onChange: (event: { target: { value: string } }) => {
+      setTyped(event.target.value);
+      onChange(event.target.value);
+    },
+  };
+  return multiline ? <textarea rows={2} {...props} /> : <input type="text" {...props} />;
+}
+
 function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   const { model } = site;
   const set = (patch: Partial<PageModel['site']>): void => actions.change(tidyPageModel({ ...model, site: { ...model.site, ...patch } }));
@@ -383,7 +406,7 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
       <p className="ed-head">Site</p>
       <label className="ed-size">
         <span>Site name, shown in the menu and the browser tab</span>
-        <input type="text" value={model.site.title} maxLength={80} placeholder={site.siteName} onChange={(event) => actions.change({ ...model, site: { ...model.site, title: event.target.value } })} />
+        <Typed value={model.site.title} maxLength={80} placeholder={site.siteName} onChange={(title) => set({ title })} />
       </label>
       <ImageField value={model.site.logo} onChange={(logo) => set({ logo })} kind="picture" label="Logo, shown small beside the name (optional)" />
       <label className="ed-check">
@@ -393,19 +416,19 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
       <p className="ed-note">The menu lists your pages. Add links to other places here.</p>
       {links.map((link, index) => (
         <div className="ed-linkrow" key={index}>
-          <input type="text" aria-label="Label" placeholder="Label" value={link.label} onChange={(event) => actions.change({ ...model, site: { ...model.site, links: links.map((old, at) => (at === index ? { ...old, label: event.target.value } : old)) } })} />
-          <input type="text" aria-label="Address" placeholder="https://…" value={link.url} onChange={(event) => actions.change({ ...model, site: { ...model.site, links: links.map((old, at) => (at === index ? { ...old, url: event.target.value } : old)) } })} />
-          <button type="button" aria-label="Remove this link" title="Remove" onClick={() => actions.change({ ...model, site: { ...model.site, links: links.filter((_, at) => at !== index) } })}>
+          <Typed aria-label="Label" placeholder="Label" value={link.label} onChange={(label) => set({ links: links.map((old, at) => (at === index ? { ...old, label } : old)) })} />
+          <Typed aria-label="Address" placeholder="https://…" value={link.url} onChange={(url) => set({ links: links.map((old, at) => (at === index ? { ...old, url } : old)) })} />
+          <button type="button" aria-label="Remove this link" title="Remove" onClick={() => set({ links: links.filter((_, at) => at !== index) })}>
             <Icon d={GLYPHS.close} size={14} />
           </button>
         </div>
       ))}
-      <button type="button" className="ed-new" disabled={links.length >= 8} onClick={() => actions.change({ ...model, site: { ...model.site, links: [...links, { label: '', url: '' }] } })}>
+      <button type="button" className="ed-new" disabled={links.length >= 8} onClick={() => set({ links: [...links, { label: '', url: '' }] })}>
         <Icon d={GLYPHS.plus} size={15} /> Add a menu link
       </button>
       <label className="ed-size">
         <span>Footer, shown at the bottom of every page</span>
-        <textarea rows={2} value={model.site.footer} maxLength={400} onChange={(event) => actions.change({ ...model, site: { ...model.site, footer: event.target.value } })} />
+        <Typed multiline value={model.site.footer} maxLength={400} onChange={(footer) => set({ footer })} />
       </label>
     </>
   );
@@ -454,7 +477,22 @@ function Preview({ site, close }: { site: Site; close: () => void }) {
   );
 }
 
-function Bar({ site, actions, setWidth, preview, done, widgetScript }: { site: Site; actions: Actions; setWidth: (width: Width) => void; preview: () => void; done: () => void; widgetScript?: string }) {
+/** What the bar does besides showing the site, kept apart from it so that the bar is one component for as long as the editor is open. */
+interface Controls {
+  actions: Actions;
+  setWidth(width: Width): void;
+  preview(): void;
+  done(): void;
+  widgetScript?: string;
+}
+
+const ControlsContext = createContext<Controls | undefined>(undefined);
+
+function Bar() {
+  const site = useSite();
+  const controls = useContext(ControlsContext);
+  if (!controls) throw new Error('the editor is not open');
+  const { actions, setWidth, preview, done, widgetScript } = controls;
   const history = usePuck((state) => state.history);
   const entry = entryAt(site.model, site.at);
   const name = site.at.kind === 'post' ? (entry as Post | undefined)?.title || 'Untitled post' : (entry as Page | undefined)?.title || (site.at.index === 0 ? 'Home' : 'Page');
@@ -478,7 +516,7 @@ function Bar({ site, actions, setWidth, preview, done, widgetScript }: { site: S
           {() => <DesignPanel site={site} actions={actions} />}
         </Popover>
         <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} />
-        <button type="button" className="ed-btn" onClick={preview}>
+        <button type="button" className="ed-btn" aria-label="Preview" title="Preview your site" onClick={preview}>
           <Icon d={GLYPHS.eye} size={18} />
           <span className="ed-btn-text">Preview</span>
         </button>
@@ -505,6 +543,9 @@ function Tile({ name }: { name: string }) {
     </div>
   );
 }
+
+/** Fixed for the life of the page: Puck draws a new bar, losing what is typed in its panels, whenever an override changes identity. */
+const OVERRIDES = { header: Bar, drawerItem: Tile };
 
 function Editor({ options, close }: { options: EditorOptions; close: () => void }) {
   const [model, setModel] = useState(options.model);
@@ -556,9 +597,11 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
 
   const site: Site = { model, at, siteName: options.siteName(), network: options.network, width };
   const blocks = entryAt(model, at)?.blocks.length ?? 0;
+  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript };
 
   return (
     <SiteContext.Provider value={site}>
+      <ControlsContext.Provider value={controls}>
       <Puck
         key={`${at.kind}-${at.index}-${mount}`}
         config={CONFIGS[rootKind(at)]}
@@ -567,10 +610,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
         permissions={blocks >= MAX_BLOCKS ? FULL : ROOM}
         height="100%"
         onChange={(data) => report(withEntry(latest.current, at, fromPuck(data)))}
-        overrides={{
-          header: () => <Bar site={site} actions={actions} setWidth={setWidth} preview={() => setPreviewing(true)} done={done} widgetScript={options.widgetScript} />,
-          drawerItem: ({ name }) => <Tile name={name} />,
-        }}
+        overrides={OVERRIDES}
       />
       {previewing ? <Preview site={site} close={() => setPreviewing(false)} /> : null}
       {toast ? (
@@ -578,6 +618,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
           {toast}
         </div>
       ) : null}
+      </ControlsContext.Provider>
     </SiteContext.Provider>
   );
 }
