@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
@@ -11,7 +11,6 @@ import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Bloc
 import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
-import { siteAssets } from '../assets.js';
 import { keepOutside } from '../outside.js';
 import { toReact } from './react-view.js';
 import { DEFAULTS, FIELDS, image } from './fields.js';
@@ -140,9 +139,10 @@ function toPuck(entry: Page | Post | undefined): Data {
 const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ ...(data.root.props as Partial<Page & Post>), blocks: (data.content ?? []).map((item) => ({ type: item.type, props: item.props }) as Block) });
 
 function Meter({ model, siteName, network, widgetScript }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string }) {
-  useAssets();
-  useSyncExternalStore(onFeesChange, feesVersion);
-  const split = costSplit(keepOutside(renderSite(model, siteName, siteAssets(), { network, widgetScript })));
+  const assets = useAssets();
+  const fees = useSyncExternalStore(onFeesChange, feesVersion);
+  const settled = useDeferredValue(model);
+  const split = useMemo(() => costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript }))), [settled, siteName, assets, network, widgetScript, fees]);
   if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
     <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
@@ -583,7 +583,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
       go: (next) => setAt(next),
       say: setToast,
       change: (next, how = {}) => {
-        report(tidyPageModel(next), true);
+        report(tidyPageModel(next), Boolean(how.at ?? how.remount));
         if (how.at) setAt(how.at);
         if (how.remount) setMount((count) => count + 1);
       },
