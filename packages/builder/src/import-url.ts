@@ -85,6 +85,7 @@ function normalizedInput(input: string): { url: URL; kind: Kind } {
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     throw new ImportError('invalid', 'Use an https address. Plain HTTP is only allowed for local testing.');
   }
+  url.hash = '';
   return { url, kind: classified.kind };
 }
 
@@ -430,6 +431,7 @@ async function importWebsite(url: URL, fetcher: Fetcher, options: ImportOptions,
         }
         for (const href of references(text, referenceBase)) {
           const next = new URL(href);
+          next.hash = '';
           if (next.origin !== url.origin || /^(mailto:|tel:|javascript:|data:|blob:)/i.test(href) || !next.pathname.startsWith(scope)) continue;
           if (!seen.has(next.href)) queue.push(next);
         }
