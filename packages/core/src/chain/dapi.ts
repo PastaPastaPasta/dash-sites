@@ -126,7 +126,7 @@ async function* messages(response: Response, where: string, peek?: (partial: Uin
         const length = new DataView(header.buffer, header.byteOffset).getUint32(1);
         if (length > MAX_MESSAGE) throw new ChainError(`${where}: message too large`);
         if (buffered < 5 + length) {
-          if (peek && !peekedLimit) {
+          if (peek && !(flag & 0x80) && !peekedLimit) {
             const avail = Math.min(buffered - 5, PEEK_LIMIT);
             if (avail >= PEEK_LIMIT) peekedLimit = true;
             if (avail > 0 && peek(copy(5, avail))) return;

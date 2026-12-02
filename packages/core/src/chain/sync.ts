@@ -386,6 +386,7 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
     onAnswer: (tip: Tip, raws: Uint8Array[]) => T | undefined,
   ): Promise<T | undefined> =>
     new Promise((done) => {
+      if (outerSignal?.aborted || options.signal?.aborted) return done(undefined);
       const cancel = new AbortController();
       const signals = [cancel.signal, ...(options.signal ? [options.signal] : []), ...(outerSignal ? [outerSignal] : [])];
       const raceOptions: DapiOptions = { ...options, signal: signals.length === 1 ? cancel.signal : AbortSignal.any(signals) };
@@ -393,18 +394,19 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       let running = 0;
       let settled = false;
       let checking = Promise.resolve();
+      const onOuterAbort = (): void => end(undefined);
       const end = (value: T | undefined): void => {
         if (settled) return;
         settled = true;
         clearInterval(hedge);
         tipWaiters.delete(onTips);
         outerSignal?.removeEventListener('abort', onOuterAbort);
+        options.signal?.removeEventListener('abort', onOuterAbort);
         cancel.abort();
         done(value);
       };
-      const onOuterAbort = (): void => end(undefined);
-      if (outerSignal?.aborted) return end(undefined);
       outerSignal?.addEventListener('abort', onOuterAbort, { once: true });
+      options.signal?.addEventListener('abort', onOuterAbort, { once: true });
       const pick = (): Tip | undefined => {
         const eligible = usable().filter((candidate) => candidate.height >= to && !tried.has(candidate.node));
         if (eligible.length === 0) return undefined;
@@ -513,17 +515,19 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
   let cancelled: NodeAddress[] = [];
   for (let round = 0; round < ROUNDS && (lists.length < CORROBORATING_LISTS || (seedLost && !seedListed())); round++) {
     const asked = [...cancelled, ...pool.slice(round * ASK, (round + 1) * ASK)];
+    let earlyHeaders: Promise<void> | undefined;
+    let earlyTarget = -1;
     if (asked.length > 0) {
       progress(`Asking ${asked.length} nodes for the chain tip`);
       tipping = true;
-      let earlyHeaders = false;
       try {
         const answered = await firstTips(asked, seeds, dapi, options, (tip) => {
           tips.push(tip);
           wakeTipWaiters();
           if (!earlyHeaders && tip.height > state.height) {
-            earlyHeaders = true;
-            void extendInTurn(tip.height);
+            earlyTarget = tip.height;
+            earlyHeaders = extendInTurn(tip.height);
+            earlyHeaders.catch(() => undefined);
           }
         });
         cancelled = answered.cancelled;
@@ -533,7 +537,8 @@ async function syncFrom(options: SyncOptions, start: ChainState, previous: Chain
       }
     } else if (!usable().some((tip) => !listed.has(tip.node))) break;
     if (tips.length === 0) continue;
-    const headers = extendInTurn(Math.max(...usable().map((tip) => tip.height), state.height));
+    const maxHeight = Math.max(...usable().map((tip) => tip.height), state.height);
+    const headers = earlyHeaders && maxHeight <= earlyTarget ? earlyHeaders : extendInTurn(maxHeight);
 
     progress('Proving the masternode lists and quorum keys');
     // One list comes from a seed, the rest from nodes picked at random, not by speed, plus a spare.

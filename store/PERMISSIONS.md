@@ -14,7 +14,7 @@ Firefox: "Access your data for sites in the dash domain".
 | Permission | What it does here | Why nothing smaller works |
 | --- | --- | --- |
 | `declarativeNetRequestWithHostAccess` | Redirects `http(s)://alice.dash/…` to the extension's viewer page, and blocks every other request to a `.dash` host (missing files, nested names), before it reaches DNS. | Redirects need host access, and `declarativeNetRequest` alone would also let the extension block on every site. This variant acts only where host access is granted: `*.dash` and, when the user opts in, the listed search engines. No `webRequest` is used. |
-| `storage` | Keeps the settings, the verified chain state (headers, quorum keys, nodes) and the learned seed nodes in `chrome.storage.local`. | The chain proof takes seconds to minutes from the bundled checkpoint; storing it is what makes later visits fast. Nothing is synced (`storage.sync` is not used). |
+| `storage` | Keeps the settings, the verified chain state (headers, quorum keys, nodes), the learned seed nodes and the recently fastest nodes (a subset of the proven list) in `chrome.storage.local`. | The chain proof takes seconds from the bundled checkpoint; storing it and remembering responsive nodes is what makes later visits fast. Nothing is synced (`storage.sync` is not used). |
 | Host `*://*.dash/*` | Lets the redirect and block rules act on `.dash` addresses. | Only the `.dash` top-level domain, which no DNS root serves. The extension reads no page content and injects no scripts there. |
 
 ## Optional, Chrome only (asked for when the user turns on "Open the site when the address bar turns alice.dash into a search")

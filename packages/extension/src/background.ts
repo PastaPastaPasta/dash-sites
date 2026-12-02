@@ -3,7 +3,7 @@ import { SITE_PORT, type ViewerRequest, type WorkerReply } from './protocol.js';
 import { ruleInstaller } from './rules.js';
 import { resetServices, serviceFor } from './service.js';
 import { enableOnGrant } from './searches.js';
-import { chainKey, loadSettings, parseTarget, searchRules, siteRules, targetForSearch, viewerUrl } from './shared.js';
+import { chainKey, fastNodesKey, loadSettings, parseTarget, searchRules, seedsKey, siteRules, targetForSearch, viewerUrl } from './shared.js';
 
 declare const __SANDBOX__: boolean;
 /** Catching searches is in the Chrome build only: AMO's policies forbid intercepting searches bound for a search engine. */
@@ -28,7 +28,12 @@ chrome.storage.onChanged.addListener((changes, area) => {
     watchSearches();
   }
   // "Forget the verified chain" in the settings removes the stored proof: the next open proves it again.
-  if ([chainKey('mainnet'), chainKey('testnet')].some((key) => key in changes && changes[key]?.newValue === undefined)) resetServices();
+  if (
+    [chainKey('mainnet'), chainKey('testnet'), seedsKey('mainnet'), seedsKey('testnet'), fastNodesKey('mainnet'), fastNodesKey('testnet')].some(
+      (key) => key in changes && changes[key]?.newValue === undefined,
+    )
+  )
+    resetServices();
 });
 
 chrome.omnibox.setDefaultSuggestion({ description: 'Open a .dash site from Dash Platform: type a name such as alice or alice.dash/blog' });
