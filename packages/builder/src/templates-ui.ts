@@ -1,9 +1,11 @@
 import { renderPreview } from './page/render.js';
 import type { Template } from './page/templates.js';
+import type { Network } from '@dash-sites/core';
 
 export interface TemplatesOptions {
   templates: Template[];
   siteName(): string;
+  network: Network;
   /** Called with the template the visitor chose to start from. */
   use(template: Template): void;
 }
@@ -36,7 +38,7 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
   const preview = (template: Template): string => {
     let made = html.get(template.id);
     if (made === undefined) {
-      made = renderPreview(template.build(), options.siteName(), () => undefined);
+      made = renderPreview(template.build(options.network), options.siteName(), () => undefined, '/', options.network);
       html.set(template.id, made);
     }
     return made;

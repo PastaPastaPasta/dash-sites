@@ -3,6 +3,9 @@ import { payment, type DashNetwork } from './dash.js';
 import { cleanRichText, h, type Child, type Element } from './markup.js';
 import { embedTarget, playable } from './media.js';
 import { linkUrl, type BlockProps, type BlockType } from './model.js';
+import { pollOfBlock, socialReady } from './social.js';
+import { WIDGET_CSS } from '../widgets/style.js';
+import { commentsParts, loginParts, pollParts, SAMPLE_COUNTS, sampleComments } from '../widgets/views.js';
 
 /** What a block may know about the site around it. */
 export interface SiteView {
@@ -69,6 +72,10 @@ export function longDate(date: string): string {
 
 /** Where a block that has nothing to show yet sits in the editor; published pages leave it out. */
 const empty = (context: ViewContext, label: string): Element | null => (context.editing ? h('div', { class: 'b ph' }, label) : null);
+
+/** A Dash block whose network has no social contract yet: a quiet note in the editor, nothing on the page. */
+const unavailable = (context: ViewContext, what: string): Element | null =>
+  context.still ? h('div', { class: 'b ph' }, `${what} need Dash Platform's social contract, which ${context.network} does not have yet. This block is left out when you publish.`) : null;
 
 const picture = (ref: unknown, context: ViewContext, attrs: Record<string, string | undefined> = {}): Element | null => {
   const url = typeof ref === 'string' && ref ? context.src(ref) : undefined;
@@ -456,6 +463,46 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
         ),
       ),
   },
+  comments: {
+    label: 'Comments',
+    hint: 'Visitors comment under their Dash name; you can hide any comment',
+    category: 'dash',
+    css: WIDGET_CSS,
+    view: ({ title, order, count, thread }, context) => {
+      if (!socialReady(context.network)) return unavailable(context, 'Comments');
+      const now = Date.now();
+      const state = context.still
+        ? { title: str(title), status: 'ready' as const, count: 3, comments: sampleComments(now), more: false, newer: 0, now, mode: 'still' as const }
+        : { title: str(title), status: 'loading' as const, comments: [], more: false, newer: 0, now: 0, mode: 'static' as const };
+      return h('dash-comments', { class: 'b dw', v: '1', net: context.network, order, size: count, thread: str(thread).trim() || undefined }, ...commentsParts(state));
+    },
+  },
+  poll: {
+    label: 'Poll',
+    hint: 'A question visitors answer, one vote per Dash name',
+    category: 'dash',
+    css: WIDGET_CSS,
+    view: (props, context) => {
+      if (!socialReady(context.network)) return unavailable(context, 'Polls');
+      const poll = pollOfBlock(props);
+      if (!poll) return empty(context, 'Poll: write a question and at least two different options');
+      const base = { question: poll.question, options: poll.options, closesAt: poll.closesAt };
+      const state = context.still
+        ? { ...base, status: 'ready' as const, counts: poll.options.map((_, index) => SAMPLE_COUNTS[index] ?? 2), now: Date.now(), mode: 'still' as const }
+        : { ...base, status: 'loading' as const, now: 0, mode: 'static' as const };
+      return h('dash-poll', { class: 'b dw dw-poll', v: '1', net: context.network, slug: poll.slug }, ...pollParts(state));
+    },
+  },
+  signin: {
+    label: 'Sign in with Dash',
+    hint: 'A button that signs visitors in with their Dash name',
+    category: 'dash',
+    css: WIDGET_CSS,
+    view: ({ label }, context) => {
+      if (!socialReady(context.network)) return unavailable(context, 'Signing in with Dash');
+      return h('dash-login', { class: 'b dw-login', v: '1', net: context.network }, ...loginParts({ label: str(label), mode: context.still ? 'still' : 'static' }));
+    },
+  },
   divider: {
     label: 'Divider',
     hint: 'A line between sections',
@@ -483,4 +530,4 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
 export const STILL_CSS = '.ph{display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;border:1.5px dashed var(--line);color:var(--muted);font-size:.9rem}.emb.ph{height:auto;min-height:160px}';
 
 /** Blocks that need the widget script on the page. */
-export const SCRIPTED: ReadonlySet<BlockType> = new Set<BlockType>(['chain']);
+export const SCRIPTED: ReadonlySet<BlockType> = new Set<BlockType>(['chain', 'comments', 'poll', 'signin']);

@@ -7,8 +7,9 @@ import { formatDash } from '@dash-sites/core';
 import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
+import { newPolls, onPublishedPollsChange, POLL_CREDITS, publishedPolls, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
 import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
-import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock } from '../page/render.js';
+import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
 import { siteAssets } from '../assets.js';
@@ -25,6 +26,7 @@ export interface EditorOptions {
   network: DashNetwork;
   /** The script published with a site that has a live Dash block, so the cost shown includes it. */
   widgetScript?: string;
+  socialScripts?: SocialScripts;
   siteName(): string;
   onChange(model: PageModel): void;
   onClose(): void;
@@ -125,10 +127,24 @@ const components = Object.fromEntries(
   ]),
 );
 
-const categories = Object.fromEntries((Object.keys(CATEGORIES) as Category[]).map((category) => [category, { title: CATEGORIES[category], components: BLOCK_TYPES.filter((type) => BLOCKS[type].category === category) }]));
+/** The blocks offered on a network: comments, polls and signing in only where they work. A page that has one still opens and shows it. */
+const offered = (network: DashNetwork): BlockType[] => BLOCK_TYPES.filter((type) => !SOCIAL_BLOCKS.has(type) || socialReady(network));
 
-const configFor = (kind: 'home' | 'page' | 'post'): Config => ({ categories, components, root: { fields: ROOT_FIELDS[kind], render: Canvas } });
-const CONFIGS = { home: configFor('home'), page: configFor('page'), post: configFor('post') };
+function configsFor(network: DashNetwork): Record<'home' | 'page' | 'post', Config> {
+  const types = offered(network);
+  const categories = {
+    ...Object.fromEntries((Object.keys(CATEGORIES) as Category[]).map((category) => [category, { title: CATEGORIES[category], components: types.filter((type) => BLOCKS[type].category === category) }])),
+    other: { visible: false },
+  };
+  const configFor = (kind: 'home' | 'page' | 'post'): Config => ({ categories, components, root: { fields: ROOT_FIELDS[kind], render: Canvas } });
+  return { home: configFor('home'), page: configFor('page'), post: configFor('post') };
+}
+const CONFIGS = new Map<DashNetwork, Record<'home' | 'page' | 'post', Config>>();
+const configs = (network: DashNetwork): Record<'home' | 'page' | 'post', Config> => {
+  let found = CONFIGS.get(network);
+  if (!found) CONFIGS.set(network, (found = configsFor(network)));
+  return found;
+};
 
 const rootKind = (at: At): 'home' | 'page' | 'post' => (at.kind === 'post' ? 'post' : at.index === 0 ? 'home' : 'page');
 
@@ -139,15 +155,18 @@ function toPuck(entry: Page | Post | undefined): Data {
 
 const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ ...(data.root.props as Partial<Page & Post>), blocks: (data.content ?? []).map((item) => ({ type: item.type, props: item.props }) as Block) });
 
-function Meter({ model, siteName, network, widgetScript }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string }) {
+function Meter({ model, siteName, network, widgetScript, socialScripts }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string; socialScripts?: SocialScripts }) {
   useAssets();
   useSyncExternalStore(onFeesChange, feesVersion);
-  const split = costSplit(keepOutside(renderSite(model, siteName, siteAssets(), { network, widgetScript })));
+  useSyncExternalStore(onPublishedPollsChange, publishedPolls);
+  const files = costSplit(keepOutside(renderSite(model, siteName, siteAssets(), { network, widgetScript, socialScripts })));
+  const polls = socialReady(network) ? newPolls(model).length : 0;
+  const split = files && { ...files, total: files.total + BigInt(polls) * POLL_CREDITS };
   if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
     <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
       <b>{formatDash(split.total)}</b>
-      <span className="ed-split">{split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
+      <span className="ed-split">{polls > 0 ? `with ${polls === 1 ? 'a new poll' : `${polls} new polls`}` : split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
     </span>
   );
 }
@@ -155,6 +174,7 @@ function Meter({ model, siteName, network, widgetScript }: { model: PageModel; s
 /** Adds a block after the selected one, or at the end: a way to add blocks without dragging. */
 function AddBlock({ full }: { full: boolean }) {
   const getPuck = useGetPuck();
+  const types = offered(useSite().network);
   const add = (type: string): void => {
     const { appState, dispatch, selectedItem, getSelectorForId } = getPuck();
     const content = appState.data.content ?? [];
@@ -179,7 +199,7 @@ function AddBlock({ full }: { full: boolean }) {
       <option value="">{full ? `${MAX_BLOCKS} blocks is the most` : '+ Add a block'}</option>
       {(Object.keys(CATEGORIES) as Category[]).map((category) => (
         <optgroup key={category} label={CATEGORIES[category]}>
-          {BLOCK_TYPES.filter((type) => BLOCKS[type].category === category).map((type) => (
+          {types.filter((type) => BLOCKS[type].category === category).map((type) => (
             <option key={type} value={type}>
               {BLOCKS[type].label}
             </option>
@@ -454,7 +474,7 @@ function Preview({ site, close }: { site: Site; close: () => void }) {
   useAssets();
   const [width, setWidth] = useState<Width>(site.width);
   const start = entryPath(site.model, site.at);
-  const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start), [site.model, site.siteName, start]);
+  const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start, site.network), [site.model, site.siteName, start, site.network]);
   useEffect(() => {
     const escape = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') close();
@@ -486,6 +506,7 @@ interface Controls {
   preview(): void;
   done(): void;
   widgetScript?: string;
+  socialScripts?: SocialScripts;
 }
 
 const ControlsContext = createContext<Controls | undefined>(undefined);
@@ -494,7 +515,7 @@ function Bar() {
   const site = useSite();
   const controls = useContext(ControlsContext);
   if (!controls) throw new Error('the editor is not open');
-  const { actions, setWidth, preview, done, widgetScript } = controls;
+  const { actions, setWidth, preview, done, widgetScript, socialScripts } = controls;
   const history = usePuck((state) => state.history);
   const entry = entryAt(site.model, site.at);
   const name = site.at.kind === 'post' ? (entry as Post | undefined)?.title || 'Untitled post' : (entry as Page | undefined)?.title || (site.at.index === 0 ? 'Home' : 'Page');
@@ -517,7 +538,7 @@ function Bar() {
         <Popover label="Design and site settings" glyph={GLYPHS.design} text="Design" wide>
           {() => <DesignPanel site={site} actions={actions} />}
         </Popover>
-        <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} />
+        <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} socialScripts={socialScripts} />
         <button type="button" className="ed-btn" aria-label="Preview" title="Preview your site" onClick={preview}>
           <Icon d={GLYPHS.eye} size={18} />
           <span className="ed-btn-text">Preview</span>
@@ -599,14 +620,14 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
 
   const site: Site = { model, at, siteName: options.siteName(), network: options.network, width };
   const blocks = entryAt(model, at)?.blocks.length ?? 0;
-  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript };
+  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript, socialScripts: options.socialScripts };
 
   return (
     <SiteContext.Provider value={site}>
       <ControlsContext.Provider value={controls}>
       <Puck
         key={`${at.kind}-${at.index}-${mount}`}
-        config={CONFIGS[rootKind(at)]}
+        config={configs(options.network)[rootKind(at)]}
         data={initial}
         iframe={{ enabled: false }}
         permissions={blocks >= MAX_BLOCKS ? FULL : ROOM}

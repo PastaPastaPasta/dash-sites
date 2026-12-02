@@ -18,6 +18,11 @@ export interface SiteFile {
    * manifest keeps its size, its hash and this list.
    */
   src?: string[];
+  /**
+   * A file of a published npm package that the site names without holding its bytes (`bytes` is
+   * empty): readers fetch it from an npm mirror and check it against these hashes.
+   */
+  npm?: ExternalAsset & { size: number; sha256: string };
 }
 
 export interface SiteBundle {
@@ -121,6 +126,15 @@ export function buildSite(files: SiteFile[], options: BuildOptions = {}): SiteBu
     if (entries[file.path]) throw new PackError(`duplicate path: ${file.path}`);
     const type = file.type ?? contentTypeFor(file.path);
     if (!isValidContentType(type)) throw new PackError(`invalid content type for ${file.path}: ${type}`);
+    if (file.npm) {
+      const { size, sha256, ...asset } = file.npm;
+      if (file.src || options.external?.[file.path]) throw new PackError(`${file.path} is given an npm package and something else: choose one`);
+      if (!isExternalAsset(asset) || !Number.isSafeInteger(size) || size <= 0 || !/^[0-9a-f]{64}$/.test(sha256) || file.bytes.length !== 0) throw new PackError(`bad npm file for ${file.path}: give an npm package, an exact version, a path, its size and its hashes`);
+      bytes += size;
+      if (bytes > limits.maxSiteBytes) throw new PackError(`site is larger than ${limits.maxSiteBytes} bytes`);
+      entries[file.path] = { type, size, sha256, parts: [], ext: asset };
+      continue;
+    }
     if (file.src) {
       if (options.external?.[file.path]) throw new PackError(`${file.path} is given both places and an npm package: choose one`);
       if (file.src.length === 0 || file.src.length > MAX_PLACES) throw new PackError(`${file.path} needs between 1 and ${MAX_PLACES} places`);

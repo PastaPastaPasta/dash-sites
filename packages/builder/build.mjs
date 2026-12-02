@@ -19,6 +19,40 @@ mkdirSync(join(app, 'assets'), { recursive: true });
 const widgets = await build({ entryPoints: [join(root, 'src', 'widgets', 'index.ts')], bundle: true, format: 'iife', target: 'es2020', minify: true, legalComments: 'none', write: false, logLevel: 'warning' });
 const widgetScript = widgets.outputFiles[0].text;
 
+// Comments, polls and signing in: drawn by one script, read by another that brings in the SDK,
+// which a site names by hash (`@dash-sites/core/widgets`) and keeps at WIDGET_PATHS.sdk.
+const SDK_PATH = '/dash-evo-sdk.js';
+const socialBuild = (entry, plugins = []) =>
+  build({
+    entryPoints: [join(root, 'src', 'widgets', entry)],
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    minify: true,
+    legalComments: 'none',
+    write: false,
+    logLevel: 'warning',
+    define: { __NETWORK__: JSON.stringify(network), __ONLY_NETWORK__: JSON.stringify(network) },
+    plugins,
+  }).then((output) => output.outputFiles[0].text);
+const sdkFromSite = {
+  name: 'sdk-from-site',
+  setup(build) {
+    build.onResolve({ filter: /^@dashevo\/evo-sdk$/ }, () => ({ path: SDK_PATH, external: true }));
+  },
+};
+const socialScript = await socialBuild('social.ts');
+const readScript = await socialBuild('read.ts', [sdkFromSite]);
+// The same three scripts as files, for an uploaded site to carry and for the end-to-end tests.
+const widgetsOut = join(root, 'dist-widgets');
+rmSync(widgetsOut, { recursive: true, force: true });
+mkdirSync(widgetsOut, { recursive: true });
+writeFileSync(join(widgetsOut, 'dash-widgets.js'), widgetScript);
+writeFileSync(join(widgetsOut, 'dash-social.js'), socialScript);
+writeFileSync(join(widgetsOut, 'dash-social-read.js'), readScript);
+if (/@dashevo\/evo-sdk|evo-sdk\.module/.test(socialScript)) throw new Error('builder: the widget script that draws must not bring in the SDK');
+if (!readScript.includes(`from"${SDK_PATH}"`)) throw new Error(`builder: the widget reader no longer imports the SDK from ${SDK_PATH}`);
+
 const result = await build({
   entryPoints: { app: join(root, 'src', 'main.ts') },
   entryNames: '[name]-[hash]',
@@ -41,6 +75,8 @@ const result = await build({
     __ONLY_NETWORK__: JSON.stringify(network),
     __REMEMBER_WALLET__: JSON.stringify(!site),
     __WIDGETS_JS__: JSON.stringify(widgetScript),
+    __SOCIAL_JS__: JSON.stringify(socialScript),
+    __SOCIAL_READ_JS__: JSON.stringify(readScript),
   },
   logLevel: 'warning',
 });
@@ -109,4 +145,4 @@ if (site) {
   writeFileSync(join(out, '.nojekyll'), '');
   if (process.env.BUILDER_CNAME) writeFileSync(join(out, 'CNAME'), `${process.env.BUILDER_CNAME}\n`);
 }
-console.log(out);
+console.log(out, { 'dash-widgets.js': widgetScript.length, 'dash-social.js': socialScript.length, 'dash-social-read.js': readScript.length });

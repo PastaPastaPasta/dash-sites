@@ -7,6 +7,8 @@ import { escapeText, h, toHtml, type Element } from './markup.js';
 import { browserUrl } from './media.js';
 import { BLOCK_TYPES, imagePaths, isSiteImage, PAGE_MODEL_PATH, postPath, serializePageModel, sortedPosts, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from './model.js';
 import { themeCss, type Theme } from './theme.js';
+import { SOCIAL_BLOCKS, socialReady, usesSocial } from './social.js';
+import { WIDGET_PATHS, WIDGET_SDK } from '@dash-sites/core/widgets';
 
 /** The script that brings the Dash blocks of a page to life. A site that uses none does not carry it. */
 export const WIDGET_SCRIPT_PATH = '/dash-widgets.js';
@@ -15,7 +17,19 @@ export interface RenderOptions {
   network?: DashNetwork;
   /** The widget script, added to a site only when one of its blocks needs it. */
   widgetScript?: string;
+  /** The parts of the widget script that comments, polls and signing in load when a page has them. */
+  socialScripts?: SocialScripts;
 }
+
+export interface SocialScripts {
+  /** What the widgets look like and do, loaded when the page has one. */
+  social: string;
+  /** The proved reads, loaded with the SDK when a widget comes into view. */
+  read: string;
+}
+
+/** Whether a block on a page of a site for `network` needs the widget script. */
+const needsScript = (block: Block, network: DashNetwork): boolean => SCRIPTED.has(block.type) && (!SOCIAL_BLOCKS.has(block.type) || socialReady(network));
 
 const ALWAYS = new Set(['html', 'body', 'main']);
 
@@ -289,7 +303,10 @@ export function renderSite(model: PageModel, siteName: string, assets: readonly 
   const drawn = routes.map((route) => drawRoute(tidy, route, siteName, context));
   const missing = notFound(tidy, siteName, context);
   const types = usedTypes(tidy);
-  const scripted = options.widgetScript !== undefined && types.some((type) => SCRIPTED.has(type));
+  const network = context.network;
+  const scriptedPage = (blocks: Block[]): boolean => options.widgetScript !== undefined && blocks.some((block) => needsScript(block, network));
+  const scripted = [...tidy.pages, ...tidy.posts].some((entry) => scriptedPage(entry.blocks));
+  const social = scripted && options.socialScripts !== undefined && socialReady(network) && usesSocial(tidy);
   const files: SiteFile[] = [];
   let style: { inline: string } | { href: string } | undefined;
   if (routes.length > 1) {
@@ -302,21 +319,32 @@ export function renderSite(model: PageModel, siteName: string, assets: readonly 
   const icon = tidy.site.logo ? context.src(tidy.site.logo) : undefined;
   const page = (one: Drawn, script: boolean): Uint8Array => utf8.encode(documentHtml(one, style ?? { inline: pageStylesheet(styleOf(tidy), types, one.body) }, script, icon));
   return [
-    ...routes.map((route, index) => ({ path: route.file, bytes: page(drawn[index] as Drawn, scripted && route.entry.blocks.some((block) => SCRIPTED.has(block.type))) })),
+    ...routes.map((route, index) => ({ path: route.file, bytes: page(drawn[index] as Drawn, scriptedPage(route.entry.blocks)) })),
     { path: '/404.html', bytes: page(missing, false) },
     ...files,
     { path: PAGE_MODEL_PATH, bytes: utf8.encode(serializePageModel(tidy)) },
     ...(scripted ? [{ path: WIDGET_SCRIPT_PATH, bytes: utf8.encode(options.widgetScript as string), type: 'text/javascript; charset=utf-8' }] : []),
+    ...(social ? socialFiles(options.socialScripts as SocialScripts) : []),
     ...images.map((image) => ({ path: image.path, bytes: image.bytes, type: image.type })),
   ];
 }
 
+/** The SDK, named by hash and fetched from npm mirrors, and the two parts of the script that use it. */
+function socialFiles(scripts: SocialScripts): SiteFile[] {
+  const type = 'text/javascript; charset=utf-8';
+  return [
+    { path: WIDGET_PATHS.social, bytes: utf8.encode(scripts.social), type },
+    { path: WIDGET_PATHS.read, bytes: utf8.encode(scripts.read), type },
+    { path: WIDGET_PATHS.sdk, bytes: new Uint8Array(0), type, npm: WIDGET_SDK },
+  ];
+}
+
 /** The home page alone, as one document. `src` maps image references to the addresses to show them from. */
-export function renderHomePage(model: PageModel, siteName: string, src?: (ref: string) => string | undefined): string {
+export function renderHomePage(model: PageModel, siteName: string, src?: (ref: string) => string | undefined, network: DashNetwork = 'mainnet'): string {
   const tidy = tidyPageModel(model);
   const route = siteRoutes(tidy)[0];
   if (!route) return '';
-  const context = { src: src ?? publishedSrc(new Set(imagePaths(tidy))), site: siteView(tidy), network: 'mainnet' as const };
+  const context = { src: src ?? publishedSrc(new Set(imagePaths(tidy))), site: siteView(tidy), network };
   const page = drawRoute(tidy, route, siteName, context);
   return documentHtml(page, { inline: pageStylesheet(styleOf(tidy), usedTypes(tidy), page.body) }, false);
 }
@@ -334,11 +362,11 @@ const anchorOf = (path: string): string => `p${path.replace(/[^a-z0-9]+/g, '-').
  * page of the site shows that section. It is what the builder previews, where scripts do not run.
  * `start` is the address of the page to open on.
  */
-export function renderPreview(model: PageModel, siteName: string, src: (ref: string) => string | undefined, start = '/'): string {
+export function renderPreview(model: PageModel, siteName: string, src: (ref: string) => string | undefined, start = '/', network: DashNetwork = 'mainnet'): string {
   const tidy = tidyPageModel(model);
   const routes = siteRoutes(tidy);
   if (routes.length === 0) return '';
-  const context = { src: (ref: string) => (isSiteImage(ref) ? src(ref) : browserUrl(ref)), site: siteView(tidy), network: 'mainnet' as const, still: true };
+  const context = { src: (ref: string) => (isSiteImage(ref) ? src(ref) : browserUrl(ref)), site: siteView(tidy), network, still: true };
   // `/a-b` and `/a/b` would both be `p-a-b`: the later one takes a number.
   const known = new Map<string, string>();
   const taken = new Set<string>();

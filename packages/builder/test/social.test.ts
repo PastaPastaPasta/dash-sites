@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import { buildSite } from '@dash-sites/core';
+import { pollSlug, WIDGET_PATHS, WIDGET_SDK } from '@dash-sites/core/widgets';
+import { toHtml } from '../src/page/markup.js';
+import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
+import { renderPreview, renderSite } from '../src/page/render.js';
+import { newPolls, pollOfBlock, setPublishedPolls, sitePolls } from '../src/page/social.js';
+import { TEMPLATES } from '../src/page/templates.js';
+import { closing, commentsParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
+
+const site = (blocks: Block[], posts: PageModel['posts'] = []): PageModel => tidyPageModel({ theme: 'auto', pages: [newPage('/', '', blocks)], posts });
+const scripts = { social: 'export{}', read: 'export{}' };
+const text = (files: ReturnType<typeof renderSite>, path: string): string => new TextDecoder().decode(files.find((file) => file.path === path)?.bytes);
+const poll = newBlock('poll', { question: 'Tea or coffee?', options: [{ label: 'Tea' }, { label: 'Coffee' }, { label: '' }] });
+
+describe('comment, poll and sign-in blocks', () => {
+  it('publish their tags, the scripts and the SDK by hash on a network that has them', () => {
+    const files = renderSite(site([newBlock('comments', { title: 'Comments' }), poll, newBlock('signin', { label: 'Sign in with Dash' })]), 'alice.dash', [], { network: 'testnet', widgetScript: 'x', socialScripts: scripts });
+    const page = text(files, '/index.html');
+    expect(page).toContain('<dash-comments class="b dw" v="1" net="testnet" order="newest" size="10">');
+    expect(page).toContain(`<dash-poll class="b dw dw-poll" v="1" net="testnet" slug="${pollSlug('Tea or coffee?', ['Tea', 'Coffee'])}">`);
+    expect(page).toContain('<dash-login class="b dw-login" v="1" net="testnet">');
+    expect(page).toContain('<script src="/dash-widgets.js" defer></script>');
+    expect(page).toMatch(/<textarea[^>]* disabled=""/);
+    expect(page).toContain('Reading comments from Dash Platform');
+    const paths = files.map((file) => file.path);
+    expect(paths).toEqual(expect.arrayContaining(['/dash-widgets.js', WIDGET_PATHS.social, WIDGET_PATHS.read, WIDGET_PATHS.sdk]));
+    const sdk = files.find((file) => file.path === WIDGET_PATHS.sdk);
+    expect(sdk?.npm).toEqual(WIDGET_SDK);
+    const bundle = buildSite(files);
+    expect(bundle.manifest.v).toBe(2);
+    expect(bundle.manifest.files[WIDGET_PATHS.sdk]?.ext?.npm).toBe('@dashevo/evo-sdk');
+    expect(bundle.stats.storedBytes).toBeLessThan(20_000);
+  });
+
+  it('take the thread name the author set', () => {
+    const page = text(renderSite(site([newBlock('comments', { title: '', order: 'oldest', count: '5', thread: 'guestbook' })]), 'a.dash', [], { network: 'testnet', widgetScript: 'x', socialScripts: scripts }), '/index.html');
+    expect(page).toContain('<dash-comments class="b dw" v="1" net="testnet" order="oldest" size="5" thread="guestbook">');
+  });
+
+  it('leave nothing on a page of a network without them, and the site still publishes', () => {
+    const model = site([newBlock('heading', { text: 'Hi' }), newBlock('comments', { title: 'Comments' }), poll, newBlock('signin')]);
+    const files = renderSite(model, 'alice.dash', [], { network: 'mainnet', widgetScript: 'x', socialScripts: scripts });
+    const page = text(files, '/index.html');
+    expect(page).not.toMatch(/dash-comments|dash-poll|dash-login|<script/);
+    expect(files.map((file) => file.path)).not.toEqual(expect.arrayContaining([WIDGET_PATHS.sdk]));
+    expect(files.map((file) => file.path)).not.toContain('/dash-widgets.js');
+    expect(readPageModel(JSON.parse(text(files, '/dash-site.json')))).toEqual(model);
+    expect(() => buildSite(files)).not.toThrow();
+    expect(renderPreview(model, 'alice.dash', () => undefined, '/', 'mainnet')).toContain('Comments need Dash Platform');
+  });
+
+  it('keep a page with only live network numbers as small as before', () => {
+    const files = renderSite(site([newBlock('chain', { title: 'Now' })]), 'alice.dash', [], { network: 'testnet', widgetScript: 'x', socialScripts: scripts });
+    expect(files.map((file) => file.path).sort()).toEqual(['/404.html', '/dash-site.json', '/dash-widgets.js', '/index.html']);
+  });
+
+  it('look as they will in the editor and the preview, with invented comments and votes', () => {
+    const html = renderPreview(site([newBlock('comments', { title: 'Comments' }), poll]), 'alice.dash', () => undefined, '/', 'testnet');
+    expect(html).toContain('Mirela.dash');
+    expect(html).toContain('kofi-builds.dash');
+    expect(html).toMatch(/--w:\d+%/);
+    expect(html).not.toContain('disabled=""><');
+  });
+});
+
+describe('polls in the builder', () => {
+  it('take their slug from the question, the options and the last day', () => {
+    expect(pollOfBlock(poll.props as never)).toEqual({ slug: pollSlug('Tea or coffee?', ['Tea', 'Coffee']), question: 'Tea or coffee?', options: ['Tea', 'Coffee'] });
+    const closes = newBlock('poll', { question: 'Q', options: [{ label: 'A' }, { label: 'B' }], closes: '2026-12-31' });
+    expect(pollOfBlock(closes.props as never)?.closesAt).toBe(Date.UTC(2027, 0, 1));
+    expect(pollOfBlock(newBlock('poll', { question: 'Q', options: [{ label: 'A' }] }).props as never)).toBeUndefined();
+    expect(pollOfBlock(newBlock('poll', { question: 'Q', options: [{ label: 'A' }, { label: 'A' }] }).props as never)).toBeUndefined();
+    expect(pollOfBlock(newBlock('poll', { question: ' ', options: [{ label: 'A' }, { label: 'B' }] }).props as never)).toBeUndefined();
+  });
+
+  it('open at publish only where the site does not have them yet', () => {
+    const model = site([poll, poll, newBlock('poll', { question: 'Again?', options: [{ label: 'Yes' }, { label: 'No' }] })], [newPost('p', 'P', [poll])]);
+    expect(sitePolls(model)).toHaveLength(2);
+    setPublishedPolls([pollSlug('Tea or coffee?', ['Tea', 'Coffee'])]);
+    expect(newPolls(model).map((spec) => spec.question)).toEqual(['Again?']);
+    setPublishedPolls([]);
+  });
+});
+
+describe('the widget views', () => {
+  const now = Date.UTC(2026, 11, 2, 12);
+  const comment = (id: string, more: Partial<CommentItem> = {}): CommentItem => ({ id, name: `${id}.dash`, authorId: `author-${id}`, text: `Text ${id}`, createdAt: now - 60_000, ...more });
+  const state = (more: Partial<CommentsState>): CommentsState => ({ title: 'Comments', status: 'ready', comments: [], more: false, newer: 0, now, mode: 'live', ...more });
+
+  it('put each reply under the comment it answers, oldest first, and flag one whose parent is not shown', () => {
+    const order = threadOrder([comment('a'), comment('b', { replyTo: 'a', createdAt: now - 1000 }), comment('c', { replyTo: 'a', createdAt: now - 5000 }), comment('d', { replyTo: 'gone' })]);
+    expect(order.map((entry) => `${entry.comment.id}${entry.depth}${entry.orphan ? '!' : ''}`)).toEqual(['a0', 'c1', 'b1', 'd0!']);
+  });
+
+  it('show Platform text as text, in isolated runs', () => {
+    const html = toHtml(commentsParts(state({ comments: [comment('x', { text: '<img src=x onerror=alert(1)>\u202Eevil', name: '<b>Eve</b>.dash' })] })));
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('<p class="dw-t" dir="auto">');
+    expect(html).toContain('<b class="dw-who" dir="auto">&lt;b&gt;Eve&lt;/b&gt;.dash</b>');
+  });
+
+  it('offer each viewer only what they may do', () => {
+    const mine = comment('m', { authorId: 'me' });
+    const theirs = comment('t');
+    const visitor = toHtml(commentsParts(state({ comments: [mine, theirs], viewer: { name: 'Me.dash', identityId: 'me' } })));
+    expect(visitor.match(/data-act="delete"/g)).toHaveLength(1);
+    expect(visitor).not.toContain('data-act="hide"');
+    const owner = toHtml(commentsParts(state({ comments: [mine, theirs, comment('h', { hidden: { by: 'author', hideId: 'H' } })], viewer: { name: 'Me.dash', identityId: 'me' }, owner: true })));
+    expect(owner).toContain('data-act="hide" data-id="t"');
+    expect(owner).toContain('data-act="mute" data-id="author-t"');
+    expect(owner).toContain('data-act="unhide" data-id="H">Unmute author');
+    expect(owner).toContain('author muted: visitors do not see this');
+  });
+
+  it('say how things stand: loading, empty, failed, newer, more', () => {
+    expect(toHtml(commentsParts(state({ status: 'loading' })))).toContain('aria-busy="true"');
+    expect(toHtml(commentsParts(state({})))).toContain('No comments yet');
+    expect(toHtml(commentsParts(state({ status: 'failed' })))).toContain('data-act="retry"');
+    expect(toHtml(commentsParts(state({ newer: 2, comments: [comment('a')] })))).toContain('2 comments need a newer version');
+    expect(toHtml(commentsParts(state({ count: 1, more: true, comments: [comment('a')] })))).toMatch(/1 comment<.*Show more comments/s);
+  });
+
+  it('draw a poll with its tally, the viewer\'s vote and the sentiment note', () => {
+    const base = { status: 'ready' as const, question: 'Tea?', options: ['Yes', 'No'], counts: [3, 1], now, mode: 'live' as const };
+    const open = toHtml(pollParts(base));
+    expect(open).toContain('data-act="vote" data-id="0"');
+    expect(open).toContain('style="--w:75%"');
+    expect(open).toContain('4 votes · Open, with no closing date');
+    expect(open).toContain('One vote per Dash name');
+    const voted = toHtml(pollParts({ ...base, mine: 1 }));
+    expect(voted).not.toContain('data-act="vote"');
+    expect(voted).toContain('your vote');
+    const closed = toHtml(pollParts({ ...base, closesAt: now - 1 }));
+    expect(closed).not.toContain('data-act="vote"');
+    expect(closed).toContain('Closed on Dec 2, 2026');
+    expect(toHtml(pollParts({ ...base, status: 'missing', counts: undefined }))).toContain('opens when its site is published');
+  });
+
+  it('show the sign-in button or the name', () => {
+    expect(toHtml(loginParts({ label: 'Sign in', mode: 'live' }))).toContain('data-act="signin"');
+    expect(toHtml(loginParts({ label: 'Sign in', mode: 'live', viewer: { name: 'Alice.dash', identityId: 'x' } }))).toContain('Signed in as <b class="dw-who" dir="auto">Alice.dash</b>');
+  });
+
+  it('give times in words', () => {
+    expect(when(now - 10_000, now)).toBe('just now');
+    expect(when(now - 5 * 60_000, now)).toBe('5 min ago');
+    expect(when(now - 3 * 3600_000, now)).toBe('3 h ago');
+    expect(when(now - 30 * 3600_000, now)).toBe('yesterday');
+    expect(when(now - 4 * 86_400_000, now)).toBe('4 days ago');
+    expect(when(Date.UTC(2026, 2, 4), now)).toBe('Mar 4, 2026');
+    expect(closing(now + 3 * 86_400_000, now, false)).toBe('Closes in 3 days');
+    expect(closing(now + 90 * 60_000, now, false)).toBe('Closes in 2 hours');
+    expect(closing(now + 30_000, now, false)).toBe('Closes in 1 minute');
+    expect(closing(Date.UTC(2027, 0, 1), now, true)).toBe('Closed on Dec 31, 2026');
+  });
+});
+
+describe('templates', () => {
+  it('carry comments and a poll only on a network that has them', () => {
+    const blog = TEMPLATES.find((template) => template.id === 'blog')!;
+    const community = TEMPLATES.find((template) => template.id === 'community')!;
+    const types = (model: PageModel) => [...model.pages, ...model.posts].flatMap((entry) => entry.blocks.map((block) => block.type));
+    expect(types(blog.build('testnet')).filter((type) => type === 'comments')).toHaveLength(3);
+    expect(types(community.build('testnet'))).toEqual(expect.arrayContaining(['poll', 'signin']));
+    for (const template of TEMPLATES) expect(types(template.build('mainnet'))).not.toEqual(expect.arrayContaining(['comments']));
+    expect(types(community.build('mainnet'))).not.toContain('poll');
+    expect(serializePageModel(blog.build())).toBe(serializePageModel(blog.build('mainnet')));
+  });
+});

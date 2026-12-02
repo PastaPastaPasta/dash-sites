@@ -18,3 +18,4 @@ dist-types/
 bundle/
 packages/builder/dist-site/
 .wrangler/
+packages/builder/dist-widgets/

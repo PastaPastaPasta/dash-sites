@@ -123,7 +123,11 @@ describe('page model', () => {
     const v2 = fixture('page-model-v2');
     const read = readPageModel(v2);
     expect(serializePageModel(read)).toBe(JSON.stringify(v2));
-    expect(new Set([...read.pages, ...read.posts].flatMap((entry) => entry.blocks.map((block) => block.type)))).toEqual(new Set(BLOCK_TYPES));
+    const dash = fixture('page-model-v2-dash');
+    const widgets = readPageModel(dash);
+    expect(serializePageModel(widgets)).toBe(JSON.stringify(dash));
+    const types = (model: PageModel) => [...model.pages, ...model.posts].flatMap((entry) => entry.blocks.map((block) => block.type));
+    expect(new Set([...types(read), ...types(widgets)])).toEqual(new Set(BLOCK_TYPES));
     expect(renderSite(read, 'alice.dash', [])).toHaveLength(8);
   });
 

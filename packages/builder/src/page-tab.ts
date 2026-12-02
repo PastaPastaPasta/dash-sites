@@ -6,15 +6,20 @@ import { keepOutside, onOutsideChange, outsidePlaces, rememberOutside } from './
 import { costSplit, currentFees, onFeesChange, pendingCostText, platformPrice, sizeText, type CostSplit } from './page/cost.js';
 import { loadPageDraft, savePageDraft } from './page/draft.js';
 import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
-import { describeSite, renderPreview, renderSite } from './page/render.js';
+import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
+import { newPolls, onPublishedPollsChange, POLL_CREDITS, socialReady } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
 
 /** The script a site with a live Dash block carries, bundled into the builder when it is built. */
 declare const __WIDGETS_JS__: string | undefined;
+declare const __SOCIAL_JS__: string | undefined;
+declare const __SOCIAL_READ_JS__: string | undefined;
 const WIDGET_SCRIPT = typeof __WIDGETS_JS__ === 'string' ? __WIDGETS_JS__ : undefined;
+/** The parts of the widget script for comments, polls and signing in, bundled for this builder's network. */
+export const SOCIAL_SCRIPTS: SocialScripts | undefined = typeof __SOCIAL_JS__ === 'string' && typeof __SOCIAL_READ_JS__ === 'string' ? { social: __SOCIAL_JS__, read: __SOCIAL_READ_JS__ } : undefined;
 
 export interface PageTabOptions {
   network: Network;
@@ -41,7 +46,7 @@ let editing = false;
 
 /** The files of the site being built, or none while it is empty. */
 export function pageFiles(siteName: string): SiteFile[] {
-  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets(), { network: options.network, widgetScript: WIDGET_SCRIPT });
+  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets(), { network: options.network, widgetScript: WIDGET_SCRIPT, socialScripts: SOCIAL_SCRIPTS });
 }
 
 const assetUrl = (path: string): string | undefined => {
@@ -51,14 +56,16 @@ const assetUrl = (path: string): string | undefined => {
 
 /** The site being built as one document for the builder's preview, where scripts do not run; nothing while it is empty. */
 export function pagePreview(siteName: string): string | undefined {
-  return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl);
+  return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl, '/', options.network);
 }
 
 function costText(split: CostSplit | undefined): string {
   if (!split) return '';
   const images = split.imageCount === 0 ? '' : ` Of that, ${split.imageCount === 1 ? 'one picture' : `${split.imageCount} pictures`} (${sizeText(split.imageBytes)}) ${split.imageCount === 1 ? 'is' : 'are'} about ${formatDash(split.images)}.`;
   const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One picture is kept outside Platform and costs' : `${split.outsideCount} pictures are kept outside Platform and cost`} nothing to store on it.`;
-  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}`;
+  const polls = socialReady(options.network) ? newPolls(model).length : 0;
+  const opened = polls === 0 ? '' : ` Opening ${polls === 1 ? 'its new poll' : `its ${polls} new polls`} adds about ${formatDash(BigInt(polls) * POLL_CREDITS)}.`;
+  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${opened}`;
 }
 
 const DRAFT_NOTES = {
@@ -141,6 +148,7 @@ async function openEditor(button: HTMLButtonElement): Promise<void> {
       model,
       network: options.network,
       widgetScript: WIDGET_SCRIPT,
+      socialScripts: SOCIAL_SCRIPTS,
       siteName: options.siteName,
       onChange: setPageModel,
       onClose: () => {
@@ -159,7 +167,7 @@ async function openEditor(button: HTMLButtonElement): Promise<void> {
 
 function useTemplate(template: Template): void {
   setSiteAssets([]);
-  setPageModel(template.build());
+  setPageModel(template.build(options.network));
   void openEditor($<HTMLButtonElement>('edit-page'));
 }
 
@@ -218,7 +226,8 @@ export function mountPageTab(given: PageTabOptions): void {
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
-  mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, use: useTemplate });
+  onPublishedPollsChange(render);
+  mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, network: options.network, use: useTemplate });
   render();
   for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));
   $('clear-page').addEventListener('click', () => {
