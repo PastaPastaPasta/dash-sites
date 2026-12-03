@@ -232,7 +232,7 @@ function readProps(schema: Record<string, Field>, value: unknown, where: string,
 function readBlock(value: unknown, where: string, version: number): Block {
   if (!isRecord(value)) throw new PageModelError(where, 'not a block');
   onlyKeys(value, ['type', 'props'], where);
-  if (!isBlockType(value.type) || (version === 2 && V3_BLOCKS.has(value.type))) throw new PageModelError(where, `unknown block type ${JSON.stringify(value.type)}`);
+  if (!isBlockType(value.type) || (version < 3 && V3_BLOCKS.has(value.type))) throw new PageModelError(where, `unknown block type ${JSON.stringify(value.type)}`);
   return { type: value.type, props: readProps(SCHEMAS[value.type], value.props, `${where}.props`) } as Block;
 }
 

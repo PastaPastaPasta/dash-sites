@@ -129,6 +129,12 @@ describe('page model', () => {
     expect(widgets.site).toMatchObject({ comments: 'approve', moderators: [{ name: 'Mirela' }, { name: 'kofi-builds' }], invited: [{ name: 'Jun' }] });
     expect(() => readPageModel({ ...v3, v: 2 })).toThrow(/unknown field "comments"|unknown block type "signin"/);
     expect(() => readPageModel({ ...v3, v: 2, site: { title: 'x' } })).toThrow(/unknown block type "signin"/);
+    for (const type of ['comments', 'poll', 'signin']) {
+      const block = (v3.pages as Array<{ blocks: Array<{ type: string }> }>).flatMap((page) => page.blocks).find((entry) => entry.type === type);
+      expect(block, type).toBeDefined();
+      expect(() => readPageModel({ v: 2, theme: 'paper', pages: [{ path: '/', blocks: [block] }] }), `${type} in version 2`).toThrow(`unknown block type "${type}"`);
+      expect(() => readPageModel({ v: 1, theme: 'paper', pages: { '/': [block] } }), `${type} in version 1`).toThrow(`unknown block type "${type}"`);
+    }
     const types = (model: PageModel) => [...model.pages, ...model.posts].flatMap((entry) => entry.blocks.map((block) => block.type));
     expect(new Set([...types(read), ...types(widgets)])).toEqual(new Set(BLOCK_TYPES));
     expect(renderSite(read, 'alice.dash', [])).toHaveLength(8);
