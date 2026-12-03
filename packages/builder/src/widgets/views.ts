@@ -341,7 +341,7 @@ export function dialogParts(state: DialogState): Kid[] {
             state.error ? h('p', { class: 'dw-bad', role: 'alert' }, state.error) : null,
           ),
         ),
-        h('p', { class: 'dw-note' }, 'Proposed: a limit of 0.01 DASH and 30 days. Your wallet shows both, and you can change them there. The key works on this site only; sign out here to delete it from this browser.'),
+        h('p', { class: 'dw-note' }, 'Proposed: a limit of 0.01 DASH and 30 days. Your wallet shows both, and you can change them there. This site keeps the key in this browser, and the key can comment and vote on any Dash Site, so sign in only on a site you trust. Sign out here to delete it.'),
         h('div', { class: 'dw-acts' }, close()),
       ];
     case 'answered':
