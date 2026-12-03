@@ -324,21 +324,26 @@ function confirm(title: string, verb: string, facts: Review['facts'], cost: stri
     event.preventDefault();
   };
   rest();
-  const watched: Array<[EventTarget, string, () => void]> = [
-    [document, 'visibilitychange', rest],
-    [window, 'blur', rest],
-    [window, 'focus', rest],
-    [document, 'pointerdown', press],
-    [document, 'keydown', press],
-    [document, 'pointerup', release],
-    [document, 'pointercancel', release],
-    [document, 'keyup', release],
+  // The window's own blur and focus only: capturing them would also catch every element's.
+  const tab: Array<[EventTarget, string]> = [
+    [document, 'visibilitychange'],
+    [window, 'blur'],
+    [window, 'focus'],
   ];
-  for (const [target, type, listener] of watched) target.addEventListener(type, listener, true);
+  const input: Array<[string, () => void]> = [
+    ['pointerdown', press],
+    ['keydown', press],
+    ['pointerup', release],
+    ['pointercancel', release],
+    ['keyup', release],
+  ];
+  for (const [target, type] of tab) target.addEventListener(type, rest);
+  for (const [type, listener] of input) document.addEventListener(type, listener, true);
   yes.addEventListener('click', guard, true);
   return choice(yes, $('review-no')).finally(() => {
     clearTimeout(timer);
-    for (const [target, type, listener] of watched) target.removeEventListener(type, listener, true);
+    for (const [target, type] of tab) target.removeEventListener(type, rest);
+    for (const [type, listener] of input) document.removeEventListener(type, listener, true);
     yes.removeEventListener('click', guard, true);
   });
 }
