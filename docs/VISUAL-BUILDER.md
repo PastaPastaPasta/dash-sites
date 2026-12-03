@@ -7,8 +7,9 @@ blocks need no contract and are live: a payment request, and network numbers
 read from Platform nodes. Milestone 1 (the block editor, §5.1) and files kept
 outside Platform ([BULK-STORAGE.md](BULK-STORAGE.md)) were built before.
 Comments, polls and signing in (§5.2 to §5.5, milestones 2 and 3) are built
-and run end to end **on testnet**: three blocks, the script that shows them,
-and the write site `widgets-test-2612.dash` ([SOCIAL.md](SOCIAL.md) §9).
+and run end to end **on testnet**, on version 2 of their design (2026-12-03):
+a read-only contract, moderation set by each site, and no write site: each
+site signs its visitors' writes in the page ([SOCIAL.md](SOCIAL.md) §9).
 Mainnet (milestone 4) waits for the decisions in SOCIAL.md §8. The open calls
 are listed in [§8](#8-decisions-wanted).
 
@@ -37,8 +38,8 @@ username, polls with one vote per username.
    (`<dash-comments>`, `<dash-poll>`). The builder inserts it from a block;
    an uploaded or hand-written site adds the same tag by hand.
 4. **Keep all widget code on Dash Platform, and leave the shell alone.** The
-   part that shows comments is a small script stored in the site. The part
-   that signs in and writes is a Dash Site of its own, opened in a tab.
+   scripts that show comments, sign in and write are stored in the site
+   itself.
 5. **One new data contract for widget data**, separate from the `dash-sites`
    contract, in which Dash Platform itself checks who may write what.
 6. **Start small.** Milestone 1 is the editor with eight blocks on the
@@ -207,11 +208,11 @@ is, so that a later builder can change the format without guessing.
 
 | What | Where its version is | Rule |
 | --- | --- | --- |
-| Page model | `v` in `/dash-site.json` (2 today) | Any change to the model's shape raises `v`. A builder opens every version up to its own and saves in its own. A page from a newer builder is refused with a message to reload, never half-read. A draft from a newer builder is left in the browser as it is, and nothing is saved over it |
+| Page model | `v` in `/dash-site.json` (3 today, written as 2 when the site uses nothing of 3) | Any change to the model's shape raises `v`. A builder opens every version up to its own and saves the lowest that holds the site. A page from a newer builder is refused with a message to reload, never half-read. A draft from a newer builder is left in the browser as it is, and nothing is saved over it |
 | Draft images and remembered places | None: `dash-sites.page-images` and `dash-sites.outside` in the browser | Both are caches of what the page and the published site already say. An entry a builder cannot read is skipped, and nothing is lost that publishing or reopening does not bring back |
 | Published HTML | None of its own | It is an output of the model. Republishing from a newer builder rewrites it; until then it stays exactly as published |
 | Manifest | `v` (1; 2 with brotli or npm files; 3 when a file is kept outside Platform) | A writer uses the lowest version that holds the site. Version 3 readers ignore what they do not know ([BULK-STORAGE.md](BULK-STORAGE.md)). Only a change older readers must not ignore raises it |
-| Widgets (§5.2; `<dash-chain v="1">` is written today, §10) | A `v` attribute on each tag, and the version in the write page's address and messages | A site keeps the widget script it was published with. The script leaves alone a tag whose version it does not know. The write site answers every version it ever shipped |
+| Widgets (§5.2; written today, §10) | A `v` attribute on each tag | A site keeps the widget scripts it was published with. A script leaves alone a tag whose version it does not know |
 | Records on Platform | The data contract | Read through `@dash-sites/core`'s resolver only, so the builder follows a contract change without changes of its own |
 
 ### 5.2 Widgets
@@ -234,86 +235,61 @@ different things.
   it when a page has a widget; an uploaded site includes the same file.
 - It reads comments and tallies from Dash Platform with proofs and shows
   them as plain text. It starts when the widget scrolls into view.
-- It holds no key, so it needs no protection from the site around it. A site
-  can show whatever it likes on its own page anyway.
 - It follows the visitor's light or dark setting, unless the site's author
-  set a theme, which it then uses. The write page below follows the system
-  setting too.
+  set a theme, which it then uses. The sign-in and confirm dialog follows
+  them too.
 - This works on today's shell. Its worker leaves requests to other hosts
   alone, and the showcase site at `p2p.dash` already does proved reads from
   inside its page.
 - A site keeps the version it was published with until its owner republishes.
 
-**Writing** (signing in, posting, voting, hiding) is a Dash Site of its own:
+**Writing** (signing in, posting, voting, moderating) happens in the page
+too, since 2026-12-03 ([SOCIAL.md](SOCIAL.md) §9.3):
 
-- It is published under a DPNS name we register (working name
-  `widgets.dash`). Its code is on Platform, committed by that name's record,
-  and loaded and checked by the shell like any other site.
-- Pressing "Comment" or a poll option opens it in its own tab, at
-  `<widget name>.<the domain the site is on>`. The script works that address
-  out from its own, so it holds on `dash.site`, on anyone else's copy of the
-  shell and through the extension.
-- The visitor's key is kept under that name's address, which no other site
-  can read. One sign-in covers every site.
-- The tab says which site and thread it is about to write to, writes, tells
-  the page that opened it, and closes. The page then reads the thread again.
-- The script takes the widget name as a setting, so an owner who would
-  rather trust their own copy can publish one under their own name.
+- The site asks the visitor's wallet for a key of its own, bound to the
+  social contract, with a small limit and a short life (proposed 0.01 DASH
+  and 30 days), and keeps it in its own storage. Each site is its own origin
+  under the shell, so no other site can read it.
+- A dialog over the page shows the code, then whose wallet answered, then,
+  for each write, what will be written and what it costs, and refuses before
+  paying what cannot succeed. Nothing the project runs sits between a
+  visitor and Platform.
+- The price, accepted by Pasta: a dishonest site can use its signed-in
+  visitors' keys on other sites until they run out (SOCIAL.md §9.4).
+- A page in a frame signs nothing.
 
-**Why a tab and not a frame.** Today's shell refuses to show a name in a
-frame until that browser has opened it in a tab once
-(`packages/shell/src/host.ts`), so that data a previous owner of the name
-left in the browser can be cleared first. A tab works on the first visit
-with the shell as it is. It also keeps the address in view and leaves a site
-nothing to trick a click into. After that first tab the same browser will
-show the widget name in a frame, so posting inside the page can be added
-later, still without touching the shell. That holds while browsers treat
-every name as part of one site, which ends if the domain goes on the Public
-Suffix List.
+The first design put writing in a separate Dash Site of ours, opened in a
+tab, which held one key for every site. It was built and run on testnet
+(`widgets-test-2612.dash`) and dropped: it made one name of the project sit
+between every visitor and Platform.
 
 ### 5.3 Contract
 
-Built and rehearsed on testnet (2026-12-02): [SOCIAL.md](SOCIAL.md) has the
-schema as registered, what Platform enforces, the measured costs and what
-differs from the sketch below. Not on mainnet.
+Built, registered **read-only** and rehearsed on testnet (2026-12-03):
+[SOCIAL.md](SOCIAL.md) has the schema, which rule Platform enforces and which
+readers do, the measured costs and the rehearsal. Not on mainnet.
 
-One new contract, working name `dash-sites-social`, registered by the same
-identity that owns the `dash-sites` contract (the wallet rule in §5.5 needs
-that). It is separate on purpose: a key for commenting must never be a key
-that can publish or replace a site.
+One contract, `dash-sites-social`, registered by the identity that owns the
+`dash-sites` contract (the wallet rule in §5.5 needs that), separate so that a
+key for commenting can never publish or replace a site, and read-only so
+that nobody, the project included, can change what every site's comments
+depend on.
 
-| Type | Written by | Fields | What Dash Platform enforces |
-| --- | --- | --- | --- |
-| `comment` | any identity with a DPNS name | `site` (the site record's id), `thread` (a page path or a key the author of the page chose), the commenter's name, `text`, optional `replyTo` | The site record exists. The commenter owns the name they comment as. Cannot be edited; its author can delete it. |
-| `hide` | the site's owner | `site`, and a comment id or an author id | Only the identity that wrote the site record can write one. |
-| `poll` | the site's owner | `site`, `slug`, `question`, `options` (2 to 8), `closesAt` | Only the site's owner can open one. One per slug per site. Never edited or deleted, so the question and options cannot change after votes. |
-| `vote` | any identity with a DPNS name | `poll`, `choice`, the voter's name | The poll exists and has not closed. One vote per identity per poll. Tallies come from a counted index, so a count is one proved query, not a download of every vote. |
+| Type | Written by | What Dash Platform enforces |
+| --- | --- | --- |
+| `comment` | any identity with a DPNS name | The site record exists. The commenter owns the name. A reply is in its parent's thread. Under the site's "invited" setting, only from the owner and those listed. Never edited; its author can delete it |
+| `settings` | the site's owner | One per site: open, approve before showing, or invited commenters only |
+| `member` | the site's owner | An identity listed as moderator or commenter, once per site |
+| `decision` | the site's owner or a current moderator | Hide or show one comment, or hide an author; one per writer and target |
+| `poll` | the site's owner | One per slug per site; never edited or deleted |
+| `vote` | any identity with a DPNS name | The poll exists and is open, the option exists, one vote per identity |
 
-- These rules use `refersTo` (the mechanism PR #14 uses to tie a site record
-  to its name's owner), unique indexes and countable indexes. All three are
-  in the document schema of Platform 5.0.3. Both networks report protocol
-  14. This table is a sketch: the exact schema has to be
-  rehearsed on testnet the way PR #14's was, including the refused writes.
-- **Depends on PR #14.** `comment.site` points at a site record that can
-  never be deleted, which is only true of the new contract. A side effect
-  worth having: a buyer's site record is a new document, so a name that is
-  sold starts with empty comment threads.
-- **Moderation**: the site's owner hides a comment or mutes an author with a
-  `hide` record, and the widget does not show what its site's owner has
-  hidden. Authors delete their own comments. Nobody else can remove anything
-  from Platform, the same stance as the `dash-sites` contract.
-- **Fixed at registration**: each type's indexes, whether its documents can
-  be edited or deleted, and whether the contract has moderators. New types,
-  new optional fields and longer limits can be added later.
-- [Pollr](https://github.com/PastaPastaPasta/pollr) already stores polls and
-  ballots on Platform. Its ballot design is the starting point for `vote`;
-  what differs here is that a poll belongs to a site and only that site's
-  owner can open it.
+Readers count only the decisions of the owner and of the moderators listed
+now, and show a comment under "approve" once one of them approved it.
 
 ### 5.4 The SDK, by hash from npm
 
-Both parts of a widget run the SDK in a page: the script that shows comments
-needs it to check proofs, and the write site needs it to sign. The shell's
+Widgets run the SDK in the page: to check proofs, and to sign. The shell's
 worker has its own copy, but a page cannot use it. There were three ways to
 give a page the SDK:
 
@@ -350,18 +326,20 @@ stay on system stacks until it is made.
 
 - **Building and publishing**: unchanged. A wallet sign-in gives the builder
   a key that can only write `dash-sites` documents.
-- **Commenting and voting**: the write site shows the same wallet sign-in (QR
-  code, or a button on a phone), asking for one key that can only write
-  `dash-sites-social` documents, with a proposed limit of 0.05 DASH and 90
-  days. The wallet's owner sees and can change both. The write site then
-  shows "answered as alice.dash, continue?" as the builder does. It has no
-  paste-a-private-key option.
-- **One approval covers every site**, because the key is kept under the
-  widget name's address until it expires or the visitor signs out.
-- **The owner's side** (opening a poll, hiding a comment) needs a
+- **Commenting and voting**: each site shows the same wallet sign-in (QR
+  code, or a link on a phone), asking for one key that can only write
+  `dash-sites-social` documents, labelled with the site's name, with a
+  proposed limit of 0.01 DASH and 30 days. The wallet's owner sees and can
+  change both. The page then shows "answered as alice.dash, keep it?". It
+  has no paste-a-private-key option.
+- **One approval per site**: the key is kept in that site's storage until it
+  expires or the visitor signs out there.
+- **The owner's side** (opening a poll, setting who may comment) needs a
   `dash-sites-social` key as well. App Connect lets one request carry several
-  keys, provided the contracts share an owner, so the builder asks for both in
-  a single approval when a page contains a widget.
+  keys, provided the contracts share an owner, so the builder asks for both
+  in a single approval when a site has a poll or comment settings. Hiding and
+  approving happen on the site itself, with the owner's or moderator's key
+  for that site.
 - **Usernames** are not looked up when comments are shown: each comment
   carries its author's name, and Platform refused it unless the author owned
   that name when writing.
@@ -374,10 +352,10 @@ stay on system stacks until it is made.
 | Its page model, for later editing | owner, once | under 0.0002 DASH |
 | A 60 KB photo | owner, once | 0.020 DASH |
 | A 200 KB photo | owner, once | 0.064 DASH |
-| Widgets on a site | owner, once per site | measured on testnet: the Community template with a comments block publishes for about 0.012 DASH, of which about 0.008 is the three widget scripts (68 KB, 25 KB compressed); the SDK is named by hash and stores nothing. Republishing it costs about 0.0065 |
-| A comment or a vote | the commenter or voter | measured through the widgets: a comment 0.00060 to 0.00077 DASH, a reply 0.00059, a vote 0.00050; deleting a comment refunds 0.00029 ([SOCIAL.md](SOCIAL.md) §4) |
-| Registering the social contract | Pasta, once per network | 0.264128 DASH on testnet |
-| Publishing the write site | Pasta, per release | on testnet: its name 0.00043 DASH, the first release (44.5 KB stored) 0.01532, later releases 0.0016 to 0.0049 |
+| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0234 DASH the first time, most of it the four widget scripts (164 KB, 55 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0028 to 0.0053 |
+| A comment or a vote | the commenter or voter | measured: a comment 0.0006 to 0.0009 DASH, a vote about 0.0005 ([SOCIAL.md](SOCIAL.md) §4) |
+| Moderation | the owner or a moderator | measured: about 0.0004 to 0.0005 DASH for a first decision on a target, 0.00003 to change it; settings 0.00045 and a member 0.00056 at publish |
+| Registering the social contract | Pasta, once per network | 0.345828 DASH on testnet, read-only |
 | Opening a poll | owner, once per poll | about 0.00024 DASH, at publish |
 | The SDK | nobody | named by hash, fetched from npm mirrors |
 | The editor | nobody | static files of the builder, not on Platform |
@@ -392,16 +370,14 @@ its author something, however little, is also the first line of spam control.
 | --- | --- |
 | Puck changes or stalls before 1.0 | Exact version pinned; our model and renderer do not depend on it; the fallback is our own section list |
 | A compromised editor dependency steals a publishing key | Open after milestone 1: the editor shares the builder's page (§5.1). Exact versions are pinned and bundled at build time, the code loads only when the editor is opened, and `dash.site/new` drops the key after each publish. The builder's policy must allow connections to any HTTPS host, because Platform nodes are bare addresses, so a sandboxed frame is the real control and is still to be built |
-| A site imitates the write page, or shows a sign-in code of its own | The real write page is at the widget name's address, in view in its tab, and the wallet shows what it is approving. Residual, as for the builder's sign-in today: a visitor who approves an imitation hands it a key that can comment and vote as them, up to its spending limit, until it expires or they remove it in the wallet |
-| Whoever owns the widget name controls the write page for every site | Keep that identity's keys offline and never transfer the name. Every change is a new record on Platform that anyone can see. A site can point at another copy |
+| A site uses its visitors' keys on other sites | Accepted (Pasta, 2026-12-03): each key is limited to the social contract, 0.01 DASH and 30 days as proposed, and the wallet lists it under the site's name. [SOCIAL.md](SOCIAL.md) §9.4 |
 | Comment text attacks the page showing it | Text is rendered as text, never as HTML, and the script that shows it holds no key |
 | An npm mirror is down or serves other bytes | Two mirrors, and nothing runs unless its hash matches. The widget is then missing; the rest of the site is not affected |
-| Published sites keep an old copy of the script | The address the script opens and the message it gets back are versioned, and the write site keeps answering old versions |
-| Spam and abuse in comments | Each comment costs its author and needs a name; owners hide and mute. Nothing can be forced off Platform, and a comment is public for as long as its author leaves it |
+| Published sites keep an old copy of the script | Each tag is versioned and each site carries the scripts it was published with. Documents a script does not know are skipped or refused, never misread (SOCIAL.md §1.3) |
+| Spam and abuse in comments | Each comment costs its author and needs a name; owners and their moderators hide, mute, approve before showing, or take comments from invited people only. Nothing can be forced off Platform, and a comment is public for as long as its author leaves it |
 | Polls are not sybil-proof | One vote per identity with a name, and both cost little. Polls measure sentiment; say so in the widget. A later rule could admit only names older than the poll |
-| The contract's terms are permanent | Rehearse on testnet first, with every refused write, as PR #14 did. Mainnet registration is a separate decision |
-| A new tab for every comment or vote is clumsy | It is one extra step, and the place where the wallet sign-in happens anyway. Posting inside the page can follow (§5.2) |
-| Wallets and a second app | The flow is the one the builder uses today. How DashPay presents "Dash Sites comments" beside "Dash Sites", and a two-key request, needs a test on both wallets |
+| The contract's terms are permanent, and it is read-only | Rehearse on testnet first, with every refused write, as PR #14 did; rehearse on protocol 14 before mainnet. Mainnet registration is a separate decision |
+| Wallets and a key per site | The flow is the one the builder uses today. How DashPay presents "Comments on alice.dash" keys, one per site, and the builder's two-key request, needs a test on both wallets |
 | Depends on PR #14 and its mainnet contract | Milestone 1 does not. Comments wait for the new contract on each network |
 | People expect free-form design | The upload path stays, and widgets work in uploaded sites |
 
@@ -412,9 +388,9 @@ Each milestone ends on testnet and is usable on its own.
 | | What ships | Done when |
 | --- | --- | --- |
 | **M1: Blocks** | Puck in the testnet builder with the eight blocks and three themes of §5.1, the image step, the cost meter, drafts, and reopening a published site for editing. No widgets, no contract, nothing on mainnet | The reference page is built and published on a phone and on a desktop, costs at most 0.002 DASH, and reopens for editing on another device. The builder's policy is unchanged and it makes no request to another host. The existing end-to-end tests pass |
-| **M2: Comments** | The social contract on testnet (all four types, rehearsed). The script that shows comments, and the write site under a testnet name: signing in, posting, deleting, and hiding by the owner. A Comments block | A comment posted from DashPay on one testnet site appears there, cannot be posted under a name the author does not own, and can be hidden by the owner. The shell has no widget code in it. Measured costs per comment and per site are in the docs |
+| **M2: Comments** | The social contract on testnet (rehearsed). The scripts that show comments and sign in the page: signing in, posting, deleting, and moderation by the owner and the moderators the site lists. A Comments block | A comment posted from DashPay on one testnet site appears there, cannot be posted under a name the author does not own, and can be hidden by the owner. The shell has no widget code in it. Measured costs per comment and per site are in the docs |
 | **M3: Polls** | Opening a poll from the builder, voting, proved tallies, closing. A Poll block | A second vote from the same identity is refused by Platform, and a vote after closing is refused |
-| **M4: Mainnet** | The builder at `dash.site/new`, the write site under its mainnet name, the social contract on mainnet | After PR #14's contract is on mainnet and Pasta approves the registration, with its cost quoted from testnet |
+| **M4: Mainnet** | The builder at `dash.site/new`, the social contract on mainnet | After PR #14's contract is on mainnet and Pasta approves the registration, with its cost quoted from testnet |
 | **Sites** (built, §10) | Several pages, a blog list that pages itself, a template gallery, 19 more blocks, pictures and video at an address, embeds, a payment block, live network numbers, fetching a site from an address | On `dash.site/new`; needs no contract |
 | Later | Web fonts, more widgets (guestbook, reactions), a Publii guide, posting inside the page | |
 
@@ -435,32 +411,36 @@ makes no request to another host. Three things fall short of the row above:
 Added since the row was written: the Auto look, and the panel that moves
 large files off Platform.
 
-**M2 and M3 as built** (testnet, 2026-12-03). The Comments, Poll and Sign
-in with Dash blocks, the script that shows them, and the write site
-`widgets-test-2612.dash`, as [SOCIAL.md](SOCIAL.md) §9 describes them.
+**M2 and M3 as built** (testnet, 2026-12-03), on version 2 of the design.
+The Comments, Poll and Sign in with Dash blocks and the scripts that show
+them and sign in the page, as [SOCIAL.md](SOCIAL.md) §9 describes them.
 `e2e/social-widgets.mjs` runs the whole of it on testnet through a local copy
-of the shell: the builder makes a site from the Community template with a
-Comments block, the owner signs in with the scripted wallet, which grants two
-keys in one approval, and publishing opens the poll. A second identity signs
-in on the site, comments, replies, deletes the reply and votes; a second vote
-is refused; the owner hides the comment and a fresh visitor no longer sees
-it. The demo stays published as `social-demo-2612.dash`. What falls short of
-the rows above:
+of the shell, with three identities. The owner builds a site from the
+Community template with a Comments block, sets "Anyone, once approved" and
+lists a moderator in the Design panel, signs in with the scripted wallet,
+which grants two keys in one approval, and publishes, which opens the poll
+and writes the settings. A visitor signs in on the site (one key, "Comments
+on comments-demo-2612.dash", kept in the site's storage) and comments; the
+comment waits, seen by its author and the moderator only, until the
+moderator approves it on the page, and a fresh browser then sees it. The
+visitor replies, deletes the reply and votes; a second vote from a stale tab
+is refused before paying. The moderator hides the comment and a fresh
+visitor no longer sees it. Another browser opens the site for editing and
+reads who may comment back from Platform; the owner switches to "Only people
+you invite" and publishes again; a visitor who is not signed in, and the
+visitor who is signed in but not invited, are told they cannot comment
+before they sign anything. Signing out deletes the key. The demo stays
+published as `comments-demo-2612.dash`. What falls short of the rows above:
 
 - No real wallet was used: the scripted wallet (`e2e/wallet-responder.mjs`)
-  answered every sign-in. DashPay's handling of a two-key request, and of the
-  label "Dash Sites comments", is untested.
+  answered every sign-in. DashPay's handling of a key per site, labelled
+  "Comments on alice.dash", and of a two-key request, is untested.
 - Platform's own refusals (a name the author does not own, a second vote, a
-  vote after closing) were proved by the rehearsal of the contract (SOCIAL.md
-  §5). Through the widgets, the write site refuses a second vote and a closed
-  poll before paying, so Platform is not asked.
+  vote after closing, a stranger's moderation, a comment under invited from
+  someone not listed) were proved by the rehearsal of the contract
+  (SOCIAL.md §5). Through the widgets, the page refuses those before paying,
+  so Platform is not asked.
 - The shell has no widget code in it, and `packages/shell` was not changed.
-- Testnet was slow at times: in two of the last five full runs a read from
-  a page stalled for minutes (a first visit that took 246 s, and a write tab
-  that did not see the wallet's answer within four minutes), while the same
-  steps took 3 to 5 s in the others. The cause was not found: the seed nodes
-  and the quorum service answered within half a second when checked. A page
-  now reads a write back for a minute and then says to reload.
 
 M1 is deliberately the part with no permanent consequences: no contract, no
 visitor keys, no new name, no change to the shell. It answers whether people can build a site
@@ -471,17 +451,13 @@ they like without writing code.
 1. ~~Blocks (Puck) or free-form (GrapesJS)?~~ Decided and built: blocks,
    with upload as the free-form path.
 2. ~~Go for M1 on the testnet builder?~~ Decided and built (§7).
-3. **Should the social contract have moderators** who can delete any comment,
-   or none, as `dash-sites` has? It cannot be added after registration.
-   Recommended: none; owners hide.
+3. ~~Should the social contract have moderators?~~ Decided (Pasta,
+   2026-12-03): no contract-level moderators; each site's owner sets its own
+   moderation and may list moderators, and the contract is read-only.
 4. ~~Add a manifest version to the shell~~ Decided and built: in manifest
    version 3 an entry may list where a file is kept (§5.4).
-5. **The widget name, and the identity that owns it.** A name of fewer than
-   20 characters with no digit from 2 to 9, such as `widgets`, goes to a
-   masternode vote; a longer one, or one with such a digit, registers at
-   once. Testnet uses `widgets-test-2612.dash`, owned by the identity that
-   owns the testnet contracts (`WIDGET_SITES` in
-   `packages/core/src/widgets.ts`); mainnet has none yet.
+5. ~~The widget name~~ Decided (Pasta, 2026-12-03): there is no write site,
+   so no widget name.
 6. **May builder-made sites load fonts from npm mirrors** as well?
    Recommended: not yet.
 7. **Move the editor into a sandboxed frame before the builder with the
@@ -506,7 +482,8 @@ before M4.
 Built on 2026-12-02, on top of milestone 1. Nothing here needs a contract, a
 name of ours or a change to the shell.
 
-**The model is version 2.** `/dash-site.json` holds:
+**The model is version 3** when it uses comments, polls, signing in or who may
+comment, and version 2 otherwise (VERSIONING.md). `/dash-site.json` holds:
 
 ```json
 { "v": 2, "theme": "paper",
@@ -569,11 +546,19 @@ Comments, Poll and Sign in with Dash.
 - **Comments** shows a page's thread, newest or oldest first, a few at a time
   with "Show more", replies under the comment they answer, the count and
   relative dates, and a box to write in. Options: heading, order, how many at
-  a time, and a thread name shared by several pages (advanced). Visitors
-  write in the page and confirm in the write site's tab, under their Dash
-  name; they can delete their own comments. The site's owner, signed in on
-  the page, sees hidden comments marked and can hide a comment, mute an
-  author, and show either again.
+  a time, and a thread name shared by several pages (advanced). Visitors sign
+  in and write in the page, under their Dash name, after a dialog shows what
+  will be written and what it costs; they can delete their own comments. The
+  site's owner and its moderators, signed in on the page, see waiting and
+  hidden comments marked and can approve, hide, mute an author, and show
+  either again.
+- **Who may comment** is a site setting, in the editor's Design panel on a
+  network with the contract: anyone with a Dash name (comments show at once),
+  anyone once approved, or only people the owner invites; plus moderators and
+  invited commenters, by Dash name. Publishing checks that each name is
+  registered before anything is paid, then writes the settings and members
+  with the owner's social key, and the cost meter counts them. Opening a site
+  for editing reads them back from Platform.
 - **Poll** asks a question with 2 to 8 options and an optional last day to
   vote, and shows the proved tally with bars, how long it stays open, and the
   visitor's own vote. A poll on Platform never changes, so its slug comes
@@ -588,8 +573,8 @@ Comments, Poll and Sign in with Dash.
   "Sign out", shared by every widget on the page, and the page's own script
   hears `dash:signin` and `dash:signout`.
 - These three read with proofs from inside the page, with the SDK the site
-  names by hash, and send every write to the write site in a tab of its own
-  ([SOCIAL.md](SOCIAL.md) §9 has the files, sizes, protocol and threat
+  names by hash, and sign every write in the page with the visitor's key for
+  that site ([SOCIAL.md](SOCIAL.md) §9 has the files, sizes and threat
   model). In the editor and the preview they show invented comments and
   votes. A builder for a network without the contract (mainnet today) does
   not offer them; a model that holds them still opens, shows a note in their
@@ -626,5 +611,4 @@ changed is paid for. There is no proxy: the browser fetches, so a host that
 refuses other pages cannot be copied from here.
 
 What is not built: comments, polls and signing in on mainnet (milestone 4),
-posting inside the page without a tab (§5.2), a sandboxed frame for the
-editor (§5.1), web fonts, and a feed for blogs.
+a sandboxed frame for the editor (§5.1), web fonts, and a feed for blogs.
