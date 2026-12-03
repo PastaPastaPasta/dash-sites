@@ -454,6 +454,7 @@ const fromBytewise = (body: string): Uint8Array => Uint8Array.from(body, (charac
 
 /** The encoding a fetched text is in: its byte order mark, else what its server says, else what its own first lines say. */
 function encodingOf(type: string, bytes: Uint8Array, kind: 'html' | 'css' | undefined): string {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return 'utf-8';
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
   const named = /charset\s*=\s*"?([\w.:-]+)/.exec(type)?.[1];
