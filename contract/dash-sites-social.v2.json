@@ -1,0 +1,799 @@
+{
+  "comment": {
+    "type": "object",
+    "documentsMutable": false,
+    "canBeDeleted": true,
+    "properties": {
+      "site": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the site record in the dash-sites contract the comment is on. Platform accepts a comment only on a record that exists.",
+        "refersTo": {
+          "type": "permanentDocument",
+          "contractId": "DASH_SITES_CONTRACT_ID",
+          "documentType": "site"
+        }
+      },
+      "thread": {
+        "type": "string",
+        "pattern": "^[\\x21-\\x7e]+$",
+        "minLength": 1,
+        "maxLength": 63,
+        "position": 1,
+        "description": "Which conversation on the site: a page path such as /blog/first, or a key the page's author chose."
+      },
+      "normalizedParentDomainName": {
+        "type": "string",
+        "enum": [
+          "dash"
+        ],
+        "minLength": 4,
+        "maxLength": 4,
+        "position": 2,
+        "description": "Parent domain of the commenter's DPNS name: dash."
+      },
+      "normalizedLabel": {
+        "type": "string",
+        "pattern": "^[a-hj-km-np-z0-9][a-hj-km-np-z0-9-]{0,61}[a-hj-km-np-z0-9]$",
+        "minLength": 3,
+        "maxLength": 63,
+        "position": 3,
+        "description": "normalizedLabel of the commenter's DPNS name. Platform accepts the comment only from the identity that owns that name.",
+        "refersTo": {
+          "type": "deletableDocument",
+          "contractId": "GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec",
+          "documentType": "domain",
+          "findBy": {
+            "normalizedParentDomainName": "normalizedParentDomainName",
+            "normalizedLabel": "."
+          },
+          "where": {
+            "$ownerId": "$ownerId"
+          }
+        }
+      },
+      "label": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]$",
+        "minLength": 3,
+        "maxLength": 63,
+        "position": 4,
+        "description": "The name as its owner spells it, e.g. Alice. Platform accepts it only if it is the label of the DPNS name above."
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000,
+        "maxBytes": 5120,
+        "position": 5,
+        "description": "The comment, plain text. Readers show it as text, never as HTML."
+      },
+      "replyTo": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 6,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the comment this one answers. Platform accepts it only if that comment exists, on the same site and thread.",
+        "refersTo": {
+          "type": "deletableDocument",
+          "documentType": "comment",
+          "where": {
+            "site": "site",
+            "thread": "thread"
+          }
+        }
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 7,
+        "description": "Format version of this comment. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "propertyConstraints": {
+      "labelOfName": {
+        "equal": [
+          "label",
+          {
+            "referenced": [
+              "normalizedLabel",
+              "label"
+            ]
+          }
+        ]
+      },
+      "invitedOnly": {
+        "ifThen": [
+          {
+            "greaterThan": [
+              {
+                "countOf": [
+                  "settings",
+                  {
+                    "site": "site",
+                    "mode": 2
+                  }
+                ]
+              },
+              0
+            ]
+          },
+          {
+            "anyOf": [
+              {
+                "equal": [
+                  "$ownerId",
+                  {
+                    "referenced": [
+                      "site",
+                      "$ownerId"
+                    ]
+                  }
+                ]
+              },
+              {
+                "greaterThan": [
+                  {
+                    "add": [
+                      {
+                        "countOf": [
+                          "member",
+                          {
+                            "site": "site",
+                            "identity": "$ownerId",
+                            "role": 1
+                          }
+                        ]
+                      },
+                      {
+                        "countOf": [
+                          "member",
+                          {
+                            "site": "site",
+                            "identity": "$ownerId",
+                            "role": 2
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  0
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "indices": [
+      {
+        "name": "thread",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "thread": "asc"
+          },
+          {
+            "$createdAt": "asc"
+          }
+        ],
+        "rangeCountable": true
+      },
+      {
+        "name": "site",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "$createdAt": "asc"
+          }
+        ]
+      },
+      {
+        "name": "author",
+        "properties": [
+          {
+            "$ownerId": "asc"
+          },
+          {
+            "$createdAt": "asc"
+          }
+        ]
+      }
+    ],
+    "required": [
+      "site",
+      "thread",
+      "normalizedParentDomainName",
+      "normalizedLabel",
+      "label",
+      "text",
+      "v",
+      "$createdAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  },
+  "settings": {
+    "type": "object",
+    "documentsMutable": true,
+    "canBeDeleted": true,
+    "properties": {
+      "site": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the site record in the dash-sites contract these settings are for. Platform accepts them only from the identity that wrote that record.",
+        "refersTo": {
+          "type": "permanentDocument",
+          "contractId": "DASH_SITES_CONTRACT_ID",
+          "documentType": "site",
+          "where": {
+            "$ownerId": "$ownerId"
+          }
+        }
+      },
+      "mode": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255,
+        "position": 1,
+        "description": "Who may comment and what readers show: 0 open (every comment shows unless hidden), 1 approve (a comment shows once the owner or a moderator approves it), 2 invited (Platform takes comments only from the owner and listed members). Readers treat a mode they do not know as a newer format."
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 2,
+        "description": "Format version of this record. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "indices": [
+      {
+        "name": "site",
+        "properties": [
+          {
+            "site": "asc"
+          }
+        ],
+        "unique": true
+      },
+      {
+        "name": "mode",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "mode": "asc"
+          }
+        ],
+        "countable": "countable"
+      }
+    ],
+    "required": [
+      "site",
+      "mode",
+      "v",
+      "$createdAt",
+      "$updatedAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  },
+  "member": {
+    "type": "object",
+    "documentsMutable": true,
+    "canBeDeleted": true,
+    "immutable": [
+      "site",
+      "identity"
+    ],
+    "properties": {
+      "site": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the site record in the dash-sites contract. Platform accepts a member only from the identity that wrote that record.",
+        "refersTo": {
+          "type": "permanentDocument",
+          "contractId": "DASH_SITES_CONTRACT_ID",
+          "documentType": "site",
+          "where": {
+            "$ownerId": "$ownerId"
+          }
+        }
+      },
+      "identity": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 1,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "The identity the site's owner lists.",
+        "refersTo": {
+          "type": "identity"
+        }
+      },
+      "role": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 2,
+        "description": "1 moderator: may hide, mute and approve on the site, and comment under every mode. 2 commenter: may comment under every mode, and needs no approval. Readers ignore a role they do not know."
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 3,
+        "description": "Format version of this member. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "indices": [
+      {
+        "name": "identity",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "identity": "asc"
+          }
+        ],
+        "unique": true
+      },
+      {
+        "name": "role",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "identity": "asc"
+          },
+          {
+            "role": "asc"
+          }
+        ],
+        "countable": "countable"
+      }
+    ],
+    "required": [
+      "site",
+      "identity",
+      "role",
+      "v",
+      "$createdAt",
+      "$updatedAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  },
+  "decision": {
+    "type": "object",
+    "documentsMutable": true,
+    "canBeDeleted": true,
+    "properties": {
+      "site": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the site record in the dash-sites contract. Platform accepts a decision only from the identity that wrote that record or from a member of the site whose role is moderator.",
+        "refersTo": {
+          "anyOf": [
+            {
+              "type": "permanentDocument",
+              "contractId": "DASH_SITES_CONTRACT_ID",
+              "documentType": "site",
+              "where": {
+                "$ownerId": "$ownerId"
+              }
+            },
+            {
+              "type": "deletableDocument",
+              "documentType": "member",
+              "findBy": {
+                "site": ".",
+                "identity": "$ownerId"
+              },
+              "where": {
+                "role": {
+                  "const": 1
+                }
+              }
+            }
+          ]
+        }
+      },
+      "thread": {
+        "type": "string",
+        "pattern": "^[\\x21-\\x7e]+$",
+        "minLength": 1,
+        "maxLength": 63,
+        "position": 1,
+        "description": "The thread of the comment decided on. Present exactly when comment is."
+      },
+      "comment": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 2,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of a comment on this site and thread that the decision is about.",
+        "refersTo": {
+          "type": "deletableDocument",
+          "documentType": "comment",
+          "where": {
+            "site": "site",
+            "thread": "thread"
+          }
+        }
+      },
+      "author": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 3,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "Identity id of an author the decision is about: every comment of theirs on the site."
+      },
+      "state": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 4,
+        "description": "1 hide: readers do not show the comment, or the author's comments. 2 show: readers show the comment (approval, or showing again what a moderator hid). Readers ignore a state they do not know."
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 5,
+        "description": "Format version of this decision. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "dependentRequired": {
+      "comment": [
+        "thread"
+      ],
+      "thread": [
+        "comment"
+      ]
+    },
+    "propertyConstraints": {
+      "commentOrAuthor": {
+        "equal": [
+          {
+            "countPresent": [
+              "comment",
+              "author"
+            ]
+          },
+          1
+        ]
+      }
+    },
+    "indices": [
+      {
+        "name": "comment",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "thread": "asc"
+          },
+          {
+            "$ownerId": "asc"
+          },
+          {
+            "comment": "asc"
+          }
+        ],
+        "unique": true,
+        "skipIfAbsent": true
+      },
+      {
+        "name": "author",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "$ownerId": "asc"
+          },
+          {
+            "author": "asc"
+          }
+        ],
+        "unique": true,
+        "skipIfAbsent": true
+      }
+    ],
+    "required": [
+      "site",
+      "state",
+      "v",
+      "$createdAt",
+      "$updatedAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  },
+  "poll": {
+    "type": "object",
+    "documentsMutable": false,
+    "canBeDeleted": false,
+    "properties": {
+      "site": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the site record in the dash-sites contract. Platform accepts a poll only from the identity that wrote that record.",
+        "refersTo": {
+          "type": "permanentDocument",
+          "contractId": "DASH_SITES_CONTRACT_ID",
+          "documentType": "site",
+          "where": {
+            "$ownerId": "$ownerId"
+          }
+        }
+      },
+      "slug": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+        "minLength": 1,
+        "maxLength": 63,
+        "position": 1,
+        "description": "The poll's name on its site, chosen by the site's owner. One poll per slug per site."
+      },
+      "question": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300,
+        "position": 2
+      },
+      "options": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 8,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "position": 3,
+        "description": "The answers, in order. A vote names one by its index."
+      },
+      "closesAt": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "position": 4,
+        "description": "Block time in milliseconds from which Platform refuses votes. Absent: the poll never closes."
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 5,
+        "description": "Format version of this poll. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "indices": [
+      {
+        "name": "slug",
+        "properties": [
+          {
+            "site": "asc"
+          },
+          {
+            "slug": "asc"
+          }
+        ],
+        "unique": true
+      }
+    ],
+    "required": [
+      "site",
+      "slug",
+      "question",
+      "options",
+      "v",
+      "$createdAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  },
+  "vote": {
+    "type": "object",
+    "documentsMutable": false,
+    "canBeDeleted": false,
+    "properties": {
+      "poll": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 0,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the poll. Platform accepts a vote only on a poll that exists and has not closed.",
+        "refersTo": {
+          "type": "permanentDocument",
+          "documentType": "poll"
+        }
+      },
+      "choice": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 7,
+        "position": 1,
+        "description": "Index into the poll's options. Platform refuses an index the poll does not have."
+      },
+      "normalizedParentDomainName": {
+        "type": "string",
+        "enum": [
+          "dash"
+        ],
+        "minLength": 4,
+        "maxLength": 4,
+        "position": 2,
+        "description": "Parent domain of the voter's DPNS name: dash."
+      },
+      "normalizedLabel": {
+        "type": "string",
+        "pattern": "^[a-hj-km-np-z0-9][a-hj-km-np-z0-9-]{0,61}[a-hj-km-np-z0-9]$",
+        "minLength": 3,
+        "maxLength": 63,
+        "position": 3,
+        "description": "normalizedLabel of the voter's DPNS name. Platform accepts the vote only from the identity that owns that name.",
+        "refersTo": {
+          "type": "deletableDocument",
+          "contractId": "GWRSAVFMjXx8HpQFaNJMqBV7MBgMK4br5UESsB4S31Ec",
+          "documentType": "domain",
+          "findBy": {
+            "normalizedParentDomainName": "normalizedParentDomainName",
+            "normalizedLabel": "."
+          },
+          "where": {
+            "$ownerId": "$ownerId"
+          }
+        }
+      },
+      "label": {
+        "type": "string",
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]$",
+        "minLength": 3,
+        "maxLength": 63,
+        "position": 4,
+        "description": "The name as its owner spells it. Platform accepts it only if it is the label of the DPNS name above."
+      },
+      "v": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 255,
+        "position": 5,
+        "description": "Format version of this vote. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      }
+    },
+    "propertyConstraints": {
+      "labelOfName": {
+        "equal": [
+          "label",
+          {
+            "referenced": [
+              "normalizedLabel",
+              "label"
+            ]
+          }
+        ]
+      },
+      "choiceOfPoll": {
+        "lessThan": [
+          "choice",
+          {
+            "count": {
+              "referenced": [
+                "poll",
+                "options"
+              ]
+            }
+          }
+        ]
+      },
+      "pollOpen": {
+        "anyOf": [
+          {
+            "absent": {
+              "referenced": [
+                "poll",
+                "closesAt"
+              ]
+            }
+          },
+          {
+            "lessThan": [
+              "$createdAt",
+              {
+                "referenced": [
+                  "poll",
+                  "closesAt"
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "indices": [
+      {
+        "name": "voter",
+        "properties": [
+          {
+            "poll": "asc"
+          },
+          {
+            "$ownerId": "asc"
+          }
+        ],
+        "unique": true
+      },
+      {
+        "name": "tally",
+        "properties": [
+          {
+            "poll": "asc"
+          },
+          {
+            "choice": "asc"
+          }
+        ],
+        "countable": "countable"
+      }
+    ],
+    "required": [
+      "poll",
+      "choice",
+      "normalizedParentDomainName",
+      "normalizedLabel",
+      "label",
+      "v",
+      "$createdAt"
+    ],
+    "additionalProperties": false,
+    "transferable": 0,
+    "tradeMode": 0
+  }
+}

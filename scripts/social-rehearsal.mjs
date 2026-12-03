@@ -1,37 +1,45 @@
 #!/usr/bin/env node
-// Rehearses the dash-sites-social contract on testnet with two identities: the owner of the
-// dash-sites contract, who owns a site record, and a second identity that owns a DPNS name. Every
-// rule of docs/SOCIAL.md is tried, accepted and refused, and the credits each write cost are printed.
+// Rehearses the dash-sites-social contract (version 2 of the design) on testnet with three
+// identities: the owner of the dash-sites contract, who owns a site record; a second identity the
+// owner lists as moderator; and a third, a stranger to the site. Every rule of docs/SOCIAL.md is
+// tried, accepted and refused, with the consensus code each refusal must carry, and the credits each
+// write cost are printed.
 //
 //   npm run build
-//   node scripts/social-rehearsal.mjs register            # registers the contract, prints its id and cost
-//   node scripts/social-rehearsal.mjs run [--contract ID] # the rehearsal
+//   node scripts/social-rehearsal.mjs register [--readonly]  # registers the contract, prints its id and cost
+//   node scripts/social-rehearsal.mjs run [--contract ID]    # the rehearsal
+//   node scripts/social-rehearsal.mjs update --contract ID   # tries to update the contract: a read-only one refuses
 //
-// Identity files (as dash-bridge writes them) default to ~/.local/share/dash-sites/testnet-deployer.identity.json
-// and testnet-second.identity.json; pass --owner and --other to use others. Testnet only.
+// Identity files (as dash-bridge writes them) default to ~/.local/share/dash-sites/testnet-deployer.identity.json,
+// testnet-second.identity.json and rawpath-identity-testnet.json; pass --owner, --other and --stranger to use
+// others. Testnet only.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BatchedTransition, BatchTransition, Document, DocumentCreateTransition, DocumentDeleteTransition, DocumentReplaceTransition, PrivateKey } from '@dashevo/evo-sdk';
+import { BatchedTransition, BatchTransition, DataContract, Document, DocumentCreateTransition, DocumentDeleteTransition, DocumentReplaceTransition, PrivateKey } from '@dashevo/evo-sdk';
 import { base58 } from '@scure/base';
 import { DEPLOYMENTS, normalizeLabel } from '@dash-sites/core';
 import { connectSdk, EvoReader, registerContract, signingKey } from '@dash-sites/core/evo';
-import { fillSocialSchema, socialConfig, SocialWriter } from '@dash-sites/core/social';
+import { commentsFor, fillSocialSchema, socialConfig, SocialWriter } from '@dash-sites/core/social';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     contract: { type: 'string' },
+    readonly: { type: 'boolean', default: false },
     owner: { type: 'string', default: join(homedir(), '.local/share/dash-sites/testnet-deployer.identity.json') },
     other: { type: 'string', default: join(homedir(), '.local/share/dash-sites/testnet-second.identity.json') },
+    stranger: { type: 'string', default: join(homedir(), '.local/share/dash-sites/rawpath-identity-testnet.json') },
     site: { type: 'string', default: 'dem02026' },
     'second-site': { type: 'string', default: 'p2p' },
+    'close-wait': { type: 'string', default: '240' },
   },
 });
 
 const NETWORK = 'testnet';
 const DASH = 100_000_000_000;
+const SCHEMA = new URL('../contract/dash-sites-social.v2.json', import.meta.url);
 const sitesContractId = DEPLOYMENTS[NETWORK].contractId;
 
 function credentials(file, level) {
@@ -49,21 +57,27 @@ function credentials(file, level) {
 
 const dash = (credits) => (Number(credits) / DASH).toFixed(6);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const schemas = () => fillSocialSchema(JSON.parse(readFileSync(SCHEMA, 'utf8')), sitesContractId);
+
+async function settledBalance(reader, identityId, before) {
+  let after = before;
+  for (let i = 0; i < 12 && after === before; i++) {
+    await sleep(1500);
+    after = await reader.identityBalance(identityId);
+  }
+  return after;
+}
 
 async function register() {
   const owner = credentials(values.owner, 'CRITICAL');
   const reader = await EvoReader.connect({ network: NETWORK, contractId: sitesContractId });
   const sites = await reader.sdk.contracts.fetch(sitesContractId);
   if (sites.ownerId.toBase58() !== owner.identityId) throw new Error('the owner file is not the owner of the dash-sites contract');
-  const schemas = fillSocialSchema(JSON.parse(readFileSync(new URL('../contract/dash-sites-social.v1.json', import.meta.url), 'utf8')), sitesContractId);
   const before = await reader.identityBalance(owner.identityId);
-  const contractId = await registerContract(NETWORK, owner, schemas);
-  let after = before;
-  for (let i = 0; i < 12 && after === before; i++) {
-    await sleep(1500);
-    after = await reader.identityBalance(owner.identityId);
-  }
-  console.log(JSON.stringify({ contractId, owner: owner.identityId, credits: String(before - after), dash: dash(before - after) }, null, 2));
+  const contractId = await registerContract(NETWORK, owner, schemas(), { readonly: values.readonly });
+  const after = await settledBalance(reader, owner.identityId, before);
+  const stored = await reader.sdk.contracts.fetch(contractId);
+  console.log(JSON.stringify({ contractId, owner: owner.identityId, readonly: stored?.toJSON().config?.readonly, credits: String(before - after), dash: dash(before - after) }, null, 2));
 }
 
 /** An error reduced to Platform's consensus code and message, without anything a key could leak into. */
@@ -71,21 +85,47 @@ function reason(error) {
   const message = String(error?.message ?? error).replace(/\s+/g, ' ');
   const consensus = message.includes('broadcast error: ') ? message.slice(message.lastIndexOf('broadcast error: ') + 17) : message;
   const code = Number.isInteger(error?.code) && error.code > 0 ? error.code : undefined;
-  const text = consensus.slice(0, 220);
+  const text = consensus.slice(0, 240);
   return code && !text.startsWith(String(code)) ? `${code}: ${text}` : text;
+}
+
+/** Tries to update the contract with one more optional property, which an updatable contract would take. */
+async function update() {
+  if (!values.contract) throw new Error('pass --contract');
+  const owner = credentials(values.owner, 'CRITICAL');
+  const sdk = await connectSdk({ network: NETWORK, contractId: sitesContractId });
+  const stored = await sdk.contracts.fetch(values.contract);
+  if (!stored) throw new Error(`no contract ${values.contract}`);
+  const json = stored.toJSON();
+  const next = structuredClone(json);
+  next.version = Number(json.version) + 1;
+  next.documentSchemas.comment.properties.note = { type: 'string', maxLength: 10, position: Object.keys(json.documentSchemas.comment.properties).length };
+  const key = await signingKey(sdk, { network: NETWORK, contractId: '' }, owner, ['CRITICAL']);
+  console.log(`contract ${values.contract}, version ${json.version}, readonly ${json.config?.readonly}; updating it to version ${next.version} with one optional property`);
+  try {
+    await sdk.contracts.update({ dataContract: DataContract.fromJSON(next, true, 14), ...key });
+    console.log('accepted: the contract was updated');
+  } catch (error) {
+    console.log(`refused, ${reason(error)}`);
+  } finally {
+    key.signer.free();
+  }
+  const after = await sdk.contracts.fetch(values.contract);
+  console.log(`version now ${after.toJSON().version}`);
 }
 
 async function run() {
   const config = socialConfig(NETWORK, values.contract);
-  const ownerCredentials = credentials(values.owner, 'HIGH');
-  const otherCredentials = credentials(values.other, 'HIGH');
+  const files = { owner: values.owner, other: values.other, stranger: values.stranger };
+  const creds = Object.fromEntries(Object.entries(files).map(([role, file]) => [role, credentials(file, 'HIGH')]));
   const sdk = await connectSdk({ network: NETWORK, contractId: sitesContractId });
   const reader = new EvoReader(sdk, { network: NETWORK, contractId: sitesContractId });
   const fresh = { identityNonceStaleTimeS: 0 };
-  const owner = await SocialWriter.on(sdk, config, ownerCredentials, fresh);
-  const other = await SocialWriter.on(sdk, config, otherCredentials, fresh);
+  const owner = await SocialWriter.on(sdk, config, creds.owner, fresh);
+  const other = await SocialWriter.on(sdk, config, creds.other, fresh);
+  const stranger = await SocialWriter.on(sdk, config, creds.stranger, fresh);
   const rawKeys = {};
-  for (const held of [ownerCredentials, otherCredentials]) {
+  for (const held of Object.values(creds)) {
     const { identityKey, signer } = await signingKey(sdk, { network: NETWORK, contractId: config.contractId }, held, ['HIGH']);
     signer.free();
     rawKeys[held.identityId] = { identityKey, privateKey: PrivateKey.fromWIF(held.privateKeyWif) };
@@ -94,18 +134,23 @@ async function run() {
   const site = (await reader.getName(values.site)).value;
   if (!site?.site || site.domain.ownerId !== owner.identityId) throw new Error(`${values.site}.dash has no site record of the owner identity`);
   const siteId = site.site.id;
+  const siteRef = { id: siteId, ownerId: owner.identityId };
   const second = (await reader.getName(values['second-site'])).value;
   if (!second?.site || second.domain.ownerId !== owner.identityId) throw new Error(`${values['second-site']}.dash has no site record of the owner identity`);
   const ownerLabel = site.domain.label;
-  const otherNames = await reader.listOwnedNames(other.identityId);
-  if (otherNames.length === 0) throw new Error('the second identity owns no name');
-  const otherLabel = otherNames[0].label;
+  const labelOf = async (writer) => {
+    const names = await reader.listOwnedNames(writer.identityId);
+    if (names.length === 0) throw new Error(`${writer.identityId} owns no name`);
+    return names[0].label;
+  };
+  const otherLabel = await labelOf(other);
+  const strangerLabel = await labelOf(stranger);
   const run = Date.now().toString(36);
   const thread = `/rehearsal/${run}`;
   const made = base58.encode(crypto.getRandomValues(new Uint8Array(32)));
 
   console.log(`contract ${config.contractId} (dash-sites ${sitesContractId}), site ${values.site}.dash ${siteId}`);
-  console.log(`owner ${owner.identityId} as ${ownerLabel}.dash; other ${other.identityId} as ${otherLabel}.dash; thread ${thread}\n`);
+  console.log(`owner ${owner.identityId} as ${ownerLabel}.dash; moderator ${other.identityId} as ${otherLabel}.dash; stranger ${stranger.identityId} as ${strangerLabel}.dash; thread ${thread}\n`);
 
   const rows = [];
   let highest = 0;
@@ -180,10 +225,12 @@ async function run() {
 
   const raw = (writer, type, properties) => broadcast(writer, (identityContractNonce) => new DocumentCreateTransition({ document: documentOf(writer, type, properties), identityContractNonce }));
 
+  /** A replace of `documentId` signed by `writer`, whoever owns it. */
   async function replace(writer, type, documentId, change) {
     const stored = await sdk.documents.get(config.contractId, type, documentId);
     if (!stored) throw new Error(`no ${type} ${documentId}`);
-    const document = Document.fromObject({ ...stored.toObject(), ...change, $revision: BigInt(stored.revision ?? 1) + 1n }, sdk.wasm.version());
+    // The transition raises the revision itself, from the one the document carries.
+    const document = Document.fromObject({ ...stored.toObject(), ...change, $ownerId: writer.identityId, $revision: BigInt(stored.revision ?? 1) }, sdk.wasm.version());
     await broadcast(writer, (identityContractNonce) => new DocumentReplaceTransition({ document, identityContractNonce }));
   }
 
@@ -197,43 +244,110 @@ async function run() {
 
   const name = (label) => ({ normalizedParentDomainName: 'dash', normalizedLabel: normalizeLabel(label), label });
   const siteBytes = base58.decode(siteId);
+  const bytes = (value) => base58.decode(value);
+  const comment = (writer, label, extra = {}) => raw(writer, 'comment', { site: siteBytes, thread, ...name(label), text: 'x', v: 1, ...extra });
 
-  // Comments.
-  const c1 = await step('comment on a site record that exists, under the author\'s own name', 'accepted', other, () =>
-    other.postComment({ siteId, thread, label: otherLabel, text: 'First comment of the rehearsal.' }),
-  );
-  await step('comment on a made-up site id', 40120, other, () => raw(other, 'comment', { site: base58.decode(made), thread, ...name(otherLabel), text: 'x', v: 1 }));
-  await step('comment under a name the author does not own', 40127, other, () => raw(other, 'comment', { site: siteBytes, thread, ...name(ownerLabel), text: 'x', v: 1 }));
-  await step('comment whose label is not the spelling of the name', 10422, other, () => raw(other, 'comment', { site: siteBytes, thread, ...name(otherLabel), label: `${otherLabel}x`, text: 'x', v: 1 }));
-  const c2 = await step('reply in the same thread', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'A reply from the site owner.', replyTo: c1 }));
-  await step('reply naming a comment of another thread', 40127, other, () => raw(other, 'comment', { site: siteBytes, thread: `${thread}/other`, ...name(otherLabel), text: 'x', replyTo: base58.decode(c1), v: 1 }));
-  await step('reply to a comment that does not exist', 40120, other, () => raw(other, 'comment', { site: siteBytes, thread, ...name(otherLabel), text: 'x', replyTo: base58.decode(made), v: 1 }));
-  await step('comment in a format version newer than the contract allows', 10101, other, () => raw(other, 'comment', { site: siteBytes, thread, ...name(otherLabel), text: 'x', v: 2 }));
-  await step('comment over 5120 bytes of UTF-8', 10417, other, () => raw(other, 'comment', { site: siteBytes, thread, ...name(otherLabel), text: '\u4e2d'.repeat(1707), v: 1 }));
-  await step('edit a comment', 10404, other, () => replace(other, 'comment', c1, { text: 'edited' }));
-  const elsewhere = await step('comment on another site of the same owner', 'accepted', other, () => other.postComment({ siteId: second.site.id, thread, label: otherLabel, text: 'On the other site.' }));
+  /** What each identity sees of the thread now, by status, from proved reads only. */
+  async function seen(label) {
+    const moderation = (await owner.moderation(siteRef)).value;
+    const comments = (await owner.listComments(siteId, thread, { order: 'asc' })).value;
+    const decisions = (await owner.decisions(siteId, thread, [moderation.ownerId, ...moderation.moderators])).value;
+    const summary = (viewer) => commentsFor(moderation, comments.items, decisions, viewer).map((j) => `${j.comment.text.slice(0, 18)}:${j.status}`).join(', ') || 'nothing';
+    console.log(`  [${label}] mode ${moderation.mode}, moderators ${moderation.moderators.size}, commenters ${moderation.commenters.size}, ${comments.items.length} comments (${comments.newer} in a newer format), ${decisions.length} counted-writer decisions`);
+    console.log(`    stranger sees: ${summary(stranger.identityId)} | moderator sees: ${summary(other.identityId)} | nobody signed in sees: ${summary(undefined)}`);
+    return { moderation, comments, decisions };
+  }
 
-  // Hides.
-  await step('hide by someone other than the site owner', 40127, other, () => raw(other, 'hide', { site: siteBytes, comment: base58.decode(c1), v: 1 }));
-  const h1 = await step('hide a comment, by the site owner', 'accepted', owner, () => owner.hide(siteId, { commentId: c1 }));
-  await step('hide the same comment twice', 40105, owner, () => raw(owner, 'hide', { site: siteBytes, comment: base58.decode(c1), v: 1 }));
-  await step('hide naming both a comment and an author', 10422, owner, () => raw(owner, 'hide', { site: siteBytes, comment: base58.decode(c2), author: base58.decode(other.identityId), v: 1 }));
-  await step('hide naming neither a comment nor an author', 10422, owner, () => raw(owner, 'hide', { site: siteBytes, v: 1 }));
-  await step('hide a comment of a site record that does not exist', 40120, owner, () => raw(owner, 'hide', { site: base58.decode(made), comment: base58.decode(c1), v: 1 }));
-  await step('hide, on one site, a comment of another site', 40127, owner, () => raw(owner, 'hide', { site: siteBytes, comment: base58.decode(elsewhere), v: 1 }));
-  const h2 = await step('mute an author, by the site owner', 'accepted', owner, () => owner.hide(siteId, { authorId: other.identityId }));
-  await step('mute the same author twice', 40105, owner, () => raw(owner, 'hide', { site: siteBytes, author: base58.decode(other.identityId), v: 1 }));
-  const hides = (await owner.listHides(siteId)).value;
-  console.log(`  hides of the site: ${hides.length} (${hides.filter((h) => h.commentId === c1).length} for the comment, ${hides.filter((h) => h.authorId === other.identityId).length} for the author)`);
-  await step('unhide (delete a hide), by the site owner', 'accepted', owner, () => owner.unhide(h2));
-  await step('delete a hide, by someone else', 40102, other, () => remove(other, 'hide', h1));
+  // Comments, with no settings: the site is open.
+  const c1 = await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' }));
+  await step('comment on a made-up site id', 40120, stranger, () => comment(stranger, strangerLabel, { site: bytes(made) }));
+  await step('comment under a name the author does not own', 40127, stranger, () => comment(stranger, ownerLabel));
+  await step('comment whose label is not the spelling of the name', 10422, stranger, () => comment(stranger, strangerLabel, { label: `${strangerLabel}x` }));
+  const c2 = await step('reply in the same thread, by the site owner', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner replies.', replyTo: c1 }));
+  await step('reply naming a comment of another thread', 40127, stranger, () => comment(stranger, strangerLabel, { thread: `${thread}/other`, replyTo: bytes(c1) }));
+  await step('reply to a comment that does not exist', 40120, stranger, () => comment(stranger, strangerLabel, { replyTo: bytes(made) }));
+  await step('comment in format version 2, which the contract takes and readers of version 1 skip', 'accepted', stranger, () => comment(stranger, strangerLabel, { text: 'From a later version.', v: 2 }));
+  await step('comment in format version 256', 10101, stranger, () => comment(stranger, strangerLabel, { v: 256 }));
+  await step('comment over 5120 bytes of UTF-8', 10417, stranger, () => comment(stranger, strangerLabel, { text: '中'.repeat(1707) }));
+  await step('edit a comment', 10404, stranger, () => replace(stranger, 'comment', c1, { text: 'edited' }));
+  const elsewhere = await step('comment on another site of the same owner', 'accepted', stranger, () => stranger.postComment({ siteId: second.site.id, thread, label: strangerLabel, text: 'On the other site.' }));
+  await seen('open, no settings');
+
+  // Settings.
+  await step('settings by someone other than the site owner', 40127, other, () => raw(other, 'settings', { site: siteBytes, mode: 1, v: 1 }));
+  const s1 = await step('settings by the site owner: approve before showing', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
+  await step('a second settings record for the same site', 40105, owner, () => raw(owner, 'settings', { site: siteBytes, mode: 0, v: 1 }));
+  await step('settings for a site record that does not exist', 40120, owner, () => raw(owner, 'settings', { site: bytes(made), mode: 0, v: 1 }));
+  await step('a stranger replaces the owner\'s settings', 40102, stranger, () => replace(stranger, 'settings', s1, { mode: 0 }));
+  await step('a stranger deletes the owner\'s settings', 40102, stranger, () => remove(stranger, 'settings', s1));
+  await step('settings with a mode beyond one byte', 10101, owner, () => replace(owner, 'settings', s1, { mode: 256 }));
+  const c3 = await step('comment by a stranger under approve: Platform takes it, readers hold it back', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Waiting for approval.' }));
+  await seen('approve, no members');
+
+  // Members.
+  await step('member listed by someone other than the site owner', 40127, stranger, () => raw(stranger, 'member', { site: siteBytes, identity: bytes(stranger.identityId), role: 1, v: 1 }));
+  const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'moderator'));
+  await step('the same identity listed twice', 40105, owner, () => raw(owner, 'member', { site: siteBytes, identity: bytes(other.identityId), role: 2, v: 1 }));
+  await step('a member that is not an identity', 40120, owner, () => raw(owner, 'member', { site: siteBytes, identity: bytes(made), role: 2, v: 1 }));
+  await step('a replace that changes whom a member names', 40128, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+  await step('a stranger deletes a member', 40102, stranger, () => remove(stranger, 'member', m1));
+
+  // Decisions.
+  await step('decision by a stranger', 40120, stranger, () => raw(stranger, 'decision', { site: siteBytes, thread, comment: bytes(c3), state: 2, v: 1 }));
+  const d1 = await step('the moderator approves the waiting comment', 'accepted', other, () => other.decide(siteId, { commentId: c3, thread }, 'show'));
+  await seen('approved by the moderator');
+  await step('a second decision by the same writer on the same comment', 40105, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c3), state: 1, v: 1 }));
+  await step('the moderator changes the approval to a hide', 'accepted', other, () => other.decide(siteId, { commentId: c3, thread }, 'hide'));
+  await seen('hidden by the moderator');
+  const d2 = await step('the owner shows it again, over the moderator\'s hide', 'accepted', owner, () => owner.decide(siteId, { commentId: c3, thread }, 'show'));
+  await seen('shown by the owner');
+  await step('decision naming both a comment and an author', 10422, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), author: bytes(stranger.identityId), state: 1, v: 1 }));
+  await step('decision naming neither a comment nor an author', 10422, other, () => raw(other, 'decision', { site: siteBytes, state: 1, v: 1 }));
+  await step('decision naming a comment without its thread', 10101, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c1), state: 1, v: 1 }));
+  await step('decision naming a comment with another thread', 40127, other, () => raw(other, 'decision', { site: siteBytes, thread: `${thread}/other`, comment: bytes(c1), state: 1, v: 1 }));
+  await step('decision, on one site, about a comment of another site', 40127, owner, () => raw(owner, 'decision', { site: siteBytes, thread, comment: bytes(elsewhere), state: 1, v: 1 }));
+  await step('decision about a comment that does not exist', 40120, owner, () => raw(owner, 'decision', { site: siteBytes, thread, comment: bytes(made), state: 1, v: 1 }));
+  const mute = await step('the moderator mutes the stranger', 'accepted', other, () => other.decide(siteId, { authorId: stranger.identityId }, 'hide'));
+  await seen('stranger muted by the moderator');
+  await step('a stranger deletes the moderator\'s decision', 40102, stranger, () => remove(stranger, 'decision', mute));
+  await step('a stranger replaces the moderator\'s decision', 40102, stranger, () => replace(stranger, 'decision', mute, { state: 2 }));
+  await step('the moderator unmutes (deletes the decision)', 'accepted', other, () => other.withdraw(mute));
+
+  // Roles: a commenter may comment under every mode, and may not decide.
+  await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
+  await step('decision by a commenter', 40127, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), state: 1, v: 1 }));
+  await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 2 }));
+
+  // Invited.
+  await step('the owner turns on invited commenters only', 'accepted', owner, () => owner.setMode(siteId, 'invited'));
+  await step('comment by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.' }));
+  await step('reply by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.', replyTo: bytes(c1) }));
+  await step('comment by an invited commenter', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'An invited commenter.' }));
+  await step('comment by the site owner under invited', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner, under invited.' }));
+  await step('comment under invited on another site of the same owner, which is open', 'accepted', stranger, () => stranger.postComment({ siteId: second.site.id, thread, label: strangerLabel, text: 'Open over there.' }));
+  await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
+  await step('comment by a moderator under invited', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'A moderator, under invited.' }));
+  await seen('invited');
+  await step('the owner goes back to approve', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
+  await step('comment by a stranger under approve again', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Approve again.' }));
+
+  // A moderator taken off the list.
+  const h1 = await step('the moderator hides the stranger\'s first comment', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'hide'));
+  await seen('before removing the moderator');
+  await step('the owner removes the moderator', 'accepted', owner, async () => owner.removeMember((await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId).id));
+  await seen('after removing the moderator: their decisions stop counting');
+  await step('decision by a removed moderator', 40120, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c2), state: 1, v: 1 }));
+  await step('a removed moderator changes their decision', 40120, other, () => replace(other, 'decision', h1, { state: 2 }));
+  await step('a removed moderator deletes their own decision', 'accepted', other, () => other.withdraw(h1));
+  await step('the owner opens comments again', 'accepted', owner, () => owner.setMode(siteId, 'open'));
+  await step('the owner withdraws the decision on the formerly waiting comment', 'accepted', owner, () => owner.withdraw(d2));
 
   // Polls.
   const slug = `rehearsal-${run}`;
   const p1 = await step('poll by the site owner', 'accepted', owner, () => owner.createPoll({ siteId, slug, question: 'Does the rehearsal pass?', options: ['yes', 'no'] }));
   await step('poll with a slug the site already has', 40105, owner, () => raw(owner, 'poll', { site: siteBytes, slug, question: 'again', options: ['a', 'b'], v: 1 }));
   await step('poll by someone other than the site owner', 40127, other, () => raw(other, 'poll', { site: siteBytes, slug: `${slug}-other`, question: 'q', options: ['a', 'b'], v: 1 }));
-  const closesAt = Date.now() + 240_000;
+  const closesAt = Date.now() + Number(values['close-wait']) * 1000;
   const p2 = await step('poll that closes, by the site owner', 'accepted', owner, () => owner.createPoll({ siteId, slug: `${slug}-closes`, question: 'Closes soon?', options: ['a', 'b'], closesAt }));
   const poll2 = (await owner.getPoll(siteId, `${slug}-closes`)).value;
   await step('vote before closesAt', 'accepted', owner, () => owner.vote(poll2, 1, ownerLabel));
@@ -242,46 +356,43 @@ async function run() {
 
   // Votes.
   const poll1 = (await owner.getPoll(siteId, slug)).value;
-  const v1 = await step('vote', 'accepted', other, () => other.vote(poll1, 1, otherLabel));
-  await step('second vote by the same identity', 40105, other, () => raw(other, 'vote', { poll: base58.decode(p1), choice: 0, ...name(otherLabel), v: 1 }));
+  const v1 = await step('vote', 'accepted', stranger, () => stranger.vote(poll1, 1, strangerLabel));
+  await step('second vote by the same identity', 40105, stranger, () => raw(stranger, 'vote', { poll: bytes(p1), choice: 0, ...name(strangerLabel), v: 1 }));
   await step('vote by the site owner', 'accepted', owner, () => owner.vote(poll1, 0, ownerLabel));
-  await step('vote on a made-up poll', 40120, other, () => raw(other, 'vote', { poll: base58.decode(made), choice: 0, ...name(otherLabel), v: 1 }));
-  await step('vote for an option the poll does not have', 10422, other, () => raw(other, 'vote', { poll: base58.decode(p2), choice: 2, ...name(otherLabel), v: 1 }));
-  await step('vote under a name the voter does not own', 40127, other, () => raw(other, 'vote', { poll: base58.decode(p2), choice: 0, ...name(ownerLabel), v: 1 }));
-  await step('edit a vote', 10404, other, () => replace(other, 'vote', v1, { choice: 0 }));
-  await step('delete a vote', 10404, other, () => remove(other, 'vote', v1));
-
+  await step('vote on a made-up poll', 40120, stranger, () => raw(stranger, 'vote', { poll: bytes(made), choice: 0, ...name(strangerLabel), v: 1 }));
+  await step('vote for an option the poll does not have', 10422, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 2, ...name(strangerLabel), v: 1 }));
+  await step('vote under a name the voter does not own', 40127, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 0, ...name(ownerLabel), v: 1 }));
+  await step('edit a vote', 10404, stranger, () => replace(stranger, 'vote', v1, { choice: 0 }));
+  await step('delete a vote', 10404, stranger, () => remove(stranger, 'vote', v1));
   const tally = await owner.tally(poll1);
-  console.log(`  tally of ${slug}: ${JSON.stringify(tally.value.counts)} at block ${tally.meta.height}; other voted: ${(await owner.hasVoted(p1, other.identityId)).value}`);
+  console.log(`  tally of ${slug}: ${JSON.stringify(tally.value.counts)} at block ${tally.meta.height}; stranger voted: ${(await owner.hasVoted(p1, stranger.identityId)).value}`);
 
   // Reads.
   const count = await owner.countComments(siteId, thread);
   const asc = await owner.listComments(siteId, thread, { order: 'asc' });
   const desc = await owner.listComments(siteId, thread, { order: 'desc', limit: 1 });
   const recent = await owner.recentComments(siteId, { limit: 5 });
-  const mine = await owner.commentsBy(other.identityId, { limit: 5 });
-  console.log(`  count ${count.value}; asc ${asc.value.items.map((c) => c.id.slice(0, 6))}; desc first ${desc.value.items[0]?.id.slice(0, 6)} next ${desc.value.next?.slice(0, 6)}; recent on site ${recent.value.items.length}; by other ${mine.value.items.length}`);
+  const mine = await owner.commentsBy(stranger.identityId, { limit: 5 });
+  console.log(`  count ${count.value}; asc ${asc.value.items.length} (+${asc.value.newer} newer); desc first ${desc.value.items[0]?.id.slice(0, 6)} next ${desc.value.next?.slice(0, 12)}; recent on site ${recent.value.items.length}; by stranger ${mine.value.items.length}`);
 
   const wait = closesAt - Date.now() + 10_000;
   if (wait > 0) {
     console.log(`  waiting ${Math.round(wait / 1000)} s for the poll to close`);
     await sleep(wait);
   }
-  await step('vote at or after closesAt', 10422, other, () => raw(other, 'vote', { poll: base58.decode(p2), choice: 0, ...name(otherLabel), v: 1 }));
+  await step('vote at or after closesAt', 10422, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 0, ...name(strangerLabel), v: 1 }));
   const closed = await owner.tally(poll2);
   console.log(`  tally of ${slug}-closes: ${JSON.stringify(closed.value.counts)}, closed ${closed.value.closed}`);
 
   // Deletes.
-  await step('delete someone else\'s comment', 40102, other, () => remove(other, 'comment', c2));
-  await step('delete own comment', 'accepted', other, () => other.deleteComment(c1));
-  const after = await owner.countComments(siteId, thread);
-  console.log(`  count after the delete: ${after.value}`);
+  await step('delete someone else\'s comment', 40102, stranger, () => remove(stranger, 'comment', c2));
+  await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
+  console.log(`  count after the delete: ${(await owner.countComments(siteId, thread)).value}`);
 
-  owner.forget();
-  other.forget();
+  for (const writer of [owner, other, stranger]) writer.forget();
   for (const { privateKey } of Object.values(rawKeys)) privateKey.free();
-  console.log('\n| Rule | Expected | Platform | Credits | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
-  for (const row of rows) console.log(`| ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${row.credits} | ${dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`);
+  console.log('\n| # | Write | Expected | Platform | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
+  rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
   const failed = rows.filter((row) => !row.ok);
   console.log(failed.length === 0 ? '\nEvery rule held.' : `\n${failed.length} rule(s) did not hold.`);
   process.exit(failed.length === 0 ? 0 : 1);
@@ -290,8 +401,9 @@ async function run() {
 const command = positionals[0];
 if (command === 'register') await register();
 else if (command === 'run') await run();
+else if (command === 'update') await update();
 else {
-  console.error('usage: social-rehearsal.mjs register | run [--contract ID]');
+  console.error('usage: social-rehearsal.mjs register [--readonly] | run [--contract ID] | update --contract ID');
   process.exit(2);
 }
 process.exit(0);

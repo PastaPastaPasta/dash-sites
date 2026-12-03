@@ -667,24 +667,25 @@ function contractIdFor(ownerId: string, nonce: bigint): string {
  * The contract as it is registered: version 1, with no `config`, so Platform's defaults apply.
  * Throws when Platform's rules for the protocol version refuse the schemas.
  */
-export function parseContract(ownerId: string, id: string, documentSchemas: unknown): DataContract {
-  const json = { $formatVersion: '1', id, ownerId, version: 1, documentSchemas };
+/** `readonly`: Platform refuses every update of the contract, its owner's included, for good. */
+export function parseContract(ownerId: string, id: string, documentSchemas: unknown, settings: { readonly?: boolean } = {}): DataContract {
+  const json = { $formatVersion: '1', id, ownerId, version: 1, documentSchemas, ...(settings.readonly ? { config: { $formatVersion: '1', readonly: true } } : {}) };
   return DataContract.fromJSON(json as never, true, PROTOCOL_VERSION as never);
 }
 
-/** Registers the dash-sites contract and returns its id. Needs a CRITICAL authentication key. */
+/** Registers a contract and returns its id. Needs a CRITICAL authentication key. */
 export async function registerContract(
   network: NetworkConfig['network'],
   credentials: Credentials,
   documentSchemas: unknown,
-  options?: ConnectOptions,
+  options?: ConnectOptions & { readonly?: boolean },
 ): Promise<string> {
   const config = { network, contractId: '' };
   const sdk = await connectSdk(config, options);
   const key = await signingKey(sdk, config, credentials, ['CRITICAL']);
   const nonce = (BigInt((await sdk.identities.nonce(credentials.identityId)) ?? 0n) & 0xffffffffffn) + 1n;
   const id = contractIdFor(credentials.identityId, nonce);
-  const dataContract = parseContract(credentials.identityId, id, documentSchemas);
+  const dataContract = parseContract(credentials.identityId, id, documentSchemas, { readonly: options?.readonly === true });
   await sdk.contracts.publish({ dataContract, ...key });
   return id;
 }

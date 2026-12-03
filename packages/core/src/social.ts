@@ -5,13 +5,14 @@ import { connectSdk, KeyRefused, signingKey, toMeta, type ConnectOptions, type C
 import { formatVersion } from './formats.js';
 import { DASH_TLD, isValidLabel, normalizeLabel } from './names.js';
 import type { ProofMeta, Proved } from './platform.js';
-import { SOCIAL_FORMATS, SOCIAL_LIMITS, type SocialType } from './social-limits.js';
+import { COMMENT_MODES, DECISION_STATES, MEMBER_ROLES, SOCIAL_FORMATS, SOCIAL_LIMITS, type CommentMode, type DecisionState, type MemberRole, type SocialType } from './social-limits.js';
 
-export { SOCIAL_FORMATS, SOCIAL_LIMITS, type SocialType } from './social-limits.js';
+export { COMMENT_MODES, DECISION_STATES, MEMBER_ROLES, SOCIAL_FORMATS, SOCIAL_LIMITS, type CommentMode, type DecisionState, type MemberRole, type SocialType } from './social-limits.js';
 
 const THREAD = /^[\x21-\x7e]+$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PAGE = 100;
+const ZERO_ID = base58.encode(new Uint8Array(32));
 /** Platform answers a `startAfter` naming a document deleted since with this. */
 const START_GONE = /start(After)? document not found/i;
 
@@ -38,7 +39,7 @@ export interface SocialConfig {
   network: Network;
   /** Id of the `dash-sites-social` contract. */
   contractId: string;
-  /** Id of the `dash-sites` contract whose site records comments, hides and polls refer to. */
+  /** Id of the `dash-sites` contract whose site records everything here belongs to. */
   sitesContractId: string;
 }
 
@@ -50,7 +51,7 @@ export function socialConfig(network: Network, contractId?: string): SocialConfi
   return { network, contractId: id, sitesContractId };
 }
 
-/** The placeholder `contract/dash-sites-social.v1.json` holds where the dash-sites contract id goes. */
+/** The placeholder `contract/dash-sites-social.v2.json` holds where the dash-sites contract id goes. */
 export const SITES_CONTRACT_PLACEHOLDER = 'DASH_SITES_CONTRACT_ID';
 
 /** The document schemas to register on a network: the template with that network's dash-sites contract id. */
@@ -80,15 +81,41 @@ export interface Comment {
   createdAt: number;
 }
 
-export interface Hide {
+/** A site's comment settings. A site without any is `open`. */
+export interface Settings {
   id: string;
   siteId: string;
-  /** The identity that wrote the site record, which is the only one Platform takes a hide from. */
   ownerId: string;
-  commentId?: string;
-  authorId?: string;
-  createdAt: number;
+  mode: CommentMode;
+  revision: number;
+  updatedAt: number;
 }
+
+/** An identity a site's owner lists. */
+export interface Member {
+  id: string;
+  siteId: string;
+  ownerId: string;
+  identityId: string;
+  role: MemberRole;
+  revision: number;
+}
+
+/** One writer's decision on a comment, or on every comment of an author, on one site. */
+export interface Decision {
+  id: string;
+  siteId: string;
+  /** Who wrote it: Platform took it only from the site's owner or a member whose role was moderator. */
+  writerId: string;
+  state: DecisionState;
+  commentId?: string;
+  thread?: string;
+  authorId?: string;
+  revision: number;
+  updatedAt: number;
+}
+
+export type DecisionTarget = { commentId: string; thread: string } | { authorId: string };
 
 export interface Poll {
   id: string;
@@ -124,10 +151,7 @@ export interface Page<T> {
   items: T[];
   /** Pass as `startAfter` for the next page; absent on the last one. */
   next?: string;
-  /**
-   * Documents of the page left out because they are in a format newer than this code reads. Anyone
-   * with a name can write a comment or a vote, so one such document must not hide the others.
-   */
+  /** Documents of the page left out because they are in a format newer than this code reads. */
   newer: number;
 }
 
@@ -142,12 +166,22 @@ export interface StoredDocument {
   id: string;
   ownerId: string;
   createdAt: number;
+  updatedAt?: number;
+  revision?: number;
   properties: Record<string, unknown>;
 }
 
-function refuseNewer(type: SocialType, properties: Record<string, unknown>): void {
+/** The document is in a version this code skips: anyone, or any moderator, may write one. */
+class Skipped extends Error {}
+
+function versionOf(type: SocialType, properties: Record<string, unknown>): number {
   const v = formatVersion(properties.v);
-  if (Number.isSafeInteger(v) && v > SOCIAL_FORMATS[type]) throw new NewerSocialFormatError(type, v);
+  return Number.isSafeInteger(v) ? v : 1;
+}
+
+function refuseNewer(type: SocialType, properties: Record<string, unknown>): void {
+  const v = versionOf(type, properties);
+  if (v > SOCIAL_FORMATS[type]) throw new NewerSocialFormatError(type, v);
 }
 
 function id(value: unknown): string {
@@ -160,6 +194,8 @@ function id(value: unknown): string {
 const optionalId = (value: unknown): string | undefined => (value === undefined || value === null ? undefined : id(value));
 const text = (value: unknown): string => String(value);
 const name = (properties: Record<string, unknown>): SocialName => ({ label: text(properties.label), normalizedLabel: text(properties.normalizedLabel) });
+/** The name of stored value `n` in a list numbered from `from`, or nothing when this code does not know it. */
+const named = <T extends string>(list: readonly T[], n: unknown, from: number): T | undefined => (Number.isInteger(n) ? list[(n as number) - from] : undefined);
 
 export function decodeComment(document: StoredDocument): Comment {
   const { properties } = document;
@@ -177,12 +213,42 @@ export function decodeComment(document: StoredDocument): Comment {
   };
 }
 
-export function decodeHide(document: StoredDocument): Hide {
+/** Settings in a newer version, or with a mode this code does not know, are refused as a whole: the site may mean something stricter. */
+export function decodeSettings(document: StoredDocument): Settings {
   const { properties } = document;
-  refuseNewer('hide', properties);
+  refuseNewer('settings', properties);
+  const mode = named(COMMENT_MODES, Number(properties.mode), 0);
+  if (!mode) throw new NewerSocialFormatError('settings', SOCIAL_FORMATS.settings + 1);
+  return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, mode, revision: document.revision ?? 1, updatedAt: document.updatedAt ?? document.createdAt };
+}
+
+/** A member in a newer version or with a role this code does not know is skipped: such an identity gets no powers here. */
+export function decodeMember(document: StoredDocument): Member {
+  const { properties } = document;
+  if (versionOf('member', properties) > SOCIAL_FORMATS.member) throw new Skipped();
+  const role = named(MEMBER_ROLES, Number(properties.role), 1);
+  if (!role) throw new Skipped();
+  return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, identityId: id(properties.identity), role, revision: document.revision ?? 1 };
+}
+
+/** A decision in a newer version or with a state this code does not know is skipped, as if it had not been made. */
+export function decodeDecision(document: StoredDocument): Decision {
+  const { properties } = document;
+  if (versionOf('decision', properties) > SOCIAL_FORMATS.decision) throw new Skipped();
+  const state = named(DECISION_STATES, Number(properties.state), 1);
+  if (!state) throw new Skipped();
   const commentId = optionalId(properties.comment);
   const authorId = optionalId(properties.author);
-  return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, ...(commentId ? { commentId } : {}), ...(authorId ? { authorId } : {}), createdAt: document.createdAt };
+  return {
+    id: document.id,
+    siteId: id(properties.site),
+    writerId: document.ownerId,
+    state,
+    ...(commentId ? { commentId, thread: text(properties.thread) } : {}),
+    ...(authorId ? { authorId } : {}),
+    revision: document.revision ?? 1,
+    updatedAt: document.updatedAt ?? document.createdAt,
+  };
 }
 
 export function decodePoll(document: StoredDocument): Poll {
@@ -226,6 +292,10 @@ function nameProperties(label: string): Record<string, unknown> {
 /** Characters as Platform counts them for `maxLength`: Unicode code points. */
 const length = (value: string): number => [...value].length;
 
+function checkThread(thread: string): void {
+  if (!THREAD.test(thread) || thread.length > SOCIAL_LIMITS.thread) throw new SocialInputError(`a thread is 1 to ${SOCIAL_LIMITS.thread} printable ASCII characters`);
+}
+
 export interface NewComment {
   siteId: string;
   thread: string;
@@ -237,7 +307,7 @@ export interface NewComment {
 
 /** The properties of a comment document, after the checks Platform would refuse it for without a read. */
 export function commentProperties(comment: NewComment): Record<string, unknown> {
-  if (!THREAD.test(comment.thread) || comment.thread.length > SOCIAL_LIMITS.thread) throw new SocialInputError(`a thread is 1 to ${SOCIAL_LIMITS.thread} printable ASCII characters`);
+  checkThread(comment.thread);
   if (length(comment.text) < 1 || length(comment.text) > SOCIAL_LIMITS.text) throw new SocialInputError(`a comment is 1 to ${SOCIAL_LIMITS.text} characters`);
   if (new TextEncoder().encode(comment.text).length > SOCIAL_LIMITS.textBytes) throw new SocialInputError(`a comment is at most ${SOCIAL_LIMITS.textBytes} bytes of UTF-8`);
   return {
@@ -250,11 +320,27 @@ export function commentProperties(comment: NewComment): Record<string, unknown> 
   };
 }
 
-export type HideTarget = { commentId: string } | { authorId: string };
+export function settingsProperties(siteId: string, mode: CommentMode): Record<string, unknown> {
+  const index = COMMENT_MODES.indexOf(mode);
+  if (index < 0) throw new SocialInputError(`${String(mode)} is not a comment mode`);
+  return { site: checkId(siteId, 'the site'), mode: index, v: SOCIAL_FORMATS.settings };
+}
 
-export function hideProperties(siteId: string, target: HideTarget): Record<string, unknown> {
-  const which = 'commentId' in target ? { comment: checkId(target.commentId, 'the comment') } : { author: checkId(target.authorId, 'the author') };
-  return { site: checkId(siteId, 'the site'), ...which, v: SOCIAL_FORMATS.hide };
+export function memberProperties(siteId: string, identityId: string, role: MemberRole): Record<string, unknown> {
+  const index = MEMBER_ROLES.indexOf(role);
+  if (index < 0) throw new SocialInputError(`${String(role)} is not a role`);
+  return { site: checkId(siteId, 'the site'), identity: checkId(identityId, 'the member'), role: index + 1, v: SOCIAL_FORMATS.member };
+}
+
+export function decisionProperties(siteId: string, target: DecisionTarget, state: DecisionState): Record<string, unknown> {
+  const index = DECISION_STATES.indexOf(state);
+  if (index < 0) throw new SocialInputError(`${String(state)} is not a decision`);
+  let which: Record<string, unknown>;
+  if ('commentId' in target) {
+    checkThread(target.thread);
+    which = { thread: target.thread, comment: checkId(target.commentId, 'the comment') };
+  } else which = { author: checkId(target.authorId, 'the author') };
+  return { site: checkId(siteId, 'the site'), ...which, state: index + 1, v: SOCIAL_FORMATS.decision };
 }
 
 export interface NewPoll {
@@ -302,11 +388,76 @@ export function tallyFrom(poll: Pick<Poll, 'id' | 'options' | 'closesAt'>, count
   return { pollId: poll.id, counts: out, total: out.reduce((sum, count) => sum + count, 0), closed: poll.closesAt !== undefined && provedAtMs >= poll.closesAt };
 }
 
-/** The comments a site's owner has not hidden on that site: neither the comment nor its author. */
-export function visibleComments(comments: Comment[], hides: Hide[]): Comment[] {
-  const comment = new Set(hides.flatMap((hide) => (hide.commentId ? [`${hide.siteId} ${hide.commentId}`] : [])));
-  const author = new Set(hides.flatMap((hide) => (hide.authorId ? [`${hide.siteId} ${hide.authorId}`] : [])));
-  return comments.filter((entry) => !comment.has(`${entry.siteId} ${entry.id}`) && !author.has(`${entry.siteId} ${entry.authorId}`));
+/** Who may do what on one site, from its owner, its settings and its members as Platform holds them now. */
+export interface SiteModeration {
+  siteId: string;
+  /** The identity that wrote the site record. */
+  ownerId: string;
+  mode: CommentMode;
+  moderators: ReadonlySet<string>;
+  commenters: ReadonlySet<string>;
+}
+
+export function moderationOf(site: { id: string; ownerId: string }, settings: Settings | undefined, members: readonly Member[]): SiteModeration {
+  const own = (entry: { siteId: string; ownerId: string }): boolean => entry.siteId === site.id && entry.ownerId === site.ownerId;
+  const listed = members.filter(own);
+  return {
+    siteId: site.id,
+    ownerId: site.ownerId,
+    mode: settings && own(settings) ? settings.mode : 'open',
+    moderators: new Set(listed.filter((member) => member.role === 'moderator').map((member) => member.identityId)),
+    commenters: new Set(listed.filter((member) => member.role === 'commenter').map((member) => member.identityId)),
+  };
+}
+
+/** The owner and the current moderators: whose decisions count. */
+export const canModerate = (site: SiteModeration, identityId: string | undefined): boolean => identityId !== undefined && (identityId === site.ownerId || site.moderators.has(identityId));
+
+/** Whose comments show under every mode without an approval: the owner and everyone listed. */
+export const isListed = (site: SiteModeration, identityId: string | undefined): boolean => canModerate(site, identityId) || (identityId !== undefined && site.commenters.has(identityId));
+
+/** Whether Platform takes a comment from `identityId` on this site now. */
+export const canComment = (site: SiteModeration, identityId: string | undefined): boolean => site.mode !== 'invited' || isListed(site, identityId);
+
+/** The decisions that count on this site: those of its owner and of its current moderators, and no one else. */
+export const countedDecisions = (site: SiteModeration, decisions: readonly Decision[]): Decision[] => decisions.filter((decision) => decision.siteId === site.siteId && canModerate(site, decision.writerId));
+
+export type CommentStatus = 'shown' | 'waiting' | 'hidden';
+
+export interface Judged {
+  comment: Comment;
+  status: CommentStatus;
+  /** The decision that hides or approves it, when one does. */
+  by?: Decision;
+}
+
+/**
+ * What one comment's status is on its site. The owner's decision on the comment, then the owner's
+ * decision on its author, then the moderators': any moderator's hide wins over another's approval.
+ * Under `approve` and `invited` a comment shows once approved, or at once when its author is listed.
+ */
+export function judge(site: SiteModeration, comment: Comment, decisions: readonly Decision[]): Judged {
+  const counted = countedDecisions(site, decisions);
+  const onComment = counted.filter((decision) => decision.commentId === comment.id);
+  const onAuthor = counted.filter((decision) => decision.authorId === comment.authorId);
+  const owner = (list: Decision[]): Decision | undefined => list.find((decision) => decision.writerId === site.ownerId);
+  const ownerOnComment = owner(onComment);
+  if (ownerOnComment) return { comment, status: ownerOnComment.state === 'hide' ? 'hidden' : 'shown', by: ownerOnComment };
+  const ownerOnAuthor = owner(onAuthor);
+  if (ownerOnAuthor?.state === 'hide') return { comment, status: 'hidden', by: ownerOnAuthor };
+  const hide = onComment.find((decision) => decision.state === 'hide') ?? (ownerOnAuthor ? undefined : onAuthor.find((decision) => decision.state === 'hide'));
+  if (hide) return { comment, status: 'hidden', by: hide };
+  const approval = onComment.find((decision) => decision.state === 'show');
+  if (site.mode === 'open' || isListed(site, comment.authorId)) return approval ? { comment, status: 'shown', by: approval } : { comment, status: 'shown' };
+  return approval ? { comment, status: 'shown', by: approval } : { comment, status: 'waiting' };
+}
+
+/** Whether `viewerId` sees a comment of this status: everyone sees what is shown; its author and the site's moderators also see the rest. */
+export const seenBy = (site: SiteModeration, judged: Judged, viewerId: string | undefined): boolean => judged.status === 'shown' || viewerId === judged.comment.authorId || canModerate(site, viewerId);
+
+/** The comments `viewerId` sees, in the order given, each with its status. */
+export function commentsFor(site: SiteModeration, comments: readonly Comment[], decisions: readonly Decision[], viewerId?: string): Judged[] {
+  return comments.filter((comment) => comment.siteId === site.siteId).map((comment) => judge(site, comment, decisions)).filter((judged) => seenBy(site, judged, viewerId));
 }
 
 function parseCursor(value: string): { createdAt: number; id: string } {
@@ -325,7 +476,15 @@ function compareIds(a: string, b: string): number {
 }
 
 function stored(entryId: string, document: Document): StoredDocument {
-  return { id: entryId, ownerId: document.ownerId.toBase58(), createdAt: Number(document.createdAt ?? 0), properties: document.toObject() as Record<string, unknown> };
+  const updatedAt = document.updatedAt === undefined || document.updatedAt === null ? undefined : Number(document.updatedAt);
+  return {
+    id: entryId,
+    ownerId: document.ownerId.toBase58(),
+    createdAt: Number(document.createdAt ?? 0),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    revision: Number(document.revision ?? 1),
+    properties: document.toObject() as Record<string, unknown>,
+  };
 }
 
 const limitOf = (options: PageOptions = {}): number => (Number.isInteger(options.limit) ? Math.max(1, Math.min(PAGE, options.limit as number)) : PAGE);
@@ -353,7 +512,7 @@ export class SocialReader {
 
   /**
    * One proved query. A document in a newer format is refused as a whole, except where `skipNewer`:
-   * for comments and votes, which anyone with a name writes, it is left out and counted instead.
+   * for documents many identities write, it is left out and counted instead.
    */
   private async fetch<T>(
     type: SocialType,
@@ -377,11 +536,27 @@ export class SocialReader {
       try {
         out.items.push(decode(entry));
       } catch (error) {
-        if (!(skipNewer && error instanceof NewerSocialFormatError)) throw error;
-        out.newer++;
+        if (error instanceof Skipped) out.newer++;
+        else if (skipNewer && error instanceof NewerSocialFormatError) out.newer++;
+        else throw error;
       }
     }
     return out;
+  }
+
+  /** Every document of a query, read a page at a time, each page starting after the last value of `field` read. */
+  private async every<T>(type: SocialType, where: Where[], field: string, decode: (document: StoredDocument) => T, valueOf: (document: StoredDocument) => string): Promise<Proved<T[]>> {
+    const out: T[] = [];
+    let oldest: ProofMeta | undefined;
+    let after = ZERO_ID;
+    for (;;) {
+      const page = await this.fetch(type, [...where, [field, '>', after]], [[field, 'asc']], decode, PAGE);
+      out.push(...page.items);
+      if (!oldest || page.meta.height < oldest.height) oldest = page.meta;
+      if (page.returned < PAGE || !page.last) break;
+      after = valueOf(page.last);
+    }
+    return { value: out, meta: oldest as ProofMeta };
   }
 
   /**
@@ -432,13 +607,7 @@ export class SocialReader {
     return { value: items[0], meta };
   }
 
-  /** One hide by its id, if it exists. */
-  async getHide(hideId: string): Promise<Proved<Hide | undefined>> {
-    const { items, meta } = await this.fetch('hide', [['$id', '==', hideId]], [], decodeHide, 1);
-    return { value: items[0], meta };
-  }
-
-  /** How many comments a thread holds, hidden ones included, from the thread index's count. */
+  /** How many comments a thread holds, waiting and hidden ones included, from the thread index's count. */
   async countComments(siteId: string, thread: string): Promise<Proved<number>> {
     const where: Where[] = [
       ['site', '==', siteId],
@@ -451,7 +620,7 @@ export class SocialReader {
     return { value: Number(total), meta };
   }
 
-  /** The newest comments on a site across its threads, for its owner's moderation view. */
+  /** The newest comments on a site across its threads, for its moderators. */
   recentComments(siteId: string, options: PageOptions = {}): Promise<Proved<Page<Comment>>> {
     return this.comments([['site', '==', siteId]], 'desc', options);
   }
@@ -461,29 +630,73 @@ export class SocialReader {
     return this.comments([['$ownerId', '==', authorId]], 'desc', options);
   }
 
+  /** A site's comment settings, if its owner wrote any. Platform takes them from no one else. */
+  async getSettings(siteId: string): Promise<Proved<Settings | undefined>> {
+    const { items, meta } = await this.fetch('settings', [['site', '==', siteId]], [], decodeSettings, 1);
+    return { value: items[0], meta };
+  }
+
+  /** Every identity a site's owner lists, in a role this code knows. */
+  listMembers(siteId: string): Promise<Proved<Member[]>> {
+    return this.every('member', [['site', '==', siteId]], 'identity', decodeMember, (document) => id(document.properties.identity));
+  }
+
+  /** A site's settings and members as one moderation context, proved at the oldest of the reads. */
+  async moderation(site: { id: string; ownerId: string }): Promise<Proved<SiteModeration>> {
+    const [settings, members] = await Promise.all([this.getSettings(site.id), this.listMembers(site.id)]);
+    return { value: moderationOf(site, settings.value, members.value), meta: settings.meta.height < members.meta.height ? settings.meta : members.meta };
+  }
+
   /**
-   * Every hide of a site: hidden comments, then muted authors, each list read in full. Each page
-   * starts after the last value read, which a hide deleted meanwhile does not disturb.
+   * The decisions `writers` made on a thread's comments and on the site's authors. Only the writers
+   * asked for are read, so documents of anyone else never cost a reader anything.
    */
-  async listHides(siteId: string): Promise<Proved<Hide[]>> {
-    const out: Hide[] = [];
-    let oldest: ProofMeta | undefined;
-    for (const field of ['comment', 'author'] as const) {
-      let after = base58.encode(new Uint8Array(32));
-      for (;;) {
-        const where: Where[] = [
+  async decisions(siteId: string, thread: string, writers: Iterable<string>): Promise<Proved<Decision[]>> {
+    const reads = [...new Set(writers)].flatMap((writer) => [
+      this.every(
+        'decision',
+        [
           ['site', '==', siteId],
-          [field, '>', after],
-        ];
-        const page = await this.fetch('hide', where, [[field, 'asc']], decodeHide, PAGE);
-        out.push(...page.items);
-        if (!oldest || page.meta.height < oldest.height) oldest = page.meta;
-        const last = page.items[page.items.length - 1];
-        if (page.returned < PAGE || !last) break;
-        after = (field === 'comment' ? last.commentId : last.authorId) as string;
-      }
-    }
-    return { value: out, meta: oldest as ProofMeta };
+          ['thread', '==', thread],
+          ['$ownerId', '==', writer],
+        ],
+        'comment',
+        decodeDecision,
+        (document) => id(document.properties.comment),
+      ),
+      this.every(
+        'decision',
+        [
+          ['site', '==', siteId],
+          ['$ownerId', '==', writer],
+        ],
+        'author',
+        decodeDecision,
+        (document) => id(document.properties.author),
+      ),
+    ]);
+    const all = await Promise.all(reads);
+    const meta = all.reduce<ProofMeta | undefined>((oldest, read) => (!oldest || read.meta.height < oldest.height ? read.meta : oldest), undefined);
+    return { value: all.flatMap((read) => read.value), meta: meta as ProofMeta };
+  }
+
+  /** The decision `writerId` made on one comment or author, if any. */
+  async decisionOf(siteId: string, writerId: string, target: DecisionTarget): Promise<Proved<Decision | undefined>> {
+    const where: Where[] =
+      'commentId' in target
+        ? [
+            ['site', '==', siteId],
+            ['thread', '==', target.thread],
+            ['$ownerId', '==', writerId],
+            ['comment', '==', target.commentId],
+          ]
+        : [
+            ['site', '==', siteId],
+            ['$ownerId', '==', writerId],
+            ['author', '==', target.authorId],
+          ];
+    const { items, meta } = await this.fetch('decision', where, [], decodeDecision, 1);
+    return { value: items[0], meta };
   }
 
   /** The poll a site's owner opened under `slug`, if any. */
@@ -570,16 +783,28 @@ export class SocialWriter extends SocialReader {
     }
   }
 
+  private put(): { settings: PutSettings } | Record<string, never> {
+    return this.settings ? { settings: this.settings } : {};
+  }
+
   private async create(type: SocialType, properties: Record<string, unknown>): Promise<string> {
     const base = new Document({ properties: {}, documentTypeName: type, dataContractId: this.config.contractId, ownerId: this.identityId } as never);
     const document = Document.fromObject({ ...(base.toObject() as object), ...properties } as never, this.sdk.wasm.version() as never);
-    const created = await this.sdk.documents.create({ document, ...this.key, ...(this.settings ? { settings: this.settings } : {}) });
+    const created = await this.sdk.documents.create({ document, ...this.key, ...this.put() });
     return created.id.toBase58();
+  }
+
+  /** Replaces one of this identity's documents, at the revision after `revision`. */
+  private async replace(type: SocialType, documentId: string, revision: number, properties: Record<string, unknown>): Promise<string> {
+    const base = new Document({ properties: {}, documentTypeName: type, dataContractId: this.config.contractId, ownerId: this.identityId } as never);
+    const object = { ...(base.toObject() as object), ...properties, $id: documentId, $revision: BigInt(revision + 1) };
+    await this.sdk.documents.replace({ document: Document.fromObject(object as never, this.sdk.wasm.version() as never), ...this.key, ...this.put() });
+    return documentId;
   }
 
   private async remove(type: SocialType, documentId: string): Promise<void> {
     const document = { id: documentId, ownerId: this.identityId, dataContractId: this.config.contractId, documentTypeName: type };
-    await this.sdk.documents.delete({ document, ...this.key, ...(this.settings ? { settings: this.settings } : {}) });
+    await this.sdk.documents.delete({ document, ...this.key, ...this.put() });
   }
 
   /** The label of a name this identity owns now, as DPNS spells it. Callers check `label` first, with `nameProperties`. */
@@ -605,14 +830,40 @@ export class SocialWriter extends SocialReader {
     return this.remove('comment', commentId);
   }
 
-  /** Hides a comment, or every comment of an author, on a site this identity wrote the record of. */
-  hide(siteId: string, target: HideTarget): Promise<string> {
-    return this.create('hide', hideProperties(siteId, target));
+  /** Sets the comment mode of a site whose record this identity wrote. */
+  async setMode(siteId: string, mode: CommentMode): Promise<string> {
+    const properties = settingsProperties(siteId, mode);
+    const current = (await this.getSettings(siteId).catch(() => ({ value: undefined }))).value;
+    if (current?.mode === mode) return current.id;
+    return current ? this.replace('settings', current.id, current.revision, properties) : this.create('settings', properties);
   }
 
-  /** Deletes a hide, which shows the comment or the author again. */
-  unhide(hideId: string): Promise<void> {
-    return this.remove('hide', hideId);
+  /** Lists `identityId` on a site whose record this identity wrote, in `role`, or changes their role. */
+  async putMember(siteId: string, identityId: string, role: MemberRole, current?: Member): Promise<string> {
+    const properties = memberProperties(siteId, identityId, role);
+    if (current?.role === role) return current.id;
+    return current ? this.replace('member', current.id, current.revision, properties) : this.create('member', properties);
+  }
+
+  /** Takes a member off the list. Their decisions stop counting at once. */
+  removeMember(memberId: string): Promise<void> {
+    return this.remove('member', memberId);
+  }
+
+  /**
+   * Hides or shows a comment, or hides every comment of an author, on a site this identity owns or
+   * moderates. One decision per writer and target: a later one replaces it.
+   */
+  async decide(siteId: string, target: DecisionTarget, state: DecisionState): Promise<string> {
+    const properties = decisionProperties(siteId, target, state);
+    const current = (await this.decisionOf(siteId, this.identityId, target)).value;
+    if (current?.state === state) return current.id;
+    return current ? this.replace('decision', current.id, current.revision, properties) : this.create('decision', properties);
+  }
+
+  /** Deletes one of this identity's decisions, as if it had never been made. */
+  withdraw(decisionId: string): Promise<void> {
+    return this.remove('decision', decisionId);
   }
 
   /** Opens a poll on a site this identity wrote the record of. Polls are never changed or deleted. */
