@@ -93,9 +93,9 @@ describe('writing social documents', () => {
     expect(memberProperties(SITE, AUTHOR, 'moderator')).toEqual({ site: base58.decode(SITE), identity: base58.decode(AUTHOR), role: 1, v: SOCIAL_FORMATS.member });
     expect(memberProperties(SITE, AUTHOR, 'commenter').role).toBe(2);
     expect(() => memberProperties(SITE, 'nobody', 'commenter')).toThrow(SocialInputError);
-    expect(decisionProperties(SITE, { commentId: id(4), thread: '/a/' }, 'hide')).toEqual({ site: base58.decode(SITE), thread: '/a/', comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision });
+    expect(decisionProperties(SITE, { commentId: id(4) }, 'hide')).toEqual({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision });
     expect(decisionProperties(SITE, { authorId: AUTHOR }, 'show')).toEqual({ site: base58.decode(SITE), author: base58.decode(AUTHOR), state: 2, v: SOCIAL_FORMATS.decision });
-    expect(() => decisionProperties(SITE, { commentId: id(4), thread: 'a b' }, 'hide')).toThrow(SocialInputError);
+    expect(() => decisionProperties(SITE, { commentId: 'nothing' }, 'hide')).toThrow(SocialInputError);
   });
 
   it('writes a poll of 2 to 8 distinct options, with an optional closing time', () => {
@@ -128,7 +128,7 @@ describe('writing social documents', () => {
 });
 
 describe('reading social documents', () => {
-  it('refuses a newer poll or settings as a whole, skips a newer member or decision, and reads a document without a version as version 1', () => {
+  it('refuses a newer poll or settings as a whole, reads roles and states that Platform acts on in every version, and reads a document without a version as version 1', () => {
     const comment = { site: base58.decode(SITE), thread: '/', normalizedLabel: 'b0b', label: 'Bob', text: 'x' };
     expect(decodeComment(stored(comment)).text).toBe('x');
     expect(() => decodeComment(stored({ ...comment, v: SOCIAL_FORMATS.comment + 1 }))).toThrow(NewerSocialFormatError);
@@ -139,10 +139,12 @@ describe('reading social documents', () => {
     expect(() => decodeSettings(stored({ site: base58.decode(SITE), mode: 3, v: 1 }))).toThrow(NewerSocialFormatError);
     expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 2, v: 1 }))).toMatchObject({ identityId: id(3), role: 'commenter' });
     expect(() => decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 1 }))).toThrow();
-    expect(() => decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 1, v: 2 }))).toThrow();
-    expect(decodeDecision(stored({ site: base58.decode(SITE), thread: '/', comment: base58.decode(id(4)), state: 1, v: 1 }))).toMatchObject({ commentId: id(4), thread: '/', state: 'hide', writerId: AUTHOR });
+    expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 1, v: 2 }))).toMatchObject({ role: 'moderator' });
+    expect(() => decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 2 }))).toThrow();
+    expect(decodeDecision(stored({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: 1 }))).toEqual(expect.objectContaining({ commentId: id(4), state: 'hide', writerId: AUTHOR }));
+    expect(decodeDecision(stored({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: 1 }))).not.toHaveProperty('thread');
     expect(() => decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 9, v: 1 }))).toThrow();
-    expect(() => decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 1, v: 7 }))).toThrow();
+    expect(decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 1, v: 7 }))).toMatchObject({ authorId: id(4), state: 'hide' });
   });
 
   it('reads the version 1 documents written to the read-only testnet contract', () => {
@@ -197,6 +199,61 @@ describe('tallies', () => {
   });
 });
 
+describe('reading tallies and decisions on Platform', () => {
+  const metadata = { toJSON: () => ({ height: 9, timeMs: 1, coreChainLockedHeight: 1, protocolVersion: 15 }) };
+  const config: SocialConfig = { network: 'testnet', contractId: id(30), sitesContractId: id(31) };
+
+  it('counts only the vote versions this code reads, each through the tally index by version', async () => {
+    const asked: unknown[] = [];
+    const sdk = {
+      documents: {
+        countWithProof: async (query: { where: unknown }) => {
+          asked.push(query.where);
+          return { data: new Map([['01', 2n]]), metadata };
+        },
+      },
+    };
+    const tally = await new SocialReader(sdk as never, config).tally({ id: id(5), siteId: SITE, ownerId: AUTHOR, slug: 's', question: 'q', options: ['a', 'b', 'c'], createdAt: 0 });
+    expect(asked).toEqual(
+      Array.from({ length: SOCIAL_FORMATS.vote }, (_, index) => [
+        ['poll', '==', id(5)],
+        ['v', '==', index + 1],
+        ['choice', 'in', [0, 1, 2]],
+      ]),
+    );
+    expect(tally.value.counts).toEqual([0, 2 * SOCIAL_FORMATS.vote, 0]);
+  });
+
+  it('reads the decisions on the comments and authors asked about, by target, 25 to a query, whoever wrote them', async () => {
+    const asked: unknown[] = [];
+    const sdk = {
+      documents: {
+        queryWithProof: async (query: { where: unknown }) => {
+          asked.push(query.where);
+          return { data: new Map(), metadata };
+        },
+      },
+    };
+    const comments = Array.from({ length: 30 }, (_, index) => id(100 + index));
+    await new SocialReader(sdk as never, config).decisions(SITE, { comments, authors: [AUTHOR, AUTHOR, id(3)] });
+    expect(asked).toEqual([
+      [
+        ['site', '==', SITE],
+        ['comment', 'in', comments.slice(0, 25)],
+      ],
+      [
+        ['site', '==', SITE],
+        ['comment', 'in', comments.slice(25)],
+      ],
+      [
+        ['site', '==', SITE],
+        ['author', 'in', [AUTHOR, id(3)]],
+      ],
+    ]);
+    expect((await new SocialReader(sdk as never, config).decisions(SITE, {})).value).toEqual([]);
+  });
+});
+
 describe('moderation', () => {
   const OWNER = id(40);
   const MOD = id(41);
@@ -204,12 +261,12 @@ describe('moderation', () => {
   const FRIEND = id(43);
   const STRANGER = id(44);
   const site = { id: SITE, ownerId: OWNER };
-  const member = (identityId: string, role: Member['role'], extra: Partial<Member> = {}): Member => ({ id: id(50), siteId: SITE, ownerId: OWNER, identityId, role, revision: 1, ...extra });
+  const member = (identityId: string, role: Member['role'], extra: Partial<Member> = {}): Member => ({ id: id(50), siteId: SITE, ownerId: OWNER, identityId, role, revision: 1, updatedAt: 0, ...extra });
   const members = [member(MOD, 'moderator'), member(MOD2, 'moderator'), member(FRIEND, 'commenter')];
   const settings = (mode: CommentMode, ownerId = OWNER) => ({ id: id(51), siteId: SITE, ownerId, mode, revision: 1, updatedAt: 0 });
   const comment = (n: number, authorId: string): Comment => ({ id: id(n), siteId: SITE, thread: '/', authorId, name: { label: 'x', normalizedLabel: 'x' }, text: `c${n}`, createdAt: n });
   let next = 60;
-  const decision = (writerId: string, state: Decision['state'], target: { commentId: string } | { authorId: string }): Decision => ({ id: id(next++), siteId: SITE, writerId, state, revision: 1, updatedAt: 0, ...('commentId' in target ? { commentId: target.commentId, thread: '/' } : target) });
+  const decision = (writerId: string, state: Decision['state'], target: { commentId: string } | { authorId: string }, updatedAt = 0): Decision => ({ id: id(next++), siteId: SITE, writerId, state, revision: 1, updatedAt, ...target });
   const status = (mode: CommentMode, c: Comment, decisions: Decision[], list = members) => judge(moderationOf(site, settings(mode), list), c, decisions).status;
 
   it('reads a site without settings as open, and only the settings and members its owner wrote', () => {
@@ -256,6 +313,18 @@ describe('moderation', () => {
     expect(status('open', c, byMod, [member(MOD2, 'moderator')])).toBe('shown');
     expect(status('open', c, byMod, [member(MOD, 'commenter')])).toBe('shown');
     expect(status('open', c, [{ ...byMod[0]!, siteId: id(7) }])).toBe('shown');
+  });
+
+  it('counts a moderator\'s decisions only from the start of their current term, and the owner\'s always', () => {
+    const c = comment(15, STRANGER);
+    const appointedAt = 1_000;
+    const again = [member(MOD, 'moderator', { updatedAt: appointedAt })];
+    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, appointedAt - 1)], again)).toBe('shown');
+    expect(status('open', c, [decision(MOD, 'hide', { authorId: STRANGER }, appointedAt - 1)], again)).toBe('shown');
+    expect(status('approve', c, [decision(MOD, 'show', { commentId: c.id }, appointedAt - 1)], again)).toBe('waiting');
+    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, appointedAt)], again)).toBe('hidden');
+    expect(status('open', c, [decision(OWNER, 'hide', { commentId: c.id }, 0)], again)).toBe('hidden');
+    expect(moderationOf(site, settings('open'), again).terms.get(MOD)).toBe(appointedAt);
   });
 
   it('lets the owner decide over the moderators, a comment over its author, and a moderator\'s hide over another\'s approval', () => {

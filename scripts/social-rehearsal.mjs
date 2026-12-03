@@ -262,58 +262,102 @@ async function run() {
   const bytes = (value) => base58.decode(value);
   const comment = (writer, label, extra = {}) => raw(writer, 'comment', { site: siteBytes, thread, ...name(label), text: 'x', v: 1, ...extra });
 
-  /** What each identity sees of the thread now, by status, from proved reads only. */
-  async function seen(label) {
+  /** Short names for the comments of the thread, so that what each viewer sees can be written down. */
+  const tags = new Map();
+  const tag = (name, id) => {
+    if (id) tags.set(id, name);
+    return id;
+  };
+
+  /**
+   * What each identity sees of the thread now, from proved reads only, checked against `expected`:
+   * for the stranger, the second identity and a visitor who is not signed in, the comments they are
+   * shown in thread order, each as `tag:status`. A difference is a failed row.
+   */
+  async function seen(label, expected) {
     const moderation = (await owner.moderation(siteRef)).value;
     const comments = (await owner.listComments(siteId, thread, { order: 'asc' })).value;
-    const decisions = (await owner.decisions(siteId, thread, [moderation.ownerId, ...moderation.moderators])).value;
-    const summary = (viewer) => commentsFor(moderation, comments.items, decisions, viewer).map((j) => `${j.comment.text.slice(0, 18)}:${j.status}`).join(', ') || 'nothing';
-    console.log(`  [${label}] mode ${moderation.mode}, moderators ${moderation.moderators.size}, commenters ${moderation.commenters.size}, ${comments.items.length} comments (${comments.newer} in a newer format), ${decisions.length} counted-writer decisions`);
-    console.log(`    stranger sees: ${summary(stranger.identityId)} | moderator sees: ${summary(other.identityId)} | nobody signed in sees: ${summary(undefined)}`);
-    return { moderation, comments, decisions };
+    const decisions = (await owner.decisions(siteId, { comments: comments.items.map((c) => c.id), authors: comments.items.map((c) => c.authorId) })).value;
+    const summary = (viewer) => commentsFor(moderation, comments.items, decisions, viewer).map((j) => `${tags.get(j.comment.id) ?? j.comment.id.slice(0, 6)}:${j.status}`);
+    const got = { stranger: summary(stranger.identityId), second: summary(other.identityId), nobody: summary(undefined) };
+    const ok = Object.keys(expected).every((viewer) => got[viewer].join(' ') === expected[viewer].join(' '));
+    const show = (views) => Object.entries(views).map(([viewer, list]) => `${viewer}: ${list.join(' ') || 'nothing'}`).join(' | ');
+    const row = { rule: `what each viewer sees: ${label}`, expected: show(expected), outcome: ok ? 'as expected' : show(got), ok, credits: 0n, detail: `mode ${moderation.mode}, ${moderation.moderators.size} moderator(s), ${moderation.commenters.size} commenter(s), ${comments.newer} comment(s) in a newer format, ${decisions.length} decision(s) read` };
+    rows.push(row);
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${row.rule}\n    ${ok ? row.expected : `expected ${row.expected}\n    got      ${row.outcome}`}`);
+  }
+
+  /** A check of a proved read that is not a write. */
+  function check(rule, ok, detail) {
+    rows.push({ rule, expected: 'as expected', outcome: ok ? 'as expected' : 'different', ok, credits: 0n, detail });
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${rule}: ${detail}`);
   }
 
   function finish() {
     for (const writer of [owner, other, stranger]) writer.forget();
     for (const { privateKey } of Object.values(rawKeys)) privateKey.free();
-    console.log('\n| # | Write | Expected | Platform | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
-    rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
+    console.log('\n| # | Write or read | Expected | Platform or reader | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
+    rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${row.credits === 0n && row.outcome === 'as expected' ? '' : dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
     const failed = rows.filter((row) => !row.ok);
-    console.log(failed.length === 0 ? '\nEvery rule held.' : `\n${failed.length} rule(s) did not hold.`);
+    console.log(failed.length === 0 ? '\nEvery rule held, and every viewer saw what they should.' : `\n${failed.length} row(s) did not hold.`);
     process.exit(failed.length === 0 ? 0 : 1);
   }
 
+  const memberOf = async (identityId) => (await owner.listMembers(siteId)).value.find((m) => m.identityId === identityId);
+
+  /** The votes, a vote in a newer format, and what a reader of version 1 counts of them. */
+  async function votes(poll, voters) {
+    for (const [writer, label, choice] of voters) await step(`vote for option ${choice}`, 'accepted', writer, () => writer.vote(poll, choice, label));
+    await step('vote in format version 2, which the contract takes and readers of version 1 do not count', 'accepted', other, () => raw(other, 'vote', { poll: bytes(poll.id), choice: 0, ...name(otherLabel), v: 2 }));
+    const expected = poll.options.map((_, choice) => voters.filter(([, , chosen]) => chosen === choice).length);
+    const tally = await owner.tally(poll);
+    check('a reader of version 1 counts only version 1 votes', JSON.stringify(tally.value.counts) === JSON.stringify(expected), `tally ${JSON.stringify(tally.value.counts)} at block ${tally.meta.height}, expected ${JSON.stringify(expected)}`);
+    const [vote, voted] = await Promise.all([owner.voteOf(poll.id, other.identityId), owner.hasVoted(poll.id, other.identityId)]);
+    check('the voter in version 2 has voted, in a format this reader does not read', vote.value === undefined && voted.value === true, `voteOf ${vote.value ? 'a vote' : 'nothing'}, hasVoted ${voted.value}`);
+    await step('second vote by the same identity, in another version', 40105, other, () => raw(other, 'vote', { poll: bytes(poll.id), choice: 1, ...name(otherLabel), v: 1 }));
+  }
+
   if (values.part === 'rest') {
-    // The rows a first, full run on an updatable copy of the same schema could not settle, and a
-    // poll, a vote and a refused second vote for the costs: on the read-only contract.
-    const c1 = await step('comment by a stranger', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' }));
-    await step('settings by the site owner: approve before showing', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
-    const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
+    // On the read-only contract: one write of every kind, and the rules a reader relies on most, so
+    // that the locked contract is shown to behave as the updatable copy did, with costs.
+    const c1 = tag('c1', await step('comment by a stranger', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' })));
+    await step('comment under a name the author does not own', 40127, stranger, () => comment(stranger, ownerLabel));
+    const s1 = await step('settings by the site owner: approve before showing', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
+    await step('a stranger replaces the owner\'s settings', 40102, stranger, () => replace(stranger, 'settings', s1, { mode: 0 }));
+    const c2 = tag('c2', await step('comment by a stranger under approve', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Waiting.' })));
+    await seen('approve, no members', { stranger: ['c1:waiting', 'c2:waiting'], second: [], nobody: [] });
+    const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'moderator'));
     await step('a replace that changes whom a member names', 40128, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
-    const d1 = await step('the moderator hides the stranger\'s comment', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'hide'));
-    await step('the moderator changes the hide to an approval', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'show'));
-    await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
-    await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 1 }));
-    await step('the owner removes the member', 'accepted', owner, async () => owner.removeMember((await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId).id));
-    await step('a removed moderator changes their decision', 40120, other, () => replace(other, 'decision', d1, { state: 1 }));
+    await step('decision by a stranger', 40120, stranger, () => raw(stranger, 'decision', { site: siteBytes, comment: bytes(c1), state: 2, v: 1 }));
+    const d1 = await step('the moderator hides the stranger\'s comment', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
+    await step('the moderator approves the other comment', 'accepted', other, () => other.decide(siteId, { commentId: c2 }, 'show'));
+    await seen('one hidden, one approved', { stranger: ['c1:hidden', 'c2:shown'], second: ['c1:hidden', 'c2:shown'], nobody: ['c2:shown'] });
+    await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
+    await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 2 }));
+    await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', await memberOf(other.identityId)));
+    await seen('appointed again: decisions of the earlier term do not count', { stranger: ['c1:waiting', 'c2:waiting'], second: ['c1:waiting', 'c2:waiting'], nobody: [] });
+    await step('the owner turns on invited commenters only', 'accepted', owner, () => owner.setMode(siteId, 'invited'));
+    await step('comment by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.' }));
+    await step('the owner mutes the stranger', 'accepted', owner, () => owner.decide(siteId, { authorId: stranger.identityId }, 'hide'));
+    await seen('muted by the owner', { stranger: ['c1:hidden', 'c2:hidden'], second: ['c1:hidden', 'c2:hidden'], nobody: [] });
+    await step('the owner removes the member', 'accepted', owner, async () => owner.removeMember((await memberOf(other.identityId)).id));
+    await step('a removed moderator changes their decision', 40120, other, () => replace(other, 'decision', d1, { state: 2 }));
     await step('a removed moderator deletes their own decision', 'accepted', other, () => other.withdraw(d1));
     await step('the owner opens comments again', 'accepted', owner, () => owner.setMode(siteId, 'open'));
     const slug = `rehearsal-${run}`;
     await step('poll by the site owner', 'accepted', owner, () => owner.createPoll({ siteId, slug, question: 'Does the rehearsal pass?', options: ['yes', 'no'] }));
-    const poll = (await owner.getPoll(siteId, slug)).value;
-    await step('vote', 'accepted', stranger, () => stranger.vote(poll, 1, strangerLabel));
-    await step('second vote by the same identity', 40105, stranger, () => raw(stranger, 'vote', { poll: bytes(poll.id), choice: 0, ...name(strangerLabel), v: 1 }));
+    await votes((await owner.getPoll(siteId, slug)).value, [[stranger, strangerLabel, 1]]);
     await step('delete someone else\'s comment', 40102, owner, () => remove(owner, 'comment', c1));
     await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
     return finish();
   }
 
   // Comments, with no settings: the site is open.
-  const c1 = await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' }));
+  const c1 = tag('c1', await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' })));
   await step('comment on a made-up site id', 40120, stranger, () => comment(stranger, strangerLabel, { site: bytes(made) }));
   await step('comment under a name the author does not own', 40127, stranger, () => comment(stranger, ownerLabel));
   await step('comment whose label is not the spelling of the name', 10422, stranger, () => comment(stranger, strangerLabel, { label: `${strangerLabel}x` }));
-  const c2 = await step('reply in the same thread, by the site owner', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner replies.', replyTo: c1 }));
+  const c2 = tag('c2', await step('reply in the same thread, by the site owner', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner replies.', replyTo: c1 })));
   await step('reply naming a comment of another thread', 40127, stranger, () => comment(stranger, strangerLabel, { thread: `${thread}/other`, replyTo: bytes(c1) }));
   await step('reply to a comment that does not exist', 40120, stranger, () => comment(stranger, strangerLabel, { replyTo: bytes(made) }));
   await step('comment in format version 2, which the contract takes and readers of version 1 skip', 'accepted', stranger, () => comment(stranger, strangerLabel, { text: 'From a later version.', v: 2 }));
@@ -321,7 +365,8 @@ async function run() {
   await step('comment over 5120 bytes of UTF-8', 10417, stranger, () => comment(stranger, strangerLabel, { text: '中'.repeat(1707) }));
   await step('edit a comment', 10404, stranger, () => replace(stranger, 'comment', c1, { text: 'edited' }));
   const elsewhere = await step('comment on another site of the same owner', 'accepted', stranger, () => stranger.postComment({ siteId: second.site.id, thread, label: strangerLabel, text: 'On the other site.' }));
-  await seen('open, no settings');
+  const all = (list) => ({ stranger: list, second: list, nobody: list });
+  await seen('open, no settings', all(['c1:shown', 'c2:shown']));
 
   // Settings.
   await step('settings by someone other than the site owner', 40127, other, () => raw(other, 'settings', { site: siteBytes, mode: 1, v: 1 }));
@@ -331,8 +376,8 @@ async function run() {
   await step('a stranger replaces the owner\'s settings', 40102, stranger, () => replace(stranger, 'settings', s1, { mode: 0 }));
   await step('a stranger deletes the owner\'s settings', 40102, stranger, () => remove(stranger, 'settings', s1));
   await step('settings with a mode beyond one byte', 10101, owner, () => replace(owner, 'settings', s1, { mode: 256 }));
-  const c3 = await step('comment by a stranger under approve: Platform takes it, readers hold it back', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Waiting for approval.' }));
-  await seen('approve, no members');
+  const c3 = tag('c3', await step('comment by a stranger under approve: Platform takes it, readers hold it back', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Waiting for approval.' })));
+  await seen('approve, no members', { stranger: ['c1:waiting', 'c2:shown', 'c3:waiting'], second: ['c2:shown'], nobody: ['c2:shown'] });
 
   // Members.
   await step('member listed by someone other than the site owner', 40127, stranger, () => raw(stranger, 'member', { site: siteBytes, identity: bytes(stranger.identityId), role: 1, v: 1 }));
@@ -343,54 +388,59 @@ async function run() {
   await step('a stranger deletes a member', 40102, stranger, () => remove(stranger, 'member', m1));
 
   // Decisions.
-  await step('decision by a stranger', 40120, stranger, () => raw(stranger, 'decision', { site: siteBytes, thread, comment: bytes(c3), state: 2, v: 1 }));
-  const d1 = await step('the moderator approves the waiting comment', 'accepted', other, () => other.decide(siteId, { commentId: c3, thread }, 'show'));
-  await seen('approved by the moderator');
-  await step('a second decision by the same writer on the same comment', 40105, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c3), state: 1, v: 1 }));
-  await step('the moderator changes the approval to a hide', 'accepted', other, () => other.decide(siteId, { commentId: c3, thread }, 'hide'));
-  await seen('hidden by the moderator');
-  const d2 = await step('the owner shows it again, over the moderator\'s hide', 'accepted', owner, () => owner.decide(siteId, { commentId: c3, thread }, 'show'));
-  await seen('shown by the owner');
-  await step('decision naming both a comment and an author', 10422, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), author: bytes(stranger.identityId), state: 1, v: 1 }));
+  await step('decision by a stranger', 40120, stranger, () => raw(stranger, 'decision', { site: siteBytes, comment: bytes(c3), state: 2, v: 1 }));
+  const d1 = await step('the moderator approves the waiting comment', 'accepted', other, () => other.decide(siteId, { commentId: c3 }, 'show'));
+  await seen('approved by the moderator', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown'], second: ['c1:waiting', 'c2:shown', 'c3:shown'], nobody: ['c2:shown', 'c3:shown'] });
+  await step('a second decision by the same writer on the same comment', 40105, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c3), state: 1, v: 1 }));
+  await step('the moderator changes the approval to a hide', 'accepted', other, () => other.decide(siteId, { commentId: c3 }, 'hide'));
+  await seen('hidden by the moderator', { stranger: ['c1:waiting', 'c2:shown', 'c3:hidden'], second: ['c1:waiting', 'c2:shown', 'c3:hidden'], nobody: ['c2:shown'] });
+  const d2 = await step('the owner shows it again, over the moderator\'s hide', 'accepted', owner, () => owner.decide(siteId, { commentId: c3 }, 'show'));
+  await seen('shown by the owner', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown'], second: ['c1:waiting', 'c2:shown', 'c3:shown'], nobody: ['c2:shown', 'c3:shown'] });
+  await step('decision naming both a comment and an author', 10422, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c1), author: bytes(stranger.identityId), state: 1, v: 1 }));
   await step('decision naming neither a comment nor an author', 10422, other, () => raw(other, 'decision', { site: siteBytes, state: 1, v: 1 }));
-  await step('decision naming a comment without its thread', 10101, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c1), state: 1, v: 1 }));
-  await step('decision naming a comment with another thread', 40127, other, () => raw(other, 'decision', { site: siteBytes, thread: `${thread}/other`, comment: bytes(c1), state: 1, v: 1 }));
-  await step('decision, on one site, about a comment of another site', 40127, owner, () => raw(owner, 'decision', { site: siteBytes, thread, comment: bytes(elsewhere), state: 1, v: 1 }));
-  await step('decision about a comment that does not exist', 40120, owner, () => raw(owner, 'decision', { site: siteBytes, thread, comment: bytes(made), state: 1, v: 1 }));
+  await step('decision that names a thread, which the type does not have', 10101, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), state: 1, v: 1 }));
+  await step('decision, on one site, about a comment of another site', 40127, owner, () => raw(owner, 'decision', { site: siteBytes, comment: bytes(elsewhere), state: 1, v: 1 }));
+  await step('decision about a comment that does not exist', 40120, owner, () => raw(owner, 'decision', { site: siteBytes, comment: bytes(made), state: 1, v: 1 }));
   const mute = await step('the moderator mutes the stranger', 'accepted', other, () => other.decide(siteId, { authorId: stranger.identityId }, 'hide'));
-  await seen('stranger muted by the moderator');
+  await seen('stranger muted by the moderator: the owner\'s show still wins on c3', { stranger: ['c1:hidden', 'c2:shown', 'c3:shown'], second: ['c1:hidden', 'c2:shown', 'c3:shown'], nobody: ['c2:shown', 'c3:shown'] });
   await step('a stranger deletes the moderator\'s decision', 40102, stranger, () => remove(stranger, 'decision', mute));
   await step('a stranger replaces the moderator\'s decision', 40102, stranger, () => replace(stranger, 'decision', mute, { state: 2 }));
   await step('the moderator unmutes (deletes the decision)', 'accepted', other, () => other.withdraw(mute));
 
   // Roles: a commenter may comment under every mode, and may not decide.
-  await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
-  await step('decision by a commenter', 40127, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), state: 1, v: 1 }));
+  await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
+  await step('decision by a commenter', 40127, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c1), state: 1, v: 1 }));
   await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 2 }));
 
   // Invited.
   await step('the owner turns on invited commenters only', 'accepted', owner, () => owner.setMode(siteId, 'invited'));
   await step('comment by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.' }));
   await step('reply by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.', replyTo: bytes(c1) }));
-  await step('comment by an invited commenter', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'An invited commenter.' }));
-  await step('comment by the site owner under invited', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner, under invited.' }));
+  tag('c4', await step('comment by an invited commenter', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'An invited commenter.' })));
+  tag('c5', await step('comment by the site owner under invited', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner, under invited.' })));
   await step('comment under invited on another site of the same owner, which is open', 'accepted', stranger, () => stranger.postComment({ siteId: second.site.id, thread, label: strangerLabel, text: 'Open over there.' }));
-  await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
-  await step('comment by a moderator under invited', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'A moderator, under invited.' }));
-  await seen('invited');
+  await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', await memberOf(other.identityId)));
+  tag('c6', await step('comment by a moderator under invited', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'A moderator, under invited.' })));
+  await seen('invited', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'], second: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
   await step('the owner goes back to approve', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
-  await step('comment by a stranger under approve again', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Approve again.' }));
+  tag('c7', await step('comment by a stranger under approve again', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Approve again.' })));
 
-  // A moderator taken off the list.
-  const h1 = await step('the moderator hides the stranger\'s first comment', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'hide'));
-  await seen('before removing the moderator');
-  await step('the owner removes the moderator', 'accepted', owner, async () => owner.removeMember((await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId).id));
-  await seen('after removing the moderator: their decisions stop counting');
-  await step('decision by a removed moderator', 40120, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c2), state: 1, v: 1 }));
+  // A moderator taken off the list, and appointed again.
+  const h1 = await step('the moderator hides the stranger\'s first comment', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
+  await seen('before removing the moderator', { stranger: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], second: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
+  await step('the owner removes the moderator', 'accepted', owner, async () => owner.removeMember((await memberOf(other.identityId)).id));
+  await seen('after removing the moderator: their decisions stop counting, their comments wait', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown', 'c5:shown', 'c7:waiting'], second: ['c2:shown', 'c3:shown', 'c4:waiting', 'c5:shown', 'c6:waiting'], nobody: ['c2:shown', 'c3:shown', 'c5:shown'] });
+  await step('decision by a removed moderator', 40120, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c2), state: 1, v: 1 }));
   await step('a removed moderator changes their decision', 40120, other, () => replace(other, 'decision', h1, { state: 2 }));
+  await step('the owner appoints the same identity moderator again', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'moderator'));
+  await seen('appointed again: the hide of the earlier term does not come back', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], second: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
+  await step('the moderator hides it again, in the new term', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
+  await seen('decided again in the new term', { stranger: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], second: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
+  await step('the owner removes the moderator again', 'accepted', owner, async () => owner.removeMember((await memberOf(other.identityId)).id));
   await step('a removed moderator deletes their own decision', 'accepted', other, () => other.withdraw(h1));
   await step('the owner opens comments again', 'accepted', owner, () => owner.setMode(siteId, 'open'));
   await step('the owner withdraws the decision on the formerly waiting comment', 'accepted', owner, () => owner.withdraw(d2));
+  await seen('open again, with no decisions', all(['c1:shown', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:shown']));
 
   // Polls.
   const slug = `rehearsal-${run}`;
@@ -406,16 +456,16 @@ async function run() {
 
   // Votes.
   const poll1 = (await owner.getPoll(siteId, slug)).value;
-  const v1 = await step('vote', 'accepted', stranger, () => stranger.vote(poll1, 1, strangerLabel));
-  await step('second vote by the same identity', 40105, stranger, () => raw(stranger, 'vote', { poll: bytes(p1), choice: 0, ...name(strangerLabel), v: 1 }));
-  await step('vote by the site owner', 'accepted', owner, () => owner.vote(poll1, 0, ownerLabel));
+  await votes(poll1, [
+    [stranger, strangerLabel, 1],
+    [owner, ownerLabel, 0],
+  ]);
+  const v1 = (await owner.voteOf(p1, stranger.identityId)).value?.id;
   await step('vote on a made-up poll', 40120, stranger, () => raw(stranger, 'vote', { poll: bytes(made), choice: 0, ...name(strangerLabel), v: 1 }));
   await step('vote for an option the poll does not have', 10422, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 2, ...name(strangerLabel), v: 1 }));
   await step('vote under a name the voter does not own', 40127, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 0, ...name(ownerLabel), v: 1 }));
   await step('edit a vote', 10404, stranger, () => replace(stranger, 'vote', v1, { choice: 0 }));
   await step('delete a vote', 10404, stranger, () => remove(stranger, 'vote', v1));
-  const tally = await owner.tally(poll1);
-  console.log(`  tally of ${slug}: ${JSON.stringify(tally.value.counts)} at block ${tally.meta.height}; stranger voted: ${(await owner.hasVoted(p1, stranger.identityId)).value}`);
 
   // Reads.
   const count = await owner.countComments(siteId, thread);
@@ -423,7 +473,7 @@ async function run() {
   const desc = await owner.listComments(siteId, thread, { order: 'desc', limit: 1 });
   const recent = await owner.recentComments(siteId, { limit: 5 });
   const mine = await owner.commentsBy(stranger.identityId, { limit: 5 });
-  console.log(`  count ${count.value}; asc ${asc.value.items.length} (+${asc.value.newer} newer); desc first ${desc.value.items[0]?.id.slice(0, 6)} next ${desc.value.next?.slice(0, 12)}; recent on site ${recent.value.items.length}; by stranger ${mine.value.items.length}`);
+  check('the thread\'s count holds every comment, the one in a newer format included', count.value === asc.value.items.length + asc.value.newer && asc.value.newer === 1, `count ${count.value}; asc ${asc.value.items.length} (+${asc.value.newer} newer); desc first ${desc.value.items[0]?.id.slice(0, 6)} next ${desc.value.next?.slice(0, 12)}; recent on site ${recent.value.items.length}; by stranger ${mine.value.items.length}`);
 
   const wait = closesAt - Date.now() + 10_000;
   if (wait > 0) {
@@ -432,12 +482,13 @@ async function run() {
   }
   await step('vote at or after closesAt', 10422, stranger, () => raw(stranger, 'vote', { poll: bytes(p2), choice: 0, ...name(strangerLabel), v: 1 }));
   const closed = await owner.tally(poll2);
-  console.log(`  tally of ${slug}-closes: ${JSON.stringify(closed.value.counts)}, closed ${closed.value.closed}`);
+  check('a closed poll\'s tally is final', closed.value.closed && JSON.stringify(closed.value.counts) === '[0,1]', `tally ${JSON.stringify(closed.value.counts)}, closed ${closed.value.closed}`);
 
   // Deletes.
   await step('delete someone else\'s comment', 40102, stranger, () => remove(stranger, 'comment', c2));
   await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
-  console.log(`  count after the delete: ${(await owner.countComments(siteId, thread)).value}`);
+  const after = (await owner.countComments(siteId, thread)).value;
+  check('a deleted comment leaves the count', after === count.value - 1, `count after the delete: ${after}`);
 
   finish();
 }

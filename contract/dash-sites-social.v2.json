@@ -252,7 +252,7 @@
         "minimum": 0,
         "maximum": 255,
         "position": 1,
-        "description": "Who may comment and what readers show: 0 open (every comment shows unless hidden), 1 approve (a comment shows once the owner or a moderator approves it), 2 invited (Platform takes comments only from the owner and listed members). Readers treat a mode they do not know as a newer format."
+        "description": "Who may comment and what readers show: 0 open (every comment shows unless hidden), 1 approve (a comment shows once the owner or a moderator approves it), 2 invited (Platform takes comments only from the owner and listed members). Platform enforces mode 2 whatever v says, so 2 means invited in every version. Readers treat a mode they do not know as a newer format."
       },
       "v": {
         "type": "integer",
@@ -339,7 +339,7 @@
         "minimum": 1,
         "maximum": 255,
         "position": 2,
-        "description": "1 moderator: may hide, mute and approve on the site, and comment under every mode. 2 commenter: may comment under every mode, and needs no approval. Readers ignore a role they do not know."
+        "description": "1 moderator: may hide, mute and approve on the site, and comment under every mode. 2 commenter: may comment under every mode, and needs no approval. Platform grants these powers whatever v says, so 1 and 2 mean this in every version. Readers ignore a role they do not know."
       },
       "v": {
         "type": "integer",
@@ -429,28 +429,19 @@
           ]
         }
       },
-      "thread": {
-        "type": "string",
-        "pattern": "^[\\x21-\\x7e]+$",
-        "minLength": 1,
-        "maxLength": 63,
-        "position": 1,
-        "description": "The thread of the comment decided on. Present exactly when comment is."
-      },
       "comment": {
         "type": "array",
         "byteArray": true,
         "minItems": 32,
         "maxItems": 32,
-        "position": 2,
+        "position": 1,
         "contentMediaType": "application/x.dash.dpp.identifier",
-        "description": "$id of a comment on this site and thread that the decision is about.",
+        "description": "$id of a comment on this site that the decision is about.",
         "refersTo": {
           "type": "deletableDocument",
           "documentType": "comment",
           "where": {
-            "site": "site",
-            "thread": "thread"
+            "site": "site"
           }
         }
       },
@@ -459,32 +450,24 @@
         "byteArray": true,
         "minItems": 32,
         "maxItems": 32,
-        "position": 3,
+        "position": 2,
         "contentMediaType": "application/x.dash.dpp.identifier",
-        "description": "Identity id of an author the decision is about: every comment of theirs on the site."
+        "description": "Identity id of an author the decision is about: every comment of theirs on the site. Present exactly when comment is not."
       },
       "state": {
         "type": "integer",
         "minimum": 1,
         "maximum": 255,
-        "position": 4,
-        "description": "1 hide: readers do not show the comment, or the author's comments. 2 show: readers show the comment (approval, or showing again what a moderator hid). Readers ignore a state they do not know."
+        "position": 3,
+        "description": "1 hide: readers do not show the comment, or the author's comments. 2 show: readers show the comment (approval, or showing again what a moderator hid). 1 and 2 mean this in every version. Readers ignore a state they do not know."
       },
       "v": {
         "type": "integer",
         "minimum": 1,
         "maximum": 255,
-        "position": 5,
+        "position": 4,
         "description": "Format version of this decision. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
       }
-    },
-    "dependentRequired": {
-      "comment": [
-        "thread"
-      ],
-      "thread": [
-        "comment"
-      ]
     },
     "propertyConstraints": {
       "commentOrAuthor": {
@@ -507,13 +490,10 @@
             "site": "asc"
           },
           {
-            "thread": "asc"
+            "comment": "asc"
           },
           {
             "$ownerId": "asc"
-          },
-          {
-            "comment": "asc"
           }
         ],
         "unique": true,
@@ -526,10 +506,10 @@
             "site": "asc"
           },
           {
-            "$ownerId": "asc"
+            "author": "asc"
           },
           {
-            "author": "asc"
+            "$ownerId": "asc"
           }
         ],
         "unique": true,
@@ -705,7 +685,7 @@
         "minimum": 1,
         "maximum": 255,
         "position": 5,
-        "description": "Format version of this vote. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+        "description": "Format version of this vote. The tally index counts each version apart, so readers count only the versions they know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
       }
     },
     "propertyConstraints": {
@@ -775,6 +755,9 @@
         "properties": [
           {
             "poll": "asc"
+          },
+          {
+            "v": "asc"
           },
           {
             "choice": "asc"

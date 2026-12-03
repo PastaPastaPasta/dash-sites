@@ -1,4 +1,4 @@
-import { Document, type EvoSDK, type PutSettings } from '@dashevo/evo-sdk';
+import { BatchedTransition, BatchTransition, Document, DocumentCreateTransition, PrivateKey, StateTransition, type EvoSDK, type PutSettings } from '@dashevo/evo-sdk';
 import { base58 } from '@scure/base';
 import { DEPLOYMENTS, DPNS_CONTRACT_ID, SOCIAL_DEPLOYMENTS, type Network } from './config.js';
 import { connectSdk, KeyRefused, signingKey, toMeta, type ConnectOptions, type Credentials, type ProvedDocuments, type SigningKey, type Where } from './evo.js';
@@ -12,6 +12,11 @@ export { COMMENT_MODES, DECISION_STATES, MEMBER_ROLES, SOCIAL_FORMATS, SOCIAL_LI
 const THREAD = /^[\x21-\x7e]+$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const PAGE = 100;
+/** Targets per proved query of decisions. */
+const TARGETS = 25;
+const READS_AT_ONCE = 4;
+/** The proof of a read that asked for nothing: older than any real one. */
+const NOTHING_READ: ProofMeta = { height: 0, timeMs: 0, coreChainLockedHeight: 0, protocolVersion: 0 };
 const ZERO_ID = base58.encode(new Uint8Array(32));
 /** Platform answers a `startAfter` naming a document deleted since with this. */
 const START_GONE = /start(After)? document not found/i;
@@ -99,6 +104,8 @@ export interface Member {
   identityId: string;
   role: MemberRole;
   revision: number;
+  /** Block time of the record's last write: when a moderator's current term began, if it is not later. */
+  updatedAt: number;
 }
 
 /** One writer's decision on a comment, or on every comment of an author, on one site. */
@@ -109,13 +116,12 @@ export interface Decision {
   writerId: string;
   state: DecisionState;
   commentId?: string;
-  thread?: string;
   authorId?: string;
   revision: number;
   updatedAt: number;
 }
 
-export type DecisionTarget = { commentId: string; thread: string } | { authorId: string };
+export type DecisionTarget = { commentId: string } | { authorId: string };
 
 export interface Poll {
   id: string;
@@ -174,6 +180,22 @@ export interface StoredDocument {
 /** The document is in a version this code skips: anyone, or any moderator, may write one. */
 class Skipped extends Error {}
 
+const oldestOf = (metas: readonly ProofMeta[]): ProofMeta | undefined => metas.reduce<ProofMeta | undefined>((oldest, meta) => (!oldest || meta.height < oldest.height ? meta : oldest), undefined);
+
+/** Runs `tasks`, at most `limit` at a time, and resolves with their results in order. */
+async function bounded<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: number): Promise<T[]> {
+  const out: T[] = new Array<T>(tasks.length);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < tasks.length) {
+      const index = next++;
+      out[index] = await (tasks[index] as () => Promise<T>)();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+  return out;
+}
+
 function versionOf(type: SocialType, properties: Record<string, unknown>): number {
   const v = formatVersion(properties.v);
   return Number.isSafeInteger(v) ? v : 1;
@@ -222,19 +244,20 @@ export function decodeSettings(document: StoredDocument): Settings {
   return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, mode, revision: document.revision ?? 1, updatedAt: document.updatedAt ?? document.createdAt };
 }
 
-/** A member in a newer version or with a role this code does not know is skipped: such an identity gets no powers here. */
+/**
+ * Roles 1 and 2 mean moderator and commenter in every version, since Platform grants their powers
+ * whatever `v` says. A member with a role this code does not know is skipped: it gets no powers here.
+ */
 export function decodeMember(document: StoredDocument): Member {
   const { properties } = document;
-  if (versionOf('member', properties) > SOCIAL_FORMATS.member) throw new Skipped();
   const role = named(MEMBER_ROLES, Number(properties.role), 1);
   if (!role) throw new Skipped();
-  return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, identityId: id(properties.identity), role, revision: document.revision ?? 1 };
+  return { id: document.id, siteId: id(properties.site), ownerId: document.ownerId, identityId: id(properties.identity), role, revision: document.revision ?? 1, updatedAt: document.updatedAt ?? document.createdAt };
 }
 
-/** A decision in a newer version or with a state this code does not know is skipped, as if it had not been made. */
+/** States 1 and 2 mean hide and show in every version. A decision with a state this code does not know is skipped, as if it had not been made. */
 export function decodeDecision(document: StoredDocument): Decision {
   const { properties } = document;
-  if (versionOf('decision', properties) > SOCIAL_FORMATS.decision) throw new Skipped();
   const state = named(DECISION_STATES, Number(properties.state), 1);
   if (!state) throw new Skipped();
   const commentId = optionalId(properties.comment);
@@ -244,7 +267,7 @@ export function decodeDecision(document: StoredDocument): Decision {
     siteId: id(properties.site),
     writerId: document.ownerId,
     state,
-    ...(commentId ? { commentId, thread: text(properties.thread) } : {}),
+    ...(commentId ? { commentId } : {}),
     ...(authorId ? { authorId } : {}),
     revision: document.revision ?? 1,
     updatedAt: document.updatedAt ?? document.createdAt,
@@ -335,11 +358,7 @@ export function memberProperties(siteId: string, identityId: string, role: Membe
 export function decisionProperties(siteId: string, target: DecisionTarget, state: DecisionState): Record<string, unknown> {
   const index = DECISION_STATES.indexOf(state);
   if (index < 0) throw new SocialInputError(`${String(state)} is not a decision`);
-  let which: Record<string, unknown>;
-  if ('commentId' in target) {
-    checkThread(target.thread);
-    which = { thread: target.thread, comment: checkId(target.commentId, 'the comment') };
-  } else which = { author: checkId(target.authorId, 'the author') };
+  const which = 'commentId' in target ? { comment: checkId(target.commentId, 'the comment') } : { author: checkId(target.authorId, 'the author') };
   return { site: checkId(siteId, 'the site'), ...which, state: index + 1, v: SOCIAL_FORMATS.decision };
 }
 
@@ -396,17 +415,21 @@ export interface SiteModeration {
   mode: CommentMode;
   moderators: ReadonlySet<string>;
   commenters: ReadonlySet<string>;
+  /** When each moderator's current term began: a decision of theirs counts only if written or changed since. */
+  terms: ReadonlyMap<string, number>;
 }
 
 export function moderationOf(site: { id: string; ownerId: string }, settings: Settings | undefined, members: readonly Member[]): SiteModeration {
   const own = (entry: { siteId: string; ownerId: string }): boolean => entry.siteId === site.id && entry.ownerId === site.ownerId;
   const listed = members.filter(own);
+  const moderators = listed.filter((member) => member.role === 'moderator');
   return {
     siteId: site.id,
     ownerId: site.ownerId,
     mode: settings && own(settings) ? settings.mode : 'open',
-    moderators: new Set(listed.filter((member) => member.role === 'moderator').map((member) => member.identityId)),
+    moderators: new Set(moderators.map((member) => member.identityId)),
     commenters: new Set(listed.filter((member) => member.role === 'commenter').map((member) => member.identityId)),
+    terms: new Map(moderators.map((member) => [member.identityId, member.updatedAt])),
   };
 }
 
@@ -419,8 +442,13 @@ export const isListed = (site: SiteModeration, identityId: string | undefined): 
 /** Whether Platform takes a comment from `identityId` on this site now. */
 export const canComment = (site: SiteModeration, identityId: string | undefined): boolean => site.mode !== 'invited' || isListed(site, identityId);
 
-/** The decisions that count on this site: those of its owner and of its current moderators, and no one else. */
-export const countedDecisions = (site: SiteModeration, decisions: readonly Decision[]): Decision[] => decisions.filter((decision) => decision.siteId === site.siteId && canModerate(site, decision.writerId));
+/**
+ * The decisions that count on this site: its owner's, and those its current moderators wrote or changed
+ * during their current term. A moderator who was removed, or made a commenter, and appointed again
+ * starts with none: what they decided before does not come back.
+ */
+export const countedDecisions = (site: SiteModeration, decisions: readonly Decision[]): Decision[] =>
+  decisions.filter((decision) => decision.siteId === site.siteId && (decision.writerId === site.ownerId || (site.moderators.has(decision.writerId) && decision.updatedAt >= (site.terms.get(decision.writerId) ?? Infinity))));
 
 export type CommentStatus = 'shown' | 'waiting' | 'hidden';
 
@@ -641,61 +669,58 @@ export class SocialReader {
     return this.every('member', [['site', '==', siteId]], 'identity', decodeMember, (document) => id(document.properties.identity));
   }
 
+  /** The member record of `identityId` on a site, if its owner lists them in a role this code knows. */
+  async memberOf(siteId: string, identityId: string): Promise<Proved<Member | undefined>> {
+    const where: Where[] = [
+      ['site', '==', siteId],
+      ['identity', '==', identityId],
+    ];
+    const { items, meta } = await this.fetch('member', where, [], decodeMember, 1);
+    return { value: items[0], meta };
+  }
+
   /** A site's settings and members as one moderation context, proved at the oldest of the reads. */
   async moderation(site: { id: string; ownerId: string }): Promise<Proved<SiteModeration>> {
     const [settings, members] = await Promise.all([this.getSettings(site.id), this.listMembers(site.id)]);
-    return { value: moderationOf(site, settings.value, members.value), meta: settings.meta.height < members.meta.height ? settings.meta : members.meta };
+    return { value: moderationOf(site, settings.value, members.value), meta: oldestOf([settings.meta, members.meta]) as ProofMeta };
   }
 
   /**
-   * The decisions `writers` made on a thread's comments and on the site's authors. Only the writers
-   * asked for are read, so documents of anyone else never cost a reader anything.
+   * Every decision on `comments` and on `authors`, whoever wrote it, through the indexes keyed by target:
+   * one proved query per 25 targets of each kind, at most four at a time. The writers are few (the
+   * owner and those who are or were moderators), and `countedDecisions` keeps the ones that count.
    */
-  async decisions(siteId: string, thread: string, writers: Iterable<string>): Promise<Proved<Decision[]>> {
-    const reads = [...new Set(writers)].flatMap((writer) => [
-      this.every(
-        'decision',
-        [
-          ['site', '==', siteId],
-          ['thread', '==', thread],
-          ['$ownerId', '==', writer],
-        ],
-        'comment',
-        decodeDecision,
-        (document) => id(document.properties.comment),
-      ),
-      this.every(
-        'decision',
-        [
-          ['site', '==', siteId],
-          ['$ownerId', '==', writer],
-        ],
-        'author',
-        decodeDecision,
-        (document) => id(document.properties.author),
-      ),
-    ]);
-    const all = await Promise.all(reads);
-    const meta = all.reduce<ProofMeta | undefined>((oldest, read) => (!oldest || read.meta.height < oldest.height ? read.meta : oldest), undefined);
-    return { value: all.flatMap((read) => read.value), meta: meta as ProofMeta };
+  async decisions(siteId: string, targets: { comments?: readonly string[]; authors?: readonly string[] }): Promise<Proved<Decision[]>> {
+    const reads: Array<() => Promise<Proved<Decision[]>>> = [];
+    for (const [field, ids] of [
+      ['comment', targets.comments ?? []],
+      ['author', targets.authors ?? []],
+    ] as const) {
+      const unique = [...new Set(ids)];
+      for (let i = 0; i < unique.length; i += TARGETS) reads.push(() => this.decisionsOn(siteId, field, unique.slice(i, i + TARGETS)));
+    }
+    const all = await bounded(reads, READS_AT_ONCE);
+    return { value: all.flatMap((read) => read.value), meta: oldestOf(all.map((read) => read.meta)) ?? NOTHING_READ };
+  }
+
+  private async decisionsOn(siteId: string, field: 'comment' | 'author', ids: string[]): Promise<Proved<Decision[]>> {
+    const out: Decision[] = [];
+    const metas: ProofMeta[] = [];
+    let after: string | undefined;
+    for (;;) {
+      const page = await this.fetch('decision', [['site', '==', siteId], [field, 'in', ids]], [[field, 'asc']], decodeDecision, PAGE, after);
+      out.push(...page.items);
+      metas.push(page.meta);
+      if (page.returned < PAGE || !page.last) break;
+      after = page.last.id;
+    }
+    return { value: out, meta: oldestOf(metas) as ProofMeta };
   }
 
   /** The decision `writerId` made on one comment or author, if any. */
   async decisionOf(siteId: string, writerId: string, target: DecisionTarget): Promise<Proved<Decision | undefined>> {
-    const where: Where[] =
-      'commentId' in target
-        ? [
-            ['site', '==', siteId],
-            ['thread', '==', target.thread],
-            ['$ownerId', '==', writerId],
-            ['comment', '==', target.commentId],
-          ]
-        : [
-            ['site', '==', siteId],
-            ['$ownerId', '==', writerId],
-            ['author', '==', target.authorId],
-          ];
-    const { items, meta } = await this.fetch('decision', where, [], decodeDecision, 1);
+    const which: Where = 'commentId' in target ? ['comment', '==', target.commentId] : ['author', '==', target.authorId];
+    const { items, meta } = await this.fetch('decision', [['site', '==', siteId], which, ['$ownerId', '==', writerId]], [], decodeDecision, 1);
     return { value: items[0], meta };
   }
 
@@ -717,16 +742,28 @@ export class SocialReader {
   }
 
   /**
-   * Votes per option, one proved count query over the tally index grouped by choice. Platform refuses
-   * a vote at or after `closesAt`, so every counted vote was cast while the poll was open.
+   * Votes per option, one proved count query per vote version this code knows, over the tally index
+   * grouped by choice: a vote in a newer version is not counted. Platform refuses a vote at or after
+   * `closesAt`, so every counted vote was cast while the poll was open.
    */
   async tally(poll: Poll): Promise<Proved<Tally>> {
-    const where: Where[] = [
-      ['poll', '==', poll.id],
-      ['choice', 'in', poll.options.map((_, index) => index)],
-    ];
-    const { value, meta } = await this.count('vote', where, ['choice']);
-    return { value: tallyFrom(poll, value, meta.timeMs), meta };
+    const reads = await Promise.all(
+      Array.from({ length: SOCIAL_FORMATS.vote }, (_, index) =>
+        this.count(
+          'vote',
+          [
+            ['poll', '==', poll.id],
+            ['v', '==', index + 1],
+            ['choice', 'in', poll.options.map((_, choice) => choice)],
+          ],
+          ['choice'],
+        ),
+      ),
+    );
+    const counts = new Map<string, bigint>();
+    for (const read of reads) for (const [key, count] of read.value) counts.set(key, (counts.get(key) ?? 0n) + count);
+    const meta = oldestOf(reads.map((read) => read.meta)) as ProofMeta;
+    return { value: tallyFrom(poll, counts, meta.timeMs), meta };
   }
 
   /** The vote `voterId` cast in `pollId`, if any and in a format this code reads: there is at most one. */
@@ -749,6 +786,17 @@ export class SocialReader {
   }
 }
 
+/** A write signed once, with the id it will have: sending it again lands it at most once. */
+export interface SignedWrite {
+  /** The id the document has once it lands. */
+  readonly id: string;
+  /** Sends the signed write and waits for Platform's answer. Each later call sends the same bytes. */
+  send(): Promise<void>;
+}
+
+/** A node answered with a nonce an earlier write of this identity already used. */
+const NONCE_TAKEN = /nonce already present(?! in past)/;
+
 /** Writes to the social contract as one identity, with a key that may be bound to the contract. */
 export class SocialWriter extends SocialReader {
   private constructor(
@@ -756,6 +804,7 @@ export class SocialWriter extends SocialReader {
     config: SocialConfig,
     readonly identityId: string,
     private readonly key: SigningKey,
+    private readonly privateKey: PrivateKey,
     private readonly settings?: PutSettings,
   ) {
     super(sdk, config);
@@ -771,15 +820,18 @@ export class SocialWriter extends SocialReader {
    */
   static async on(sdk: EvoSDK, config: SocialConfig, credentials: Credentials, settings?: PutSettings): Promise<SocialWriter> {
     const key = await signingKey(sdk, { network: config.network, contractId: config.contractId }, credentials, ['HIGH', 'CRITICAL'], 'comment or vote');
-    return new SocialWriter(sdk, config, credentials.identityId, key, settings);
+    const privateKey = credentials.privateKey ? PrivateKey.fromBytes(credentials.privateKey, config.network) : PrivateKey.fromWIF(credentials.privateKeyWif ?? '');
+    return new SocialWriter(sdk, config, credentials.identityId, key, privateKey, settings);
   }
 
   /** Drops the signing key held in the SDK's memory. */
   forget(): void {
-    try {
-      this.key.signer.free();
-    } catch {
-      // already freed
+    for (const held of [this.key.signer, this.privateKey]) {
+      try {
+        held.free();
+      } catch {
+        // already freed
+      }
     }
   }
 
@@ -819,6 +871,53 @@ export class SocialWriter extends SocialReader {
     return text((domain.toObject() as Record<string, unknown>).label);
   }
 
+  /**
+   * A comment under one of this identity's names, signed now and sent by `send`. Its id is fixed, so
+   * an answer that never came is settled by sending the same bytes again, or by `getComment(id)`.
+   */
+  async signComment(comment: NewComment): Promise<SignedWrite> {
+    const properties = { ...commentProperties(comment), label: await this.ownName(comment.label) };
+    const base = new Document({ properties: {}, documentTypeName: 'comment', dataContractId: this.config.contractId, ownerId: this.identityId } as never);
+    const object = { ...(base.toObject() as object), ...properties };
+    const signAt = (nonce: bigint): { id: string; bytes: Uint8Array } => {
+      const document = Document.fromObject(object as never, this.sdk.wasm.version() as never);
+      const create = new DocumentCreateTransition({ document, identityContractNonce: nonce });
+      const transition = BatchTransition.fromBatchedTransitions([new BatchedTransition(create.toDocumentTransition())], this.identityId, 0).toStateTransition();
+      transition.sign(this.privateKey, this.key.identityKey);
+      return { id: document.id.toBase58(), bytes: transition.toBytes() };
+    };
+    let nonce = (((await this.sdk.identities.contractNonce(this.identityId, this.config.contractId)) ?? 0n) & 0xffffffffffn) + 1n;
+    let signed = signAt(nonce);
+    let sends = 0;
+    let bumps = 0;
+    const settings = { ...this.settings, retries: 0 };
+    return {
+      get id() {
+        return signed.id;
+      },
+      send: async () => {
+        for (;;) {
+          const transition = StateTransition.fromBytes(signed.bytes);
+          try {
+            await this.sdk.stateTransitions.broadcastStateTransition(transition, settings);
+          } catch (error) {
+            // Bytes refused for their nonce the first time they are sent never reached a block, so
+            // signing again at the next nonce cannot write twice.
+            if (sends === 0 && bumps++ < 3 && NONCE_TAKEN.test(String((error as Error)?.message ?? error))) {
+              signed = signAt(++nonce);
+              continue;
+            }
+            sends++;
+            throw error;
+          }
+          sends++;
+          await this.sdk.stateTransitions.waitForResponse(transition, settings);
+          return;
+        }
+      },
+    };
+  }
+
   /** Posts a comment under one of this identity's names. Returns its id. */
   async postComment(comment: NewComment): Promise<string> {
     const properties = commentProperties(comment);
@@ -852,13 +951,14 @@ export class SocialWriter extends SocialReader {
 
   /**
    * Hides or shows a comment, or hides every comment of an author, on a site this identity owns or
-   * moderates. One decision per writer and target: a later one replaces it.
+   * moderates. One decision per writer and target: a later one replaces it. The same decision is
+   * written again when it dates from an earlier term of this moderator, which readers do not count.
    */
   async decide(siteId: string, target: DecisionTarget, state: DecisionState): Promise<string> {
     const properties = decisionProperties(siteId, target, state);
-    const current = (await this.decisionOf(siteId, this.identityId, target)).value;
-    if (current?.state === state) return current.id;
-    return current ? this.replace('decision', current.id, current.revision, properties) : this.create('decision', properties);
+    const [current, member] = await Promise.all([this.decisionOf(siteId, this.identityId, target), this.memberOf(siteId, this.identityId)]);
+    if (current.value?.state === state && current.value.updatedAt >= (member.value?.updatedAt ?? 0)) return current.value.id;
+    return current.value ? this.replace('decision', current.value.id, current.value.revision, properties) : this.create('decision', properties);
   }
 
   /** Deletes one of this identity's decisions, as if it had never been made. */

@@ -111,13 +111,12 @@ describe('the dash-sites-social contract', () => {
         documentsMutable: true,
         canBeDeleted: true,
         required: ['site', 'state', 'v', '$createdAt', '$updatedAt'],
-        dependentRequired: { comment: ['thread'], thread: ['comment'] },
         propertyConstraints: { commentOrAuthor: { equal: [{ countPresent: ['comment', 'author'] }, 1] } },
         indices: [
-          { name: 'comment', properties: [{ site: 'asc' }, { thread: 'asc' }, { $ownerId: 'asc' }, { comment: 'asc' }], unique: true, skipIfAbsent: true },
-          { name: 'author', properties: [{ site: 'asc' }, { $ownerId: 'asc' }, { author: 'asc' }], unique: true, skipIfAbsent: true },
+          { name: 'comment', properties: [{ site: 'asc' }, { comment: 'asc' }, { $ownerId: 'asc' }], unique: true, skipIfAbsent: true },
+          { name: 'author', properties: [{ site: 'asc' }, { author: 'asc' }, { $ownerId: 'asc' }], unique: true, skipIfAbsent: true },
         ],
-        positions: { site: 0, thread: 1, comment: 2, author: 3, state: 4, v: 5 },
+        positions: { site: 0, comment: 1, author: 2, state: 3, v: 4 },
       },
       poll: {
         ...owned,
@@ -139,7 +138,7 @@ describe('the dash-sites-social contract', () => {
         },
         indices: [
           { name: 'voter', properties: [{ poll: 'asc' }, { $ownerId: 'asc' }], unique: true },
-          { name: 'tally', properties: [{ poll: 'asc' }, { choice: 'asc' }], countable: 'countable' },
+          { name: 'tally', properties: [{ poll: 'asc' }, { v: 'asc' }, { choice: 'asc' }], countable: 'countable' },
         ],
         positions: { poll: 0, choice: 1, ...name, v: 5 },
       },
@@ -167,7 +166,7 @@ describe('the dash-sites-social contract', () => {
       'member.site': { ...site, where: owner },
       'member.identity': { type: 'identity' },
       'decision.site': { anyOf: [{ ...site, where: owner }, { type: 'deletableDocument', documentType: 'member', findBy: { site: '.', identity: '$ownerId' }, where: { role: { const: 1 } } }] },
-      'decision.comment': { type: 'deletableDocument', documentType: 'comment', where: { site: 'site', thread: 'thread' } },
+      'decision.comment': { type: 'deletableDocument', documentType: 'comment', where: { site: 'site' } },
       'poll.site': { ...site, where: owner },
       'vote.poll': { type: 'permanentDocument', documentType: 'poll' },
       'vote.normalizedLabel': name,
@@ -182,7 +181,7 @@ describe('the dash-sites-social contract', () => {
   });
 
   it('is the schema its rules and costs were rehearsed on', () => {
-    expect(sha256Hex(new TextEncoder().encode(JSON.stringify(template())))).toBe('c40d0d66dd2538572750aa9c326515ebcd7912f3ffcf03af7d42d5ef50a2ba82');
+    expect(sha256Hex(new TextEncoder().encode(JSON.stringify(template())))).toBe('32754c9e62b517af33e8aff6f2bcf343aff8997c700eb0f9ceea4d976c96a172');
   });
 
   it('is the contract registered on testnet, read-only, by the owner of the testnet dash-sites contract', () => {
