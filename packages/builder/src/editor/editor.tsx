@@ -246,8 +246,8 @@ interface Actions {
   go(at: At): void;
   /** Says something in passing, at the bottom of the editor. */
   say(text: string): void;
-  /** Replaces the model. With `remount`, the page being edited is read again from it. */
-  change(model: PageModel, options?: { at?: At; remount?: boolean }): void;
+  /** Replaces the model, or makes the next one from the model as it is now. With `remount`, the page being edited is read again from it. */
+  change(model: PageModel | ((now: PageModel) => PageModel), options?: { at?: At; remount?: boolean }): void;
 }
 
 function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; close: () => void }) {
@@ -366,14 +366,14 @@ function Typed({ value, onChange, multiline, ...rest }: { value: string; onChang
 
 function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   const { model } = site;
-  const set = (patch: Partial<PageModel['site']>): void => actions.change(tidyPageModel({ ...model, site: { ...model.site, ...patch } }));
+  const set = (patch: Partial<PageModel['site']>): void => actions.change((now) => ({ ...now, site: { ...now.site, ...patch } }));
   const links = model.site.links;
   return (
     <>
       <p className="ed-head">Look</p>
       <div className="ed-looks" role="group" aria-label="Look">
         {(Object.keys(THEMES) as Theme[]).map((name) => (
-          <button key={name} type="button" aria-pressed={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change({ ...model, theme: name })}>
+          <button key={name} type="button" aria-pressed={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change((now) => ({ ...now, theme: name }))}>
             <span className="ed-swatch" aria-hidden="true">
               {swatch(name).map((colors, index) => (
                 <span key={index} style={{ background: colors.bg, color: colors.fg }}>
@@ -583,7 +583,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
       go: (next) => setAt(next),
       say: setToast,
       change: (next, how = {}) => {
-        report(tidyPageModel(next), Boolean(how.at ?? how.remount));
+        report(tidyPageModel(typeof next === 'function' ? next(latest.current) : next), Boolean(how.at ?? how.remount));
         if (how.at) setAt(how.at);
         if (how.remount) setMount((count) => count + 1);
       },
