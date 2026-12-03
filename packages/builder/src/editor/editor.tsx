@@ -8,7 +8,7 @@ import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blo
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
 import { newPolls, onPublishedPollsChange, POLL_CREDITS, publishedPolls, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
-import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
+import { BLOCK_TYPES, dashName, MAX_BLOCKS, MAX_INVITED, MAX_MODERATORS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
 import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
@@ -386,6 +386,100 @@ function Typed({ value, onChange, multiline, ...rest }: { value: string; onChang
   return multiline ? <textarea rows={2} {...props} /> : <input type="text" {...props} />;
 }
 
+const MODES: Array<{ value: PageModel['site']['comments']; label: string; note: string }> = [
+  { value: 'open', label: 'Anyone with a Dash name', note: 'Comments show at once. You and your moderators can hide a comment or mute an author.' },
+  { value: 'approve', label: 'Anyone, once approved', note: 'A comment shows to others once you or a moderator approves it. Its author sees it marked as waiting.' },
+  { value: 'invited', label: 'Only people you invite', note: 'Dash Platform takes comments only from you, your moderators and the people you invite.' },
+];
+
+/** Dash names, added one at a time and checked as names; publishing finds whose each one is. */
+function NamesField({ label, note, names, max, set }: { label: string; note: string; names: Array<{ name: string }>; max: number; set: (names: Array<{ name: string }>) => void }) {
+  const [typed, setTyped] = useState('');
+  const [problem, setProblem] = useState('');
+  const add = (): void => {
+    const name = dashName(typed);
+    if (!name) return setProblem('Enter a Dash name such as alice or alice.dash.');
+    if (names.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) return setProblem(`${name}.dash is already listed.`);
+    set([...names, { name }]);
+    setTyped('');
+    setProblem('');
+  };
+  return (
+    <div className="ed-names">
+      <p className="ed-sub">{label}</p>
+      <p className="ed-note">{note}</p>
+      {names.length > 0 ? (
+        <ul className="ed-chips">
+          {names.map((entry, index) => (
+            <li key={entry.name}>
+              <span dir="auto">{entry.name}.dash</span>
+              <button type="button" aria-label={`Remove ${entry.name}.dash`} title="Remove" onClick={() => set(names.filter((_, at) => at !== index))}>
+                <Icon d={GLYPHS.close} size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="ed-namerow">
+        <input
+          type="text"
+          aria-label={`Add to ${label.toLowerCase()}`}
+          placeholder="alice.dash"
+          value={typed}
+          autoCapitalize="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            setProblem('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="ed-addname" disabled={names.length >= max || !typed.trim()} onClick={add}>
+          Add
+        </button>
+      </div>
+      {problem ? (
+        <p className="ed-note ed-problem" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function CommentSettings({ model, set }: { model: PageModel; set: (patch: Partial<PageModel['site']>) => void }) {
+  return (
+    <>
+      <p className="ed-head">Comments</p>
+      <p className="ed-note">Who may comment on this site's Comments blocks. Publishing writes it to Dash Platform with your key, and every visitor's page reads it from there.</p>
+      <div className="ed-modes" role="radiogroup" aria-label="Who may comment">
+        {MODES.map((mode) => (
+          <label key={mode.value} className="ed-mode">
+            <input type="radio" name="comment-mode" checked={model.site.comments === mode.value} onChange={() => set({ comments: mode.value })} />
+            <span>
+              <b>{mode.label}</b>
+              <span className="ed-note">{mode.note}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided." names={model.site.moderators} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
+      <NamesField
+        label="Invited commenters"
+        note={model.site.comments === 'invited' ? 'Only they, your moderators and you can comment.' : 'Their comments show without waiting for approval. They are the ones invited if you choose "Only people you invite".'}
+        names={model.site.invited}
+        max={MAX_INVITED}
+        set={(invited) => set({ invited })}
+      />
+    </>
+  );
+}
+
 function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   const { model } = site;
   const set = (patch: Partial<PageModel['site']>): void => actions.change((now) => ({ ...now, site: { ...now.site, ...patch } }));
@@ -455,6 +549,7 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
         <span>Footer, shown at the bottom of every page</span>
         <Typed multiline value={model.site.footer} maxLength={400} onChange={(footer) => set({ footer })} />
       </label>
+      {socialReady(site.network) ? <CommentSettings model={model} set={set} /> : null}
     </>
   );
 }
