@@ -391,11 +391,13 @@ class PollWidget {
         if (!result) return this.draw({ busy: undefined, notice: { ok: false, text: CLOSED } });
         if (!result.ok) return this.draw({ busy: undefined, notice: { ok: false, text: result.error ?? 'The Dash tab could not vote.' } });
         this.draw({ busy: 'Voted. Reading the new count from Dash Platform…' });
-        for (let attempt = 0; attempt < REFRESH_TRIES && this.state.mine === undefined; attempt++) {
+        // The vote and the count are two reads, and a node a block behind can answer the second.
+        const counted = (): boolean => this.state.mine !== undefined && (this.state.counts?.[this.state.mine] ?? 0) > 0;
+        for (let attempt = 0; attempt < REFRESH_TRIES && !counted(); attempt++) {
           await this.load(true);
-          if (this.state.mine === undefined) await sleep(REFRESH_MS);
+          if (!counted()) await sleep(REFRESH_MS);
         }
-        this.draw({ busy: undefined, notice: { ok: true, text: this.state.mine !== undefined ? 'Your vote is counted.' : NOT_YET } });
+        this.draw({ busy: undefined, notice: { ok: true, text: counted() ? 'Your vote is counted.' : NOT_YET } });
       },
       (error: unknown) => this.draw({ busy: undefined, notice: { ok: false, text: plain(error) } }),
     );
