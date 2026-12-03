@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gzipSync, zipSync } from 'fflate';
-import { describeSource, ImportError, importSite, rebased, references, untar, type ImportProgress } from '../src/import-url.js';
+import { describeSource, ImportError, importSite, rebased, references, unpinned, untar, type ImportProgress } from '../src/import-url.js';
 
 const utf8 = new TextEncoder();
 const read = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -336,6 +336,25 @@ describe('a live website', () => {
 <img src="/a.png" srcset="/a.png 1x, /b.png 2x, /other/c.png 3x"><a href="https://alice.example.evil.example/blog/x">Not us</a>
 <meta http-equiv="refresh" content="0; url=/new/"><div style="background:url('/bg.jpg')"></div><a href="/?page=2">Next</a><a href="notes/">Notes</a>`);
     expect(rebased('@import "/blog/a.css";p{background:url(/blog/i/t.png)}q{background:url("/fonts/a.woff2")}', 'css', 'https://alice.example', '/blog/')).toBe('@import "/a.css";p{background:url(/i/t.png)}q{background:url("/fonts/a.woff2")}');
+  });
+
+  it('writes a base address for the root once, also when it names the folder twice', () => {
+    expect(rebased('<base href="/blog/blog/"><link href="x.css">', 'html', 'https://alice.example', '/blog/')).toBe('<base href="/blog/"><link href="x.css">');
+  });
+
+  it('drops the digest of a stylesheet or script the site itself holds, and keeps one at another host', async () => {
+    const ours = (reference: string): boolean => reference.startsWith('/blog/') || !/^(https?:)?\/\//.test(reference);
+    expect(unpinned('<link rel="stylesheet" href="s.css" integrity="sha384-abc" crossorigin><script src=\'https://cdn.example/a.js\' integrity=\'sha384-def\'></script><script integrity=sha384-ghi src=/blog/a.js></script><a href="s.css">integrity="x"</a>', ours)).toBe(
+      '<link rel="stylesheet" href="s.css" crossorigin><script src=\'https://cdn.example/a.js\' integrity=\'sha384-def\'></script><script src=/blog/a.js></script><a href="s.css">integrity="x"</a>',
+    );
+    const { fetch } = web({
+      'https://alice.example/blog/': html('<link rel="stylesheet" href="/blog/s.css" integrity="sha384-abc"><script src="https://cdn.example/a.js" integrity="sha384-def"></script>'),
+      'https://alice.example/blog/s.css': css('p{background:url(/blog/bg.png)}'),
+      'https://alice.example/blog/bg.png': { body: 'png', type: 'image/png' },
+    });
+    const site = await importSite('https://alice.example/blog/', { fetch });
+    expect(read(site.files.find((file) => file.path === 'index.html')!.bytes)).toBe('<link rel="stylesheet" href="/s.css"><script src="https://cdn.example/a.js" integrity="sha384-def"></script>');
+    expect(read(site.files.find((file) => file.path === 's.css')!.bytes)).toBe('p{background:url(/bg.png)}');
   });
 
   it('stores pages, stylesheets and scripts as UTF-8, which is how a Dash Site serves them', async () => {

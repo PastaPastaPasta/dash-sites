@@ -504,8 +504,24 @@ export function rebased(body: string, kind: 'html' | 'css', origin: string, scop
   return styled(body)
     .replace(ATTRIBUTE, one)
     .replace(SRCSET, (match, double?: string, single?: string) => swap(match, double ?? single, candidates))
-    .replace(REFRESH, one)
-    .replace(BASE, one);
+    .replace(REFRESH, one);
+}
+
+const PINNED = /<(?:link|script)(?=\s)[^>]{0,4000}?\sintegrity\s*=[^>]{0,4000}>/gi;
+const REFERENCE = new RegExp(`\\s(?:href|src)\\s*=\\s*${quoted}`, 'i');
+const INTEGRITY = new RegExp(`\\sintegrity\\s*=\\s*${quoted}`, 'i');
+
+/**
+ * A page without the `integrity` digest on each stylesheet and script that `ours` says the site
+ * itself holds. Fetching may store such a file in other bytes (as UTF-8, or with its references
+ * written for the root), and the browser would then refuse it. A file of the site is checked
+ * against the site's own record, so the digest adds nothing there. One at another host is kept.
+ */
+export function unpinned(body: string, ours: (reference: string) => boolean): string {
+  return body.replace(PINNED, (tag) => {
+    const found = REFERENCE.exec(tag);
+    return found && ours(entities(first(found))) ? tag.replace(INTEGRITY, '') : tag;
+  });
 }
 
 /** The address turned out to be an archive, not a page. */
@@ -529,9 +545,18 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
   let scripted = false;
   let refused = 0;
   let wave: Array<{ url: URL; optional?: boolean }> = [{ url: start }, { url: new URL(`${scope}sitemap.xml`, start), optional: true }];
-  const atRoot = (bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+  const within = (reference: string, base: URL): boolean => {
+    try {
+      return inScope(new URL(reference, base));
+    } catch {
+      return false;
+    }
+  };
+  /** A page or stylesheet as it is stored: its bytes as fetched unless something in it had to change. */
+  const kept = (bytes: Uint8Array, kind: 'html' | 'css', base: URL): Uint8Array => {
     const body = bytewise(bytes);
-    const moved = rebased(body, kind, start.origin, scope);
+    const loose = kind === 'html' ? unpinned(body, (reference) => within(reference, base)) : body;
+    const moved = scope === '/' ? loose : rebased(loose, kind, start.origin, scope);
     return moved === body ? bytes : fromBytewise(moved);
   };
 
@@ -576,18 +601,18 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     if (files.size >= run.maxFiles || held + bytes.length > run.maxBytes) throw tooLarge(run);
     const kind = html ? 'html' : /\btext\/css/.test(type) ? 'css' : /\bxml/.test(type) && path.endsWith('sitemap.xml') ? 'sitemap' : /\bjson/.test(type) && /manifest/.test(path) ? 'manifest' : undefined;
     const body = kind ? text.decode(bytes) : '';
-    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(bytes, kind) : bytes;
-    held += stored.length;
-    files.set(path, { bytes: stored, query: landed.search });
-    run.progress({ phase: 'fetching', done: files.size });
-    if (!kind) return;
-    if (html && (/<script[^>]{1,2000}?type\s*=\s*["']?module/i.test(body) || /<(div|main)\s[^>]{0,2000}?id\s*=\s*["']?(root|app|__next|__nuxt)["']?[^>]{0,2000}>\s*<\/\1>/i.test(body))) scripted = true;
     const declared = html ? BASE.exec(body) : null;
     let base = landed;
     if (declared) {
       const wanted = new URL(first(declared), landed);
       if (wanted.origin === start.origin) base = wanted;
     }
+    const stored = kind === 'html' || kind === 'css' ? kept(bytes, kind, base) : bytes;
+    held += stored.length;
+    files.set(path, { bytes: stored, query: landed.search });
+    run.progress({ phase: 'fetching', done: files.size });
+    if (!kind) return;
+    if (html && (/<script[^>]{1,2000}?type\s*=\s*["']?module/i.test(body) || /<(div|main)\s[^>]{0,2000}?id\s*=\s*["']?(root|app|__next|__nuxt)["']?[^>]{0,2000}>\s*<\/\1>/i.test(body))) scripted = true;
     for (const reference of references(body, kind)) {
       if (/^(#|mailto:|tel:|javascript:|data:|blob:|about:)/i.test(reference)) continue;
       let target: URL;
