@@ -5,7 +5,7 @@
  * setting on its own. Flat rules only, so the builder can keep only the rules a page uses.
  */
 export const WIDGET_CSS = [
-  'dash-comments,dash-poll,dash-login{display:block;--dw-fg:var(--fg,CanvasText);--dw-muted:var(--muted,color-mix(in srgb,CanvasText 64%,Canvas));--dw-line:var(--line,color-mix(in srgb,CanvasText 20%,Canvas));--dw-accent:var(--accent,LinkText);--dw-on:var(--on,Canvas);--dw-card:var(--card,color-mix(in srgb,CanvasText 4%,Canvas));--dw-r:var(--r,8px);color:var(--dw-fg)}',
+  'dash-comments,dash-poll,dash-login{display:block;--dw-fg:var(--fg,CanvasText);--dw-muted:var(--muted,color-mix(in srgb,CanvasText 64%,Canvas));--dw-line:var(--line,color-mix(in srgb,CanvasText 20%,Canvas));--dw-accent:var(--accent,LinkText);--dw-link:var(--link,var(--accent,LinkText));--dw-on:var(--on,Canvas);--dw-card:var(--card,color-mix(in srgb,CanvasText 4%,Canvas));--dw-r:var(--r,8px);color:var(--dw-fg)}',
   'dash-comments *,dash-poll *,dash-login *{box-sizing:border-box}',
   '.dw-own{color-scheme:light dark;background:Canvas;color:CanvasText;padding:16px 20px;border:1px solid var(--dw-line);border-radius:var(--dw-r);font:16px/1.55 system-ui,sans-serif}',
   '.dw{margin-block:2.5em}',
@@ -19,9 +19,9 @@ export const WIDGET_CSS = [
   '.dw-as{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;font-size:.9rem;color:var(--dw-muted);min-height:2.6rem}',
   '.dw-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.6rem;padding:.5em 1.2em;font:inherit;font-size:.95rem;font-weight:650;color:var(--dw-on);background:var(--dw-accent);border:1.5px solid var(--dw-accent);border-radius:var(--dw-r);cursor:pointer}',
   '.dw-btn:disabled{opacity:.6;cursor:default}',
-  '.dw-ghost{color:var(--dw-accent);background:none}',
+  '.dw-ghost{color:var(--dw-link);background:none}',
   '.dw-more{width:100%;margin-top:1em}',
-  '.dw-a{padding:2px 0;font:inherit;font-size:.85rem;color:var(--dw-accent);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
+  '.dw-a{padding:2px 0;font:inherit;font-size:.85rem;color:var(--dw-link);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
   '.dw-a:disabled{color:var(--dw-muted);cursor:default}',
   '.dw-body{min-height:11rem}',
   '.dw-list{list-style:none;margin:0;padding:0}',

@@ -647,6 +647,15 @@ async function socialWriterFor(credentials: { identityId: string; privateKey?: U
   }
 }
 
+/** Which of these polls, by slug, a site record has open on Platform. */
+async function pollsOpen(siteId: string, slugs: string[]): Promise<string[]> {
+  const module = await loadSocial();
+  const reader = social ?? (await module.SocialReader.connect(module.socialConfig(NETWORK)));
+  const open: string[] = [];
+  for (const slug of slugs) if ((await reader.getPoll(siteId, slug)).value) open.push(slug);
+  return open;
+}
+
 /**
  * Opens the polls the site asks for that it does not have yet. Platform takes a poll only from the
  * identity that wrote the site record, so this runs after the record is written. Says what it did.
@@ -654,14 +663,11 @@ async function socialWriterFor(credentials: { identityId: string; privateKey?: U
 async function openPolls(siteId: string, say: (text: string) => void): Promise<string> {
   const polls = pagePolls();
   if (polls.length === 0) return '';
-  const module = await loadSocial();
-  const reader = social ?? (await module.SocialReader.connect(module.socialConfig(NETWORK)));
-  const open: string[] = [];
-  const missing = [];
-  for (const poll of polls) {
-    if ((await reader.getPoll(siteId, poll.slug)).value) open.push(poll.slug);
-    else missing.push(poll);
-  }
+  const open = await pollsOpen(
+    siteId,
+    polls.map((poll) => poll.slug),
+  );
+  const missing = polls.filter((poll) => !open.includes(poll.slug));
   setPublishedPolls(open);
   if (missing.length === 0) return '';
   const count = missing.length === 1 ? 'Its poll is' : `${missing.length} of its polls are`;
@@ -786,7 +792,7 @@ function start(): void {
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
-  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, onChange: refresh });
+  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, onChange: refresh });
   const price = (file: SiteFile): string | undefined => {
     if (!currentFees()) return 'cost not known yet';
     const costs = platformPrice(file);

@@ -75,6 +75,15 @@ function hidesOf(network: Network, site: SiteOnPlatform, fresh: boolean): Promis
   return found;
 }
 
+/** A site's hides as Platform holds them now. */
+export const readHides = (network: Network, site: SiteOnPlatform): Promise<Hide[]> => hidesOf(network, site, true);
+
+/** One comment as Platform holds it now, or nothing once it is deleted. */
+export async function readComment(network: Network, id: string): Promise<Comment | undefined> {
+  const { social } = await connect(network);
+  return (await social.getComment(id)).value;
+}
+
 export interface ThreadPage {
   /** In the order asked for. A comment the site's owner hid carries the hide; only the owner is shown those. */
   items: Array<{ comment: Comment; hide?: Hide }>;

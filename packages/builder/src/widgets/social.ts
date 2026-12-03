@@ -13,6 +13,7 @@ const SIGNIN_KEY = `dash-widgets.signin.${NETWORK}`;
 const REFRESH_TRIES = 20;
 const REFRESH_MS = 3000;
 const NOT_YET = 'Written to Dash Platform. It has not shown up here yet; reload in a minute to see it.';
+const HIDDEN_FROM_OTHERS = 'Posted. The owner of this site hides your comments, so other visitors do not see it.';
 
 const plain = (error: unknown): string => String((error as Error)?.message ?? error);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -276,16 +277,16 @@ class CommentsWidget {
       case 'cancel-reply':
         return this.update({ replyingTo: undefined });
       case 'delete':
-        if (comment) this.write({ kind: 'delete', site: this.site?.label ?? '', comment: id }, 'Deleting in the Dash tab…', (items) => !items.some((item) => item.comment.id === id), 'Deleted.');
+        if (comment) this.write({ kind: 'delete', site: this.site?.label ?? '', comment: id }, 'Deleting in the Dash tab…', async (read) => !(await read.readComment(NETWORK, id)), 'Deleted.');
         return;
       case 'hide':
-        this.write({ kind: 'hide', site: this.site?.label ?? '', comment: id }, 'Hiding in the Dash tab…', (items) => items.some((item) => item.comment.id === id && item.hide), 'Hidden. Visitors no longer see it.');
+        this.write({ kind: 'hide', site: this.site?.label ?? '', comment: id }, 'Hiding in the Dash tab…', async (read, site) => (await read.readHides(NETWORK, site)).some((hide) => hide.commentId === id), 'Hidden. Visitors no longer see it.');
         return;
       case 'mute':
-        this.write({ kind: 'mute', site: this.site?.label ?? '', author: id }, 'Muting in the Dash tab…', (items) => items.some((item) => item.comment.authorId === id && item.hide?.authorId === id), 'Muted. Visitors no longer see comments by this author.');
+        this.write({ kind: 'mute', site: this.site?.label ?? '', author: id }, 'Muting in the Dash tab…', async (read, site) => (await read.readHides(NETWORK, site)).some((hide) => hide.authorId === id), 'Muted. Visitors no longer see comments by this author.');
         return;
       case 'unhide':
-        this.write({ kind: 'unhide', site: this.site?.label ?? '', hide: id }, 'Showing it again in the Dash tab…', (items) => !items.some((item) => item.hide?.id === id), 'Visitors see it again.');
+        this.write({ kind: 'unhide', site: this.site?.label ?? '', hide: id }, 'Showing it again in the Dash tab…', async (read, site) => !(await read.readHides(NETWORK, site)).some((hide) => hide.id === id), 'Visitors see it again.');
         return;
     }
   }
@@ -295,16 +296,21 @@ class CommentsWidget {
     const text = field.value.trim();
     if (!this.site || this.state.status !== 'ready') return this.update({ notice: { ok: false, text: 'Wait until the comments have been read, then post.' } });
     if (!isCommentText(text)) return this.update({ notice: { ok: false, text: text ? 'A comment is at most 2,000 characters.' : 'Write something first.' } });
-    const before = this.state.count ?? 0;
     const replyTo = this.state.replyingTo?.id;
-    this.write({ kind: 'comment', site: this.site.label, thread: this.thread, text, ...(replyTo ? { replyTo } : {}) }, 'Waiting for the Dash tab…', () => (this.state.count ?? 0) > before, 'Posted.', () => {
+    const posted = async (read: typeof Read, site: Read.SiteOnPlatform, result: WidgetResult): Promise<boolean | string> => {
+      const author = result.signedIn?.identityId ?? viewer?.identityId;
+      const newest = await read.readThread(NETWORK, site, this.thread, { order: 'desc', limit: 10, fresh: true });
+      const mine = newest.items.find((item) => item.comment.authorId === author && item.comment.text === text && item.comment.replyTo === replyTo);
+      return mine?.hide ? HIDDEN_FROM_OTHERS : mine !== undefined;
+    };
+    this.write({ kind: 'comment', site: this.site.label, thread: this.thread, text, ...(replyTo ? { replyTo } : {}) }, 'Waiting for the Dash tab…', posted, 'Posted.', () => {
       field.value = '';
       this.update({ replyingTo: undefined });
     });
   }
 
-  /** Sends one write to the write site, then reads until Platform shows it. */
-  private write(action: WidgetAction, busy: string, landed: (items: CommentsWidget['items']) => boolean, done: string, onDone?: () => void): void {
+  /** Sends one write to the write site, then asks Platform until it holds it. `landed` may answer with its own words for the notice. */
+  private write(action: WidgetAction, busy: string, landed: (read: typeof Read, site: Read.SiteOnPlatform, result: WidgetResult) => Promise<boolean | string>, done: string, onDone?: () => void): void {
     if (this.state.busy) return;
     const asked = ask(this.element, action);
     this.update({ busy, notice: undefined });
@@ -314,13 +320,16 @@ class CommentsWidget {
         if (!result.ok) return this.update({ busy: undefined, notice: { ok: false, text: result.error ?? 'The Dash tab could not write this.' } });
         onDone?.();
         this.update({ busy: 'Written. Reading it back from Dash Platform…' });
-        let shown = false;
-        for (let attempt = 0; attempt < REFRESH_TRIES && !shown; attempt++) {
-          await this.load(true).catch(() => undefined);
-          shown = landed(this.items);
+        const site = this.site;
+        let shown: boolean | string = false;
+        for (let attempt = 0; site && attempt < REFRESH_TRIES && !shown; attempt++) {
+          shown = await loadRead()
+            .then((read) => landed(read, site, result))
+            .catch(() => false);
           if (!shown) await sleep(REFRESH_MS);
         }
-        this.update({ busy: undefined, notice: { ok: true, text: shown ? done : NOT_YET } });
+        await this.load(true).catch(() => undefined);
+        this.update({ busy: undefined, notice: { ok: true, text: typeof shown === 'string' ? shown : shown ? done : NOT_YET } });
       },
       (error: unknown) => this.update({ busy: undefined, notice: { ok: false, text: plain(error) } }),
     );

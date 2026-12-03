@@ -29,6 +29,8 @@ export interface PageTabOptions {
   identity(): string | undefined;
   /** How files kept outside Platform are fetched when a published page is opened again. */
   places: PlaceFetchers;
+  /** Which of these polls, by slug, a site record has open on Platform. */
+  pollsOpen(siteId: string, slugs: string[]): Promise<string[]>;
   /** Called whenever the page or its images change. */
   onChange(): void;
 }
@@ -200,6 +202,8 @@ async function reopen(input: string): Promise<void> {
     });
     const { readPublishedPage, trustedOutside } = await import('./page/reopen.js');
     const opened = await readPublishedPage(connected, `${name.label}.dash`, options.places);
+    const asked = socialReady(options.network) ? sitePolls(opened.model).map((poll) => poll.slug) : [];
+    const open = asked.length > 0 ? await options.pollsOpen(opened.siteId, asked).catch(() => [] as string[]) : [];
     if (revision !== started) {
       status.textContent = `The site you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
       return;
@@ -207,7 +211,7 @@ async function reopen(input: string): Promise<void> {
     const trusted = trustedOutside(opened, options.identity());
     for (const file of trusted) rememberOutside(file.sha256, file.places);
     setSiteAssets(opened.assets);
-    setPublishedPolls(sitePolls(opened.model).map((poll) => poll.slug));
+    setPublishedPolls(open);
     setPageModel(opened.model);
     const outside = opened.outside.length - trusted.length;
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;
