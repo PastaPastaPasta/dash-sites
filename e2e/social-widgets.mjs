@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { formatDash, normalizeLabel, readerConfig } from '../packages/core/dist/index.js';
 import { EvoReader, EvoWriter } from '../packages/core/dist/evo.js';
+import { socialConfig, SocialReader } from '../packages/core/dist/social.js';
 import { closeEditor, previewTemplate, useTemplate } from './page-editor-steps.mjs';
 import { approve, revoke } from './wallet-responder.mjs';
 
@@ -43,6 +44,7 @@ const visitor = identityOf(visitorFile);
 const fileOf = { [owner]: ownerFile, [moderator]: moderatorFile, [visitor]: visitorFile };
 
 const reader = await EvoReader.connect(readerConfig(NETWORK));
+const social = await SocialReader.connect(socialConfig(NETWORK));
 const moderatorName = (await reader.listOwnedNames(moderator))[0]?.label;
 const visitorName = (await reader.listOwnedNames(visitor))[0]?.label;
 if (!moderatorName || !visitorName) throw new Error('the moderator and the visitor each need a Dash name');
@@ -177,6 +179,34 @@ async function shownOn(page, what, test, arg) {
 
 const dialog = (page) => page.locator('dialog.dw-dlg[open]');
 
+/**
+ * Watches the name while a publish runs. When the record points at a newer revision, reads the
+ * site's comment settings from a block no older than that record's: what a visitor reading the new
+ * version from then on is under. Resolves with that mode.
+ */
+function watchGoingLive() {
+  let stopped = false;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const done = (async () => {
+    const before = (await reader.getName(normalizeLabel(label))).value?.site?.revision ?? 0;
+    while (!stopped) {
+      const now = await reader.getName(normalizeLabel(label)).catch(() => undefined);
+      const record = now?.value?.site;
+      if (record && record.revision > before) {
+        for (let tries = 0; tries < 60; tries++) {
+          const settings = await social.getSettings(record.id).catch(() => undefined);
+          if (settings && settings.meta.height >= now.meta.height) return { mode: settings.value?.mode ?? 'open', revision: record.revision, height: now.meta.height };
+          await sleep(1000);
+        }
+        return { mode: 'unread', revision: record.revision, height: now.meta.height };
+      }
+      await sleep(500);
+    }
+    return undefined;
+  })();
+  return { done, stop: () => (stopped = true) };
+}
+
 /** Signs in on the page with the scripted wallet as `identity`: QR code, the wallet's answer, then "keep me signed in". */
 async function signIn(page, trigger, identity, shotsAs) {
   await page.click(trigger);
@@ -184,7 +214,7 @@ async function signIn(page, trigger, identity, shotsAs) {
   if (shotsAs) await shoot(page, `${shotsAs}-signin-code`);
   const answer = await approve({ identityFile: fileOf[identity], uri: await dialog(page).locator('a.dw-qr').getAttribute('href'), network: NETWORK });
   granted[answer.identityId].push(...answer.keyIds);
-  check(answer.keyIds.length === 1 && answer.label === `Comments on ${label.toLowerCase()}.dash`, `the page asked the wallet for one key, "${answer.label}", and got ${answer.keyIds.length}`);
+  check(answer.keyIds.length === 1 && answer.label === `Comments and votes, kept by ${label.toLowerCase()}.dash`, `the page asked the wallet for one key, "${answer.label}", and got ${answer.keyIds.length}`);
   await dialog(page).locator('[data-act=keep]').waitFor({ timeout: 240000 });
   if (shotsAs) await shoot(page, `${shotsAs}-signin-answered`);
   await dialog(page).locator('[data-act=keep]').click();
@@ -256,11 +286,17 @@ try {
   await make.locator('#cost').filter({ hasText: /DASH to publish/ }).waitFor({ timeout: 120000 });
   const estimate = await make.textContent('#page-cost');
   check(/poll/.test(estimate) && /who may comment/.test(estimate), `the cost says what the poll and who may comment add: ${estimate}`);
+  const beside = await make.textContent('#cost');
+  check(/poll/.test(beside) && /who may comment/.test(beside), `beside the Publish button, the cost says what the poll and who may comment add: ${beside}`);
   await shoot(make, 'builder-publish-cost', true);
+  const firstLive = watchGoingLive();
   await cost('publish the site, open its poll, write its settings and its moderator', owner, async () => {
     await make.click('#publish');
     await make.waitForSelector('#result:not([hidden]), #publish-error:not(:empty)', { timeout: 600000 });
   });
+  const wentLive = await Promise.race([firstLive.done, new Promise((resolve) => setTimeout(resolve, 120000))]);
+  firstLive.stop();
+  check(wentLive?.mode === 'approve', `when the name first pointed at the new version (revision ${wentLive?.revision}, block ${wentLive?.height}), the site was already under approval: ${wentLive?.mode}`);
   const published = await make.textContent('#publish-status');
   const failed = await make.textContent('#publish-error');
   check(!failed && /Opened its poll/.test(published) && /Wrote who may comment|already as set/.test(published), `published: ${published}${failed ? ` (error: ${failed})` : ''}`);
@@ -280,7 +316,7 @@ try {
   const read = await openSite(page);
   check(true, `the comments were read with proofs ${(read / 1000).toFixed(1)} s after they came into view on a first visit, the SDK included`);
   await loaded(page, 'dash-poll .dw-opt[data-act=vote]');
-  check((await page.textContent('dash-comments .dw-as')).includes('approves them'), `before signing in, the visitor is told how approval works: "${(await page.textContent('dash-comments .dw-as')).trim()}"`);
+  check(/public on Dash Platform at once; this site shows it once its owner or a moderator approves it/.test(await page.textContent('dash-comments .dw-as')), `before signing in, the visitor is told how approval works: "${(await page.textContent('dash-comments .dw-as')).trim()}"`);
   await shoot(page, 'site-empty', true);
   await cost('sign in on the page (the scripted wallet adds a key and posts its answer; the site writes nothing)', visitor, () => signIn(page, 'dash-login [data-act=signin]', visitor, 'visitor'));
   await loaded(page, 'dash-login .dw-in-as');
@@ -293,10 +329,11 @@ try {
   await page.fill('dash-comments textarea', text);
   const posted = await cost('post a comment', visitor, () => confirmWrite(page, 'dash-comments button[type=submit]', { shotsAs: 'comment' }));
   check(posted.review.includes(text) && posted.review.includes(`${label}.dash`) && /DASH/.test(posted.review) && /approves it/.test(posted.review), 'the page showed the text, the site, the name, the cost and that it waits for approval before writing');
+  check(/Anyone can read it on Dash Platform as soon as it is written/.test(posted.review) && !/only you and/i.test(posted.review), `the confirmation says the comment is public on Dash Platform at once: "${posted.review.match(/Public.{0,120}/)?.[0]}"`);
   await shownOn(page, 'the waiting comment', (wanted) => [...document.querySelectorAll('dash-comments li.dw-wait-cm .dw-t')].some((p) => p.textContent === wanted), text);
   const mine = page.locator('dash-comments li.dw-cm', { hasText: text }).first();
   const commentId = await mine.getAttribute('data-id');
-  check((await mine.innerText()).includes('waiting for approval: only you'), `the visitor sees their own comment marked as waiting (${commentId})`);
+  check((await mine.innerText()).includes('waiting for approval: this site does not show it to others yet'), `the visitor sees their own comment marked as waiting (${commentId})`);
   await shoot(page, 'site-visitor-waiting', true);
   const stranger = await (await context(undefined)).newPage();
   await openSite(stranger);
@@ -338,14 +375,34 @@ try {
   const again = await confirmWrite(stale, 'dash-poll .dw-opt[data-id="0"]', { shotsAs: 'vote-refused', expectRefusal: true });
   check(/already voted/.test(again.refused) && again.confirmable === 0, `a second vote, from a tab opened before the first, is refused before anything is paid: "${again.refused}"`);
 
-  step('the moderator hides the comment, and a visitor no longer sees it');
+  step('the moderator comments; a visitor reading one comment a page sees it, and "Show more" after a hide does not show the hidden comment');
   await openSite(modPage);
+  const modNote = `A note from the moderator, ${stamp}.`;
+  await modPage.fill('dash-comments textarea', modNote);
+  await cost('the moderator comments (listed: shown at once)', moderator, () => confirmWrite(modPage, 'dash-comments button[type=submit]'));
+  await shownOn(modPage, 'the moderator\'s comment', (wanted) => [...document.querySelectorAll('dash-comments li.dw-cm:not(.dw-wait-cm) .dw-t')].some((p) => p.textContent === wanted), modNote);
+  const pager = await (await context(undefined)).newPage();
+  // One comment a page, so that "Show more" reads a page after the hide.
+  await pager.addInitScript(() => {
+    new MutationObserver(() => document.querySelectorAll('dash-comments:not([size="1"])').forEach((element) => element.setAttribute('size', '1'))).observe(document, { childList: true, subtree: true });
+  });
+  await openSite(pager);
+  await shownOn(pager, 'the first page', () => document.querySelectorAll('dash-comments .dw-t').length === 1 && document.querySelector('dash-comments [data-act=more]') !== null);
+  check(true, `a visitor reading one comment a page sees ${JSON.stringify(await pager.locator('dash-comments .dw-t').allInnerTexts())}, and "Show more comments"`);
+
+  step('the moderator hides the comment, and a visitor no longer sees it');
   await cost('hide a comment', moderator, () => confirmWrite(modPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, { shotsAs: 'hide' }));
   await shownOn(modPage, 'the hide', (id) => document.querySelector(`dash-comments li.dw-hid[data-id="${id}"]`) !== null, commentId);
   check((await modPage.locator(`dash-comments li.dw-hid[data-id="${commentId}"] [data-act=show]`).count()) === 1, 'the moderator sees the comment marked as hidden, with "Show again"');
   await shoot(modPage, 'site-moderator-hidden', true);
   await openSite(stranger);
   check((await stranger.locator(`dash-comments li[data-id="${commentId}"]`).count()) === 0, 'a fresh visitor no longer sees the hidden comment');
+  await pager.waitForTimeout(30000);
+  await pager.locator('dash-comments [data-act=more]').click();
+  await pager.waitForFunction(() => !document.querySelector('dash-comments [aria-busy=true]') && !document.querySelector('dash-comments [data-act=more]'), undefined, { timeout: 120000 }).catch(() => undefined);
+  const paged = await pager.locator('dash-comments .dw-t').allInnerTexts();
+  check(!paged.includes(text) && paged.includes(modNote), `"Show more", clicked after the hide on a page read before it, does not show the hidden comment: the page shows ${JSON.stringify(paged)}`);
+  await shoot(pager, 'site-show-more-after-hide', true);
 
   step('another browser opens the site for editing and reads who may comment back; the owner invites only some');
   const fresh = await (await context(undefined)).newPage();
@@ -370,11 +427,15 @@ try {
   await make.keyboard.press('Escape');
   await closeEditor(make);
   await make.locator('#page-cost').filter({ hasText: /who may comment/ }).waitFor({ timeout: 60000 });
+  const secondLive = watchGoingLive();
   await cost('publish again with "only people you invite"', owner, async () => {
     await make.click('#publish');
     await make.waitForFunction(() => /Wrote who may comment|stopped|not/.test(document.querySelector('#publish-status')?.textContent ?? '') || (document.querySelector('#publish-error')?.textContent ?? '') !== '', undefined, { timeout: 600000 });
   });
   check(/Wrote who may comment/.test(await make.textContent('#publish-status')), `published again: ${await make.textContent('#publish-status')}`);
+  const invitedLive = await Promise.race([secondLive.done, new Promise((resolve) => setTimeout(resolve, 120000))]);
+  secondLive.stop();
+  check(invitedLive?.mode === 'invited', `when the name pointed at the version for invited commenters only (revision ${invitedLive?.revision}, block ${invitedLive?.height}), Platform already took comments only from those invited: ${invitedLive?.mode}`);
 
   const outsider = await (await context(undefined)).newPage();
   await openSite(outsider);
