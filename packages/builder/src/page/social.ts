@@ -1,9 +1,10 @@
 import { SOCIAL_DEPLOYMENTS, type Network } from '@dash-sites/core';
-import { closingTime, pollSlug, WIDGET_SITES } from '@dash-sites/core/widgets';
+import { closingTime, pollSlug } from '@dash-sites/core/widgets';
+import { normalizeLabel } from '@dash-sites/core';
 import type { BlockProps, PageModel } from './model.js';
 
-/** Comments, polls and signing in work on a network that has the social contract and a write site. */
-export const socialReady = (network: Network): boolean => SOCIAL_DEPLOYMENTS[network] !== undefined && WIDGET_SITES[network] !== undefined;
+/** Comments, polls and signing in work on a network that has the social contract. */
+export const socialReady = (network: Network): boolean => SOCIAL_DEPLOYMENTS[network] !== undefined;
 
 /** The block types that need them. */
 export const SOCIAL_BLOCKS = new Set(['comments', 'poll', 'signin']);
@@ -60,3 +61,69 @@ export const POLL_CREDITS = 25_000_000n;
 
 /** The polls a publish would open: those the site asks for that it does not have yet, as far as this builder knows. */
 export const newPolls = (model: PageModel): PollSpec[] => sitePolls(model).filter((poll) => !published.has(poll.slug));
+
+/** Who may comment on the site, as its page model asks: the mode and the names, by their normalized form. */
+export interface ModerationSpec {
+  mode: 'open' | 'approve' | 'invited';
+  /** Labels as written, each with the role it gets. A name in both lists is a moderator. */
+  members: Array<{ name: string; role: 'moderator' | 'commenter' }>;
+}
+
+export function moderationOfModel(model: PageModel): ModerationSpec {
+  const seen = new Set<string>();
+  const members: ModerationSpec['members'] = [];
+  for (const [list, role] of [
+    [model.site.moderators, 'moderator'],
+    [model.site.invited, 'commenter'],
+  ] as const) {
+    for (const { name } of list) {
+      const key = normalizeLabel(name);
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      members.push({ name, role });
+    }
+  }
+  return { mode: model.site.comments, members };
+}
+
+/** What a site has on Platform: its mode and its members by normalized name. Empty until known. */
+export interface PublishedModeration {
+  mode: ModerationSpec['mode'];
+  members: Map<string, 'moderator' | 'commenter'>;
+}
+
+let moderation: PublishedModeration = { mode: 'open', members: new Map() };
+
+export const publishedModeration = (): PublishedModeration => moderation;
+
+export function setPublishedModeration(next: PublishedModeration): void {
+  moderation = next;
+  for (const listener of listeners) listener();
+}
+
+/**
+ * What one write of each kind costs the site's owner, rounded up from the testnet measurements in
+ * docs/SOCIAL.md §4: settings, a member, and a change to either.
+ */
+export const SETTINGS_CREDITS = 50_000_000n;
+export const MEMBER_CREDITS = 60_000_000n;
+export const CHANGE_CREDITS = 30_000_000n;
+
+/** The writes a publish would make so that Platform holds what the model asks, and roughly what they cost. */
+export function moderationChanges(spec: ModerationSpec, current: PublishedModeration): { writes: number; credits: bigint; removals: number } {
+  let writes = 0;
+  let credits = 0n;
+  if (spec.mode !== current.mode) {
+    writes++;
+    credits += current.mode === 'open' && spec.mode !== 'open' ? SETTINGS_CREDITS : CHANGE_CREDITS;
+  }
+  const wanted = new Map(spec.members.map((member) => [normalizeLabel(member.name), member.role]));
+  for (const [key, role] of wanted) {
+    const had = current.members.get(key);
+    if (had === role) continue;
+    writes++;
+    credits += had ? CHANGE_CREDITS : MEMBER_CREDITS;
+  }
+  const removals = [...current.members.keys()].filter((key) => !wanted.has(key)).length;
+  return { writes: writes + removals, credits, removals };
+}

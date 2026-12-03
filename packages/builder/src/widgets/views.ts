@@ -30,9 +30,14 @@ export interface CommentItem {
   text: string;
   createdAt: number;
   replyTo?: string;
-  /** Shown only to the site's owner: hidden from visitors, by a hide of the comment or of its author. */
-  hidden?: { by: 'comment' | 'author'; hideId: string };
+  /** Absent: shown to everyone. Otherwise shown only to its author and the site's moderators. */
+  status?: 'waiting' | 'hidden';
+  /** What hides it: a decision on the comment or on its author. */
+  hiddenBy?: 'comment' | 'author';
 }
+
+/** Who may comment on the site: everyone, everyone with approval, or only those its owner invited. */
+export type Mode = 'open' | 'approve' | 'invited';
 
 export type Status = 'loading' | 'ready' | 'failed' | 'unavailable';
 
@@ -48,22 +53,26 @@ export interface CommentsState {
   /** Comments left out because they are in a newer format. */
   newer: number;
   viewer?: Viewer;
-  /** The viewer wrote the site record, so they see hidden comments and the tools to hide. */
-  owner?: boolean;
-  /** A write under way in the write site's tab. */
+  /** The site's comment mode, once read. */
+  mode?: Mode;
+  /** The viewer is the site's owner or one of its moderators: they see every comment and the tools to decide. */
+  moderates?: boolean;
+  /** The viewer is listed by the site's owner, so their comments need no approval. */
+  listed?: boolean;
+  /** A write under way. */
   busy?: string;
   /** What the last write said back, good or bad. */
   notice?: { ok: boolean; text: string };
   replyingTo?: CommentItem;
   now: number;
-  mode: Mode;
+  look: Look;
 }
 
 /**
  * `static`: as published, before the script runs, so nothing can be sent. `still`: in the editor
  * and the builder's preview, where it only has to look right. `live`: run by the page's script.
  */
-export type Mode = 'static' | 'still' | 'live';
+export type Look = 'static' | 'still' | 'live';
 
 export interface PollState {
   status: Status | 'missing';
@@ -79,7 +88,7 @@ export interface PollState {
   busy?: string;
   notice?: { ok: boolean; text: string };
   now: number;
-  mode: Mode;
+  look: Look;
 }
 
 export interface LoginState {
@@ -87,7 +96,7 @@ export interface LoginState {
   viewer?: Viewer;
   busy?: boolean;
   notice?: { ok: boolean; text: string };
-  mode: Mode;
+  look: Look;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -150,24 +159,31 @@ function commentView(entry: { comment: CommentItem; depth: 0 | 1; orphan: boolea
   const { comment } = entry;
   const mine = state.viewer?.identityId === comment.authorId;
   const tools: Node[] = [];
-  if (state.mode === 'live' && state.status === 'ready') {
-    if (!comment.hidden) tools.push(act('Reply', 'reply', comment.id));
+  if (state.look === 'live' && state.status === 'ready') {
+    if (!comment.status && (state.mode !== 'invited' || state.listed || !state.viewer)) tools.push(act('Reply', 'reply', comment.id));
     if (mine) tools.push(act('Delete', 'delete', comment.id));
-    if (state.owner && !mine) {
-      if (comment.hidden) tools.push(act(comment.hidden.by === 'author' ? 'Unmute author' : 'Show again', 'unhide', comment.hidden.hideId));
-      else tools.push(act('Hide', 'hide', comment.id), act('Mute author', 'mute', comment.authorId));
+    if (state.moderates && !mine) {
+      if (comment.status === 'waiting') tools.push(act('Approve', 'approve', comment.id), act('Hide', 'hide', comment.id));
+      else if (comment.status === 'hidden') tools.push(comment.hiddenBy === 'author' ? act('Unmute author', 'unmute', comment.authorId) : act('Show again', 'show', comment.id));
+      else tools.push(act('Hide', 'hide', comment.id));
+      if (comment.hiddenBy !== 'author') tools.push(act('Mute author', 'mute', comment.authorId));
     }
-  } else if (state.mode === 'still') tools.push(h('span', { class: 'dw-a' }, 'Reply'));
+  } else if (state.look === 'still') tools.push(h('span', { class: 'dw-a' }, 'Reply'));
+  const tag = (() => {
+    if (comment.status === 'waiting') return mine && !state.moderates ? 'waiting for approval: only you and the site\'s moderators see it' : 'waiting for approval';
+    if (comment.status === 'hidden') return comment.hiddenBy === 'author' ? 'author muted: visitors do not see this' : 'hidden: visitors do not see this';
+    return null;
+  })();
   return h(
     'li',
-    { class: ['dw-cm', entry.depth === 1 && 'dw-re', comment.hidden && 'dw-hid'].filter(Boolean).join(' '), 'data-id': comment.id },
+    { class: ['dw-cm', entry.depth === 1 && 'dw-re', comment.status === 'hidden' && 'dw-hid', comment.status === 'waiting' && 'dw-wait-cm'].filter(Boolean).join(' '), 'data-id': comment.id },
     h(
       'p',
       { class: 'dw-by' },
       said('b', 'dw-who', comment.name),
       h('time', { datetime: new Date(comment.createdAt).toISOString(), title: new Date(comment.createdAt).toUTCString() }, when(comment.createdAt, state.now)),
       entry.orphan ? h('span', { class: 'dw-tag' }, 'reply to a comment not shown here') : null,
-      comment.hidden ? h('span', { class: 'dw-tag' }, comment.hidden.by === 'author' ? 'author muted: visitors do not see this' : 'hidden: visitors do not see this') : null,
+      tag ? h('span', { class: comment.status === 'waiting' ? 'dw-tag dw-pending' : 'dw-tag' }, tag) : null,
     ),
     said('p', 'dw-t', comment.text),
     tools.length > 0 ? h('p', { class: 'dw-tools' }, ...tools) : null,
@@ -178,21 +194,43 @@ export function commentsHead(state: CommentsState): Node {
   return h('div', { class: 'dw-head' }, state.title ? h('h2', { class: 'dw-h' }, state.title) : null, h('span', { class: 'dw-n' }, state.count === undefined ? '' : plural(state.count, 'comment')));
 }
 
+/** Whether the composer takes a comment: under invited, only from the owner and those listed. */
+const closedToViewer = (state: CommentsState): boolean => state.mode === 'invited' && state.viewer !== undefined && !state.listed;
+
+/** What the composer says above its button: who posts, and what happens to a comment under this mode. */
+function composerNote(state: CommentsState): Kid {
+  if (state.mode === 'invited' && !state.listed) {
+    return state.viewer
+      ? ['You are signed in as ', said('b', 'dw-who', state.viewer.name), '. This site takes comments only from people its owner invited, so you cannot comment here.']
+      : 'Only people the owner of this site invited can comment here. If you were invited, sign in with Dash.';
+  }
+  const who: Kid = state.viewer ? ['Posting as ', said('b', 'dw-who', state.viewer.name)] : 'You sign in with a Dash name when you post.';
+  if (state.mode === 'approve' && !state.listed) return [who, ' Comments show once the site\'s owner or a moderator approves them.'];
+  return who;
+}
+
 export function composerAs(state: CommentsState): Node {
-  const who = state.viewer ? ['Posting as ', said('b', 'dw-who', state.viewer.name)] : ['You sign in with a Dash name when you post.'];
+  const closed = closedToViewer(state);
+  const invitedOnly = state.mode === 'invited' && !state.listed && !state.viewer;
+  const button = invitedOnly
+    ? h('button', { type: 'button', class: 'dw-btn dw-ghost', 'data-act': state.look === 'live' ? 'signin' : undefined, disabled: state.look === 'static' || state.busy ? '' : undefined }, state.busy ?? 'Sign in')
+    : closed
+      ? null
+      : h('button', { type: 'submit', class: 'dw-btn', disabled: state.look === 'static' || state.status === 'unavailable' || state.busy ? '' : undefined }, state.busy ?? (state.replyingTo ? 'Post reply' : 'Post'));
   return h(
     'div',
     { class: 'dw-as' },
-    state.replyingTo ? h('span', { class: 'dw-replying' }, 'Replying to ', said('b', 'dw-who', state.replyingTo.name), ' ', act('Cancel', 'cancel-reply')) : h('span', null, ...who),
-    h('button', { type: 'submit', class: 'dw-btn', disabled: state.mode === 'static' || state.status === 'unavailable' || state.busy ? '' : undefined }, state.busy ?? (state.replyingTo ? 'Post reply' : 'Post')),
+    state.replyingTo ? h('span', { class: 'dw-replying' }, 'Replying to ', said('b', 'dw-who', state.replyingTo.name), ' ', act('Cancel', 'cancel-reply')) : h('span', null, composerNote(state)),
+    button,
   );
 }
 
 export function composer(state: CommentsState): Node {
+  const off = state.look === 'static' || state.status === 'unavailable' || closedToViewer(state) || (state.mode === 'invited' && !state.listed && !state.viewer);
   return h(
     'form',
     { class: 'dw-form', 'data-act': 'post' },
-    h('textarea', { class: 'dw-in', name: 'text', rows: '3', 'aria-label': 'Your comment', maxlength: '2000', placeholder: 'Add a comment', disabled: state.mode === 'static' || state.status === 'unavailable' ? '' : undefined }),
+    h('textarea', { class: 'dw-in', name: 'text', rows: '3', 'aria-label': 'Your comment', maxlength: '2000', placeholder: 'Add a comment', disabled: off ? '' : undefined }),
     composerAs(state),
   );
 }
@@ -202,16 +240,18 @@ export function commentsBody(state: CommentsState): Node {
     if (state.status === 'loading') return [h('p', { class: 'dw-wait' }, 'Reading comments from Dash Platform…'), ...skeleton(3)];
     if (state.status === 'failed') return [h('div', { class: 'dw-empty' }, h('p', null, state.reason ?? 'Comments could not be read from Dash Platform just now.'), act('Try again', 'retry', undefined, { class: 'dw-btn dw-ghost' }))];
     if (state.status === 'unavailable') return [h('div', { class: 'dw-empty' }, h('p', null, state.reason ?? 'Comments are not available here.'))];
-    if (state.comments.length === 0) return [h('div', { class: 'dw-empty' }, h('p', null, 'No comments yet. Be the first.'))];
+    if (state.comments.length === 0) return [h('div', { class: 'dw-empty' }, h('p', null, state.mode === 'invited' ? 'No comments yet.' : 'No comments yet. Be the first.'))];
     return [h('ol', { class: 'dw-list' }, ...threadOrder(state.comments).map((entry) => commentView(entry, state)))];
   })();
+  const waiting = state.moderates ? state.comments.filter((comment) => comment.status === 'waiting').length : 0;
   return h(
     'div',
     { class: 'dw-body', 'aria-busy': state.status === 'loading' || state.loadingMore ? 'true' : undefined, 'aria-live': 'polite' },
     notice(state.notice),
+    waiting > 0 ? h('p', { class: 'dw-queue' }, `${plural(waiting, 'comment waits', 'comments wait')} for approval. Only you and the other moderators see ${waiting === 1 ? 'it' : 'them'} until approved.`) : null,
     ...status,
     state.newer > 0 ? h('p', { class: 'dw-note' }, `${plural(state.newer, 'comment needs', 'comments need')} a newer version of this page to be shown.`) : null,
-    state.status === 'ready' && state.more ? act(state.loadingMore ? 'Reading…' : 'Show more comments', 'more', undefined, { class: 'dw-btn dw-ghost dw-more', disabled: state.loadingMore || state.mode !== 'live' ? '' : undefined }) : null,
+    state.status === 'ready' && state.more ? act(state.loadingMore ? 'Reading…' : 'Show more comments', 'more', undefined, { class: 'dw-btn dw-ghost dw-more', disabled: state.loadingMore || state.look !== 'live' ? '' : undefined }) : null,
     h('p', { class: 'dw-note' }, 'Comments are signed with Dash names and kept on Dash Platform.'),
   );
 }
@@ -222,7 +262,7 @@ function optionView(state: PollState, index: number, total: number, open: boolea
   const count = state.counts?.[index];
   const share = count !== undefined && total > 0 ? Math.round((count / total) * 100) : 0;
   const mine = state.mine === index;
-  const voting = open && state.mine === undefined && state.status === 'ready' && state.mode === 'live' && !state.busy;
+  const voting = open && state.mine === undefined && state.status === 'ready' && state.look === 'live' && !state.busy;
   const known = count !== undefined;
   return h(
     voting ? 'button' : 'div',
@@ -254,19 +294,87 @@ export function pollParts(state: PollState): Kid[] {
     notice(state.notice),
     state.busy ? h('p', { class: 'dw-note', role: 'status' }, state.busy) : null,
     state.status === 'loading' ? h('p', { class: 'dw-meta' }, 'Reading the votes from Dash Platform…') : state.status === 'ready' ? h('p', { class: 'dw-meta' }, meta) : null,
-    state.mine === undefined && open && state.status === 'ready' && state.mode === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
+    state.mine === undefined && open && state.status === 'ready' && state.look === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
     h('p', { class: 'dw-note' }, 'One vote per Dash name. Names cost little, so a poll shows sentiment, not a count of people.'),
   ];
 }
 
 export function loginParts(state: LoginState): Kid[] {
   if (state.viewer) {
-    return [h('p', { class: 'dw-in-as' }, 'Signed in as ', said('b', 'dw-who', state.viewer.name), ' ', act('Sign out', 'signout', undefined, { disabled: state.mode === 'static' ? '' : undefined })), notice(state.notice)];
+    return [h('p', { class: 'dw-in-as' }, 'Signed in as ', said('b', 'dw-who', state.viewer.name), ' ', act('Sign out', 'signout', undefined, { disabled: state.look === 'static' ? '' : undefined })), notice(state.notice)];
   }
   return [
-    h('button', { type: 'button', class: 'dw-btn', 'data-act': state.mode === 'live' ? 'signin' : undefined, disabled: state.busy || state.mode === 'static' ? '' : undefined }, state.busy ? 'Waiting for the sign-in tab…' : state.label || 'Sign in with Dash'),
+    h('button', { type: 'button', class: 'dw-btn', 'data-act': state.look === 'live' ? 'signin' : undefined, disabled: state.busy || state.look === 'static' ? '' : undefined }, state.busy ? 'Signing in…' : state.label || 'Sign in with Dash'),
     notice(state.notice),
   ];
+}
+
+/** The sign-in and confirm dialog the page draws over itself. */
+export type DialogState =
+  | { kind: 'signin'; step: 'connecting' | 'code'; uri?: string; qr?: { size: number; path: string }; status: string; left?: string; error?: string; site: string }
+  | { kind: 'answered'; names: string[]; identityId: string; allowance: string; until: string; site: string }
+  | { kind: 'checking'; title: string }
+  | { kind: 'review'; title: string; verb: string; facts: Array<[string, string]>; cost: string; refusal?: string }
+  | { kind: 'working'; title: string; text: string }
+  | { kind: 'failed'; title: string; text: string; retry: boolean };
+
+const close = (label = 'Cancel'): Node => h('button', { type: 'button', class: 'dw-btn dw-ghost', 'data-act': 'close' }, label);
+
+export function dialogParts(state: DialogState): Kid[] {
+  switch (state.kind) {
+    case 'signin':
+      return [
+        h('h2', { class: 'dw-dh' }, 'Sign in with your Dash wallet'),
+        h('p', null, 'Scan the code with DashPay, or open DashPay on this device. It asks you to approve one key that can only write comments, replies, votes and moderation, for ', said('b', 'dw-who', state.site), ' to keep in this browser.'),
+        h(
+          'div',
+          { class: 'dw-wallet' },
+          state.qr && state.uri
+            ? h('a', { class: 'dw-qr', href: state.uri, 'aria-label': 'Sign-in code for DashPay' }, h('svg', { viewBox: `0 0 ${state.qr.size} ${state.qr.size}`, 'shape-rendering': 'crispEdges', 'aria-hidden': 'true' }, h('path', { d: state.qr.path, fill: '#000' })))
+            : h('span', { class: 'dw-qr dw-qr-wait', 'aria-hidden': 'true' }),
+          h(
+            'div',
+            { class: 'dw-wallet-side' },
+            state.uri ? h('a', { class: 'dw-btn', href: state.uri }, 'Open in DashPay') : null,
+            h('p', { class: 'dw-status', role: 'status' }, state.status),
+            state.left ? h('p', { class: 'dw-note' }, state.left) : null,
+            state.error ? h('p', { class: 'dw-bad', role: 'alert' }, state.error) : null,
+          ),
+        ),
+        h('p', { class: 'dw-note' }, 'Proposed: a limit of 0.01 DASH and 30 days. Your wallet shows both, and you can change them there. The key works on this site only; sign out here to delete it from this browser.'),
+        h('div', { class: 'dw-acts' }, close()),
+      ];
+    case 'answered':
+      return [
+        h('h2', { class: 'dw-dh' }, 'Is this you?'),
+        h('p', null, 'Your wallet answered as ', state.names.length > 0 ? said('b', 'dw-who', state.names.map((label) => `${label}.dash`).join(', ')) : 'an identity with no Dash name', '.'),
+        h('dl', { class: 'dw-facts' }, h('dt', null, 'Identity'), h('dd', null, h('code', null, state.identityId)), h('dt', null, 'Allowance'), h('dd', null, `${state.allowance} until ${state.until}`)),
+        state.names.length > 1
+          ? h('label', { class: 'dw-pick' }, 'Write as ', h('select', { class: 'dw-sel', name: 'name' }, ...state.names.map((label) => h('option', { value: label }, `${label}.dash`))))
+          : null,
+        state.names.length === 0 ? h('p', { class: 'dw-note' }, 'Comments and votes are signed with a Dash name. Register one in your wallet to write here.') : null,
+        h('div', { class: 'dw-acts' }, h('button', { type: 'button', class: 'dw-btn', 'data-act': 'keep' }, 'Yes, keep me signed in'), h('button', { type: 'button', class: 'dw-btn dw-ghost', 'data-act': 'not-me' }, 'This is not me')),
+        h('p', { class: 'dw-note' }, ['If you did not just approve this in your own wallet, someone else saw the code: choose "This is not me". ', said('span', '', state.site), ' keeps the key in this browser until it expires or you sign out.']),
+      ];
+    case 'checking':
+      return [h('h2', { class: 'dw-dh' }, state.title), h('p', { class: 'dw-status', role: 'status' }, 'Reading what this touches from Dash Platform…'), h('div', { class: 'dw-acts' }, close())];
+    case 'review':
+      return [
+        h('h2', { class: 'dw-dh' }, state.title),
+        h('dl', { class: 'dw-facts' }, ...state.facts.flatMap(([term, value]) => [h('dt', null, term), h('dd', null, said('span', 'dw-said', value))])),
+        h('p', { class: 'dw-note' }, state.cost),
+        state.refusal ? h('p', { class: 'dw-bad', role: 'alert' }, state.refusal) : null,
+        h('div', { class: 'dw-acts' }, state.refusal ? null : h('button', { type: 'button', class: 'dw-btn', 'data-act': 'confirm' }, state.verb), close(state.refusal ? 'Close' : 'Cancel')),
+      ];
+    case 'working':
+      return [h('h2', { class: 'dw-dh' }, state.title), h('p', { class: 'dw-status', role: 'status' }, state.text)];
+    case 'failed':
+      return [
+        h('h2', { class: 'dw-dh' }, state.title),
+        h('p', { class: 'dw-bad', role: 'alert' }, state.text),
+        h('div', { class: 'dw-acts' }, state.retry ? h('button', { type: 'button', class: 'dw-btn', 'data-act': 'retry-write' }, 'Try again') : null, close('Close')),
+      ];
+  }
 }
 
 const DAY = 86_400_000;

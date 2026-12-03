@@ -4,20 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { base58 } from '@scure/base';
 import { buildSite, decodeManifest, encodeManifest, integrityOf } from '../src/index.js';
-import {
-  closingTime,
-  explainWriteError,
-  fitThread,
-  isCommentText,
-  pollSlug,
-  readRequest,
-  readResult,
-  siteOfHost,
-  threadKey,
-  WIDGET_PATHS,
-  WIDGET_SDK,
-  writeOrigin,
-} from '../src/widgets.js';
+import { closingTime, explainWriteError, fitThread, isCommentText, isIdentifier, KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, pollSlug, siteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_SDK } from '../src/widgets.js';
 
 const id = (fill: number): string => base58.encode(new Uint8Array(32).fill(fill));
 
@@ -69,12 +56,17 @@ describe('where a page is', () => {
     expect(siteOfHost('.dash.site')).toBeUndefined();
   });
 
-  it('opens the write site on the same domain, scheme and port', () => {
-    expect(writeOrigin({ protocol: 'https:', hostname: 'alice.dash.site', port: '' }, 'widgets-test-2612')).toBe('https://widgets-test-2612.dash.site');
-    expect(writeOrigin({ protocol: 'http:', hostname: 'alice.localhost', port: '8123' }, 'mywidgets')).toBe('http://mywidgets.localhost:8123');
-    expect(writeOrigin({ protocol: 'https:', hostname: 'alice.dash', port: '' }, 'w-1234')).toBe('https://w-1234.dash');
-    expect(writeOrigin({ protocol: 'https:', hostname: 'localhost', port: '' }, 'w-1234')).toBeUndefined();
-    expect(writeOrigin({ protocol: 'https:', hostname: 'alice.dash.site', port: '' }, 'evil.com/x')).toBeUndefined();
+});
+
+describe('the key a page asks a visitor\'s wallet for', () => {
+  it('proposes 0.01 DASH for 30 days, under the name of the site that keeps it', () => {
+    expect(KEY_BUDGET_CREDITS).toBe(1_000_000_000n);
+    expect(Number(KEY_BUDGET_CREDITS) / 1e11).toBe(0.01);
+    expect(KEY_LIFETIME_MS).toBe(30 * 86_400_000);
+    expect(walletLabel('Alice')).toBe('Comments on alice.dash');
+    const long = 'a'.repeat(63);
+    expect(walletLabel(long)).toBe('Comments on a Dash Site');
+    expect(new TextEncoder().encode(walletLabel('a'.repeat(47))).length).toBeLessThanOrEqual(64);
   });
 });
 
@@ -97,60 +89,12 @@ describe('polls', () => {
   });
 });
 
-describe('messages between a page and the write site', () => {
-  const nonce = 'abcdefghijklmnop1234';
-  const request = (action: unknown, extra: Record<string, unknown> = {}) => ({ type: 'dash-widgets:request', v: 1, nonce, action, ...extra });
-
-  it('takes each action this version sends', () => {
-    expect(readRequest(request({ kind: 'signin' }))?.action).toEqual({ kind: 'signin' });
-    expect(readRequest(request({ kind: 'comment', site: 'Alice', thread: '/blog/x/', text: 'Hello' }))?.action).toEqual({ kind: 'comment', site: 'alice', thread: '/blog/x/', text: 'Hello' });
-    expect(readRequest(request({ kind: 'comment', site: 'alice', thread: '/', text: 'Yes', replyTo: id(1) }))?.action).toMatchObject({ replyTo: id(1) });
-    expect(readRequest(request({ kind: 'delete', site: 'alice', comment: id(2) }))?.action).toEqual({ kind: 'delete', site: 'alice', comment: id(2) });
-    expect(readRequest(request({ kind: 'vote', site: 'alice', slug: 'p-0123456789ab', choice: 7 }))?.action).toMatchObject({ choice: 7 });
-    expect(readRequest(request({ kind: 'hide', site: 'alice', comment: id(3) }))).toBeDefined();
-    expect(readRequest(request({ kind: 'mute', site: 'alice', author: id(4) }))).toBeDefined();
-    expect(readRequest(request({ kind: 'unhide', site: 'alice', hide: id(5) }))).toBeDefined();
-  });
-
-  it('refuses anything else, however close', () => {
-    const bad: unknown[] = [
-      null,
-      'dash-widgets:request',
-      request({ kind: 'signin' }, { v: 2 }),
-      request({ kind: 'signin' }, { extra: 1 }),
-      request({ kind: 'signin', site: 'alice' }),
-      { ...request({ kind: 'signin' }), nonce: 'short' },
-      { ...request({ kind: 'signin' }), nonce: 'has spaces in it, many' },
-      request({ kind: 'publish', site: 'alice' }),
-      request({ kind: 'comment', site: 'al', thread: '/', text: 'x' }),
-      request({ kind: 'comment', site: 'alice.dash', thread: '/', text: 'x' }),
-      request({ kind: 'comment', site: 'alice', thread: 'two words', text: 'x' }),
-      request({ kind: 'comment', site: 'alice', thread: 'a'.repeat(64), text: 'x' }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: '' }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: '   ' }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: 'x'.repeat(2001) }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: '€'.repeat(1800) }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: 'x', replyTo: 'not-an-id' }),
-      request({ kind: 'comment', site: 'alice', thread: '/', text: 'x', html: '<b>' }),
-      request({ kind: 'delete', site: 'alice', comment: base58.encode(new Uint8Array(31)) }),
-      request({ kind: 'vote', site: 'alice', slug: 'Bad Slug', choice: 0 }),
-      request({ kind: 'vote', site: 'alice', slug: 'p-1', choice: 8 }),
-      request({ kind: 'vote', site: 'alice', slug: 'p-1', choice: 1.5 }),
-      request({ kind: 'vote', site: 'alice', slug: 'p-1', choice: '1' }),
-      request({ kind: 'hide', site: 'alice', author: id(1) }),
-    ];
-    for (const value of bad) expect(readRequest(value), JSON.stringify(value)).toBeUndefined();
-  });
-
-  it('takes an answer only for its own request', () => {
-    const answer = { type: 'dash-widgets:result', v: 1, nonce, ok: true, signedIn: { name: 'Alice.dash', identityId: id(9) } };
-    expect(readResult(answer, nonce)).toEqual(answer);
-    expect(readResult(answer, 'another-nonce-1234')).toBeUndefined();
-    expect(readResult({ ...answer, signedIn: { name: '<img>.dash', identityId: id(9) } }, nonce)).toBeUndefined();
-    expect(readResult({ ...answer, signedIn: { name: 'Alice.dash', identityId: 'x' } }, nonce)).toBeUndefined();
-    expect(readResult({ ...answer, more: 1 }, nonce)).toBeUndefined();
-    expect(readResult({ type: 'dash-widgets:result', v: 1, nonce, ok: false, error: 'Nope' }, nonce)).toMatchObject({ ok: false, error: 'Nope' });
-    expect(readResult({ type: 'dash-widgets:result', v: 1, nonce, ok: false, error: 'x'.repeat(601) }, nonce)).toBeUndefined();
+describe('what a page checks before it writes', () => {
+  it('takes only 32-byte identifiers', () => {
+    expect(isIdentifier(id(1))).toBe(true);
+    expect(isIdentifier(base58.encode(new Uint8Array(31)))).toBe(false);
+    expect(isIdentifier('0OIl')).toBe(false);
+    expect(isIdentifier(7)).toBe(false);
   });
 
   it('counts comment text as Platform does, in characters and in bytes', () => {
@@ -164,7 +108,10 @@ describe('refused writes', () => {
   it('are said in plain words, with the code kept', () => {
     expect(explainWriteError(new Error('10422: A document of type "vote" breaks its propertyConstraints rule "pollOpen": it does not hold'))).toBe('This poll has closed, so no more votes are taken. (Platform code 10422)');
     expect(explainWriteError(new Error('40105: Document x has duplicate unique properties ["poll", "$ownerId"] with other documents'))).toMatch(/^You have already voted/);
-    expect(explainWriteError(new Error('40127: the document\'s $ownerId does not agree (where on site)'))).toMatch(/^Only the owner of this site/);
+    expect(explainWriteError(new Error('40127: the document\'s $ownerId does not agree (where on site)'))).toMatch(/^Only the owner of this site, or a moderator/);
+    expect(explainWriteError(new Error('40120: referenced deletable document (own contract, document type member) x not found for path site'))).toMatch(/^Only the owner of this site, or a moderator/);
+    expect(explainWriteError(new Error('10422: A document of type "comment" breaks its propertyConstraints rule "invitedOnly": it does not hold'))).toBe('This site takes comments only from people its owner invited. (Platform code 10422)');
+    expect(explainWriteError(new Error('40120: referenced permanent document (contract C, document type site) x not found for path site'))).toMatch(/no record on Platform/);
     expect(explainWriteError(new Error('Insufficient identity balance 10 required 20'))).toMatch(/enough credit/);
     expect(explainWriteError(new Error('alice.dash is not this identity\'s name'))).toMatch(/does not belong to your identity/);
     expect(explainWriteError(new Error('something odd'))).toBe('Dash Platform did not take this: something odd');

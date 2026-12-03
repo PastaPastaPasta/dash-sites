@@ -1,13 +1,18 @@
-// The proved reads behind the comments and poll widgets. Loaded only when one comes into view,
-// with the Dash SDK, which the site names by hash in its manifest and keeps nowhere on Platform.
+// The proved reads behind the comments and poll widgets, and the connection the write script signs
+// over. Loaded only when a widget comes into view or the visitor acts, with the Dash SDK, which the
+// site names by hash in its manifest and keeps nowhere on Platform.
 import { readerConfig, resolveName, type Network } from '@dash-sites/core';
-import { connectSdk, EvoReader } from '@dash-sites/core/evo';
-import { socialConfig, SocialReader, visibleComments, type Comment, type Hide, type Poll, type Tally } from '@dash-sites/core/social';
+import type { EvoSDK } from '@dashevo/evo-sdk';
+import { connectSdk, EvoReader, type Credentials } from '@dash-sites/core/evo';
+import { commentsFor, socialConfig, SocialReader, SocialWriter, type Comment, type Decision, type Judged, type Poll, type SiteModeration, type Tally } from '@dash-sites/core/social';
+
+export { canComment, canModerate, commentsFor, isListed, judge } from '@dash-sites/core/social';
+export type { Comment, CommentStatus, Decision, Judged, Poll, SiteModeration } from '@dash-sites/core/social';
 
 export interface SiteOnPlatform {
   label: string;
   siteId: string;
-  /** The identity that wrote the record: the only one Platform takes hides and polls from. */
+  /** The identity that wrote the record: its owner, who sets who may comment and moderate. */
   ownerId: string;
 }
 
@@ -26,20 +31,21 @@ export class NoSite extends Error {
   }
 }
 
-interface Connection {
+export interface Connection {
+  sdk: EvoSDK;
   names: EvoReader;
   social: SocialReader;
 }
 
 const connections = new Map<Network, Promise<Connection>>();
 const sites = new Map<string, Promise<SiteOnPlatform>>();
-const hides = new Map<string, Promise<Hide[]>>();
+const moderations = new Map<string, Promise<SiteModeration>>();
 
-function connect(network: Network): Promise<Connection> {
+export function connect(network: Network): Promise<Connection> {
   let found = connections.get(network);
   if (!found) {
     const config = readerConfig(network);
-    found = connectSdk(config).then((sdk) => ({ names: new EvoReader(sdk, config), social: new SocialReader(sdk, socialConfig(network)) }));
+    found = connectSdk(config).then((sdk) => ({ sdk, names: new EvoReader(sdk, config), social: new SocialReader(sdk, socialConfig(network)) }));
     connections.set(network, found);
     found.catch(() => connections.delete(network));
   }
@@ -64,19 +70,17 @@ export function siteOf(network: Network, label: string): Promise<SiteOnPlatform>
   return found;
 }
 
-function hidesOf(network: Network, site: SiteOnPlatform, fresh: boolean): Promise<Hide[]> {
+/** Who may comment and moderate on a site: its settings and members, as Platform holds them now. */
+export function moderationOf(network: Network, site: SiteOnPlatform, fresh = false): Promise<SiteModeration> {
   const key = `${network} ${site.siteId}`;
-  let found = fresh ? undefined : hides.get(key);
+  let found = fresh ? undefined : moderations.get(key);
   if (!found) {
-    found = connect(network).then(({ social }) => social.listHides(site.siteId)).then((proved) => proved.value);
-    hides.set(key, found);
-    found.catch(() => hides.delete(key));
+    found = connect(network).then(({ social }) => social.moderation({ id: site.siteId, ownerId: site.ownerId })).then((proved) => proved.value);
+    moderations.set(key, found);
+    found.catch(() => moderations.delete(key));
   }
   return found;
 }
-
-/** A site's hides as Platform holds them now. */
-export const readHides = (network: Network, site: SiteOnPlatform): Promise<Hide[]> => hidesOf(network, site, true);
 
 /** One comment as Platform holds it now, or nothing once it is deleted. */
 export async function readComment(network: Network, id: string): Promise<Comment | undefined> {
@@ -85,36 +89,39 @@ export async function readComment(network: Network, id: string): Promise<Comment
 }
 
 export interface ThreadPage {
-  /** In the order asked for. A comment the site's owner hid carries the hide; only the owner is shown those. */
-  items: Array<{ comment: Comment; hide?: Hide }>;
+  /** In the order asked for, every comment of the page, whatever its status. */
+  comments: Comment[];
+  /** The decisions of the site's owner and current moderators on the thread and its authors. */
+  decisions: Decision[];
+  moderation: SiteModeration;
   next?: string;
   newer: number;
-  /** On the first page: how many comments the thread holds, hidden ones included. */
+  /** On the first page: how many comments the thread holds, waiting and hidden ones included. */
   count?: number;
 }
 
-/** A page of a thread, each comment with the hide that hides it if any, and on the first page the thread's count. */
+/** A page of a thread, with the site's moderation and the decisions that count, and on the first page the thread's count. */
 export async function readThread(network: Network, site: SiteOnPlatform, thread: string, options: { order: 'asc' | 'desc'; limit: number; startAfter?: string; fresh?: boolean }): Promise<ThreadPage> {
   const { social } = await connect(network);
   const first = options.startAfter === undefined;
-  const [page, hidden, count] = await Promise.all([
+  const moderation = await moderationOf(network, site, options.fresh === true);
+  const [page, decisions, count] = await Promise.all([
     social.listComments(site.siteId, thread, { order: options.order, limit: options.limit, ...(options.startAfter ? { startAfter: options.startAfter } : {}) }),
-    hidesOf(network, site, options.fresh === true),
+    social.decisions(site.siteId, thread, [moderation.ownerId, ...moderation.moderators]),
     first ? social.countComments(site.siteId, thread) : undefined,
   ]);
-  const shown = new Set(visibleComments(page.value.items, hidden).map((comment) => comment.id));
-  const hideOf = (comment: Comment): Hide | undefined =>
-    hidden.find((hide) => hide.siteId === comment.siteId && hide.commentId === comment.id) ?? hidden.find((hide) => hide.siteId === comment.siteId && hide.authorId === comment.authorId);
   return {
-    items: page.value.items.map((comment) => {
-      const hide = shown.has(comment.id) ? undefined : hideOf(comment);
-      return hide ? { comment, hide } : { comment };
-    }),
+    comments: page.value.items,
+    decisions: decisions.value,
+    moderation,
     newer: page.value.newer,
     ...(page.value.next ? { next: page.value.next } : {}),
     ...(count ? { count: count.value } : {}),
   };
 }
+
+/** The comments of the pages read so far that `viewerId` sees, each with its status. */
+export const seen = (moderation: SiteModeration, comments: Comment[], decisions: Decision[], viewerId?: string): Judged[] => commentsFor(moderation, comments, decisions, viewerId);
 
 /** A site's poll by slug, its proved tally and, given a viewer, their vote. */
 export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string): Promise<PollRead> {
@@ -123,4 +130,10 @@ export async function readPoll(network: Network, site: SiteOnPlatform, slug: str
   if (!poll) return {};
   const [tally, vote] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined]);
   return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}) };
+}
+
+/** A writer for the visitor's key, over the same connection. */
+export async function writerFor(network: Network, credentials: Credentials): Promise<SocialWriter> {
+  const { sdk } = await connect(network);
+  return SocialWriter.on(sdk, socialConfig(network), credentials);
 }

@@ -1,4 +1,4 @@
-import { formatDash, parseName, readerConfig, type Network, type PlaceFetchers, type SiteFile } from '@dash-sites/core';
+import { formatDash, normalizeLabel, parseName, readerConfig, type Network, type PlaceFetchers, type SiteFile } from '@dash-sites/core';
 import type { EvoReader } from '@dash-sites/core/evo';
 import { findSiteAsset, onSiteAssetsChange, setSiteAssets, siteAssets } from './assets.js';
 import { dataUrl } from './files.js';
@@ -8,7 +8,20 @@ import { loadPageDraft, savePageDraft } from './page/draft.js';
 import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
-import { newPolls, onPublishedPollsChange, POLL_CREDITS, setPublishedPolls, sitePolls, socialReady, type PollSpec } from './page/social.js';
+import {
+  moderationChanges,
+  moderationOfModel,
+  newPolls,
+  onPublishedPollsChange,
+  POLL_CREDITS,
+  publishedModeration,
+  setPublishedModeration,
+  setPublishedPolls,
+  sitePolls,
+  socialReady,
+  type ModerationSpec,
+  type PollSpec,
+} from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
@@ -17,9 +30,11 @@ import type { KeyValue } from './wallet.js';
 declare const __WIDGETS_JS__: string | undefined;
 declare const __SOCIAL_JS__: string | undefined;
 declare const __SOCIAL_READ_JS__: string | undefined;
+declare const __SOCIAL_WRITE_JS__: string | undefined;
 const WIDGET_SCRIPT = typeof __WIDGETS_JS__ === 'string' ? __WIDGETS_JS__ : undefined;
 /** The parts of the widget script for comments, polls and signing in, bundled for this builder's network. */
-export const SOCIAL_SCRIPTS: SocialScripts | undefined = typeof __SOCIAL_JS__ === 'string' && typeof __SOCIAL_READ_JS__ === 'string' ? { social: __SOCIAL_JS__, read: __SOCIAL_READ_JS__ } : undefined;
+export const SOCIAL_SCRIPTS: SocialScripts | undefined =
+  typeof __SOCIAL_JS__ === 'string' && typeof __SOCIAL_READ_JS__ === 'string' && typeof __SOCIAL_WRITE_JS__ === 'string' ? { social: __SOCIAL_JS__, read: __SOCIAL_READ_JS__, write: __SOCIAL_WRITE_JS__ } : undefined;
 
 export interface PageTabOptions {
   network: Network;
@@ -31,6 +46,8 @@ export interface PageTabOptions {
   places: PlaceFetchers;
   /** Which of these polls, by slug, a site record has open on Platform. */
   pollsOpen(siteId: string, slugs: string[]): Promise<string[]>;
+  /** Who may comment on a site record as Platform holds it, with each member under a name it owns, preferring the names given. */
+  moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: ModerationSpec['members']; unnamed: number }>;
   /** Called whenever the page or its images change. */
   onChange(): void;
 }
@@ -61,6 +78,11 @@ export function pagePolls(): PollSpec[] {
   return socialReady(options.network) ? sitePolls(model) : [];
 }
 
+/** Who may comment, as the site being built asks: publishing writes it where Platform differs. */
+export function pageModeration(): ModerationSpec | undefined {
+  return socialReady(options.network) ? moderationOfModel(model) : undefined;
+}
+
 /** The site being built as one document for the builder's preview, where scripts do not run; nothing while it is empty. */
 export function pagePreview(siteName: string): string | undefined {
   return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl, '/', options.network);
@@ -72,7 +94,12 @@ function costText(split: CostSplit | undefined): string {
   const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One picture is kept outside Platform and costs' : `${split.outsideCount} pictures are kept outside Platform and cost`} nothing to store on it.`;
   const polls = socialReady(options.network) ? newPolls(model).length : 0;
   const opened = polls === 0 ? '' : ` Opening ${polls === 1 ? 'its new poll' : `its ${polls} new polls`} adds about ${formatDash(BigInt(polls) * POLL_CREDITS)}.`;
-  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${opened}`;
+  const changes = socialReady(options.network) ? moderationChanges(moderationOfModel(model), publishedModeration()) : undefined;
+  const settings =
+    !changes || changes.writes === 0
+      ? ''
+      : ` Writing who may comment takes ${changes.writes === 1 ? 'one record' : `${changes.writes} records`}${changes.credits > 0n ? `, about ${formatDash(changes.credits)}` : ''}${changes.removals > 0 ? `; taking ${changes.removals === 1 ? 'a name' : `${changes.removals} names`} off the list refunds a little` : ''}.`;
+  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${opened}${settings}`;
 }
 
 const DRAFT_NOTES = {
@@ -204,6 +231,8 @@ async function reopen(input: string): Promise<void> {
     const opened = await readPublishedPage(connected, `${name.label}.dash`, options.places);
     const asked = socialReady(options.network) ? sitePolls(opened.model).map((poll) => poll.slug) : [];
     const open = asked.length > 0 ? await options.pollsOpen(opened.siteId, asked).catch(() => [] as string[]) : [];
+    const preferred = [...opened.model.site.moderators, ...opened.model.site.invited].map(({ name }) => name);
+    const moderation = socialReady(options.network) ? await options.moderationOpen(opened.siteId, preferred) : undefined;
     if (revision !== started) {
       status.textContent = `The site you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
       return;
@@ -212,12 +241,19 @@ async function reopen(input: string): Promise<void> {
     for (const file of trusted) rememberOutside(file.sha256, file.places);
     setSiteAssets(opened.assets);
     setPublishedPolls(open);
+    if (moderation) {
+      setPublishedModeration({ mode: moderation.mode, members: new Map(moderation.members.map((member) => [normalizeLabel(member.name), member.role])) });
+      opened.model.site.comments = moderation.mode;
+      opened.model.site.moderators = moderation.members.filter((member) => member.role === 'moderator').map(({ name }) => ({ name }));
+      opened.model.site.invited = moderation.members.filter((member) => member.role === 'commenter').map(({ name }) => ({ name }));
+    } else setPublishedModeration({ mode: 'open', members: new Map() });
     setPageModel(opened.model);
     const outside = opened.outside.length - trusted.length;
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;
     const dropped = trusted.length === 0 || opened.unknownPlaces === 0 ? '' : ` Its images also list ${opened.unknownPlaces === 1 ? 'a place' : `${opened.unknownPlaces} places`} of a kind this builder does not know, and publishing from here leaves ${opened.unknownPlaces === 1 ? 'it' : 'them'} out: reload to get the latest builder first.`;
     const lost = opened.lost.length === 0 ? '' : ` ${opened.lost.length === 1 ? 'One image is' : `${opened.lost.length} images are`} kept outside Platform and could not be fetched (${opened.lost.join(', ')}); add ${opened.lost.length === 1 ? 'it' : 'them'} again in the editor.`;
-    status.textContent = `Opened the site published at ${opened.name}. Publishing again stores only what changed.${unkept}${dropped}${lost}`;
+    const unnamed = moderation && moderation.unnamed > 0 ? ` ${moderation.unnamed === 1 ? 'One identity it lists for comments owns' : `${moderation.unnamed} identities it lists for comments own`} no Dash name now, so publishing from here takes ${moderation.unnamed === 1 ? 'it' : 'them'} off the list.` : '';
+    status.textContent = `Opened the site published at ${opened.name}${moderation ? ', with who may comment as Dash Platform holds it' : ''}. Publishing again stores only what changed.${unkept}${dropped}${lost}${unnamed}`;
   } catch (error) {
     status.textContent = message(error);
   } finally {

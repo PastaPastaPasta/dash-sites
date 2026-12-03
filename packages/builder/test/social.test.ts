@@ -6,10 +6,10 @@ import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPage
 import { renderPreview, renderSite } from '../src/page/render.js';
 import { newPolls, pollOfBlock, setPublishedPolls, sitePolls } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
-import { closing, commentsParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
+import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
 const site = (blocks: Block[], posts: PageModel['posts'] = []): PageModel => tidyPageModel({ theme: 'auto', pages: [newPage('/', '', blocks)], posts });
-const scripts = { social: 'export{}', read: 'export{}' };
+const scripts = { social: 'export{}', read: 'export{}', write: 'export{}' };
 const text = (files: ReturnType<typeof renderSite>, path: string): string => new TextDecoder().decode(files.find((file) => file.path === path)?.bytes);
 const poll = newBlock('poll', { question: 'Tea or coffee?', options: [{ label: 'Tea' }, { label: 'Coffee' }, { label: '' }] });
 
@@ -24,7 +24,7 @@ describe('comment, poll and sign-in blocks', () => {
     expect(page).toMatch(/<textarea[^>]* disabled=""/);
     expect(page).toContain('Reading comments from Dash Platform');
     const paths = files.map((file) => file.path);
-    expect(paths).toEqual(expect.arrayContaining(['/dash-widgets.js', WIDGET_PATHS.social, WIDGET_PATHS.read, WIDGET_PATHS.sdk]));
+    expect(paths).toEqual(expect.arrayContaining(['/dash-widgets.js', WIDGET_PATHS.social, WIDGET_PATHS.read, WIDGET_PATHS.write, WIDGET_PATHS.sdk]));
     const sdk = files.find((file) => file.path === WIDGET_PATHS.sdk);
     expect(sdk?.npm).toEqual(WIDGET_SDK);
     const bundle = buildSite(files);
@@ -86,7 +86,7 @@ describe('polls in the builder', () => {
 describe('the widget views', () => {
   const now = Date.UTC(2026, 11, 2, 12);
   const comment = (id: string, more: Partial<CommentItem> = {}): CommentItem => ({ id, name: `${id}.dash`, authorId: `author-${id}`, text: `Text ${id}`, createdAt: now - 60_000, ...more });
-  const state = (more: Partial<CommentsState>): CommentsState => ({ title: 'Comments', status: 'ready', comments: [], more: false, newer: 0, now, mode: 'live', ...more });
+  const state = (more: Partial<CommentsState>): CommentsState => ({ title: 'Comments', status: 'ready', comments: [], more: false, newer: 0, now, look: 'live', mode: 'open', ...more });
 
   it('put each reply under the comment it answers, oldest first, and flag one whose parent is not shown', () => {
     const order = threadOrder([comment('a'), comment('b', { replyTo: 'a', createdAt: now - 1000 }), comment('c', { replyTo: 'a', createdAt: now - 5000 }), comment('d', { replyTo: 'gone' })]);
@@ -102,16 +102,63 @@ describe('the widget views', () => {
   });
 
   it('offer each viewer only what they may do', () => {
+    const me = { name: 'Me.dash', identityId: 'me' };
     const mine = comment('m', { authorId: 'me' });
     const theirs = comment('t');
-    const visitor = toHtml(commentsParts(state({ comments: [mine, theirs], viewer: { name: 'Me.dash', identityId: 'me' } })));
+    const visitor = toHtml(commentsParts(state({ comments: [mine, theirs], viewer: me })));
     expect(visitor.match(/data-act="delete"/g)).toHaveLength(1);
     expect(visitor).not.toContain('data-act="hide"');
-    const owner = toHtml(commentsParts(state({ comments: [mine, theirs, comment('h', { hidden: { by: 'author', hideId: 'H' } })], viewer: { name: 'Me.dash', identityId: 'me' }, owner: true })));
-    expect(owner).toContain('data-act="hide" data-id="t"');
-    expect(owner).toContain('data-act="mute" data-id="author-t"');
-    expect(owner).toContain('data-act="unhide" data-id="H">Unmute author');
-    expect(owner).toContain('author muted: visitors do not see this');
+    const moderator = toHtml(commentsParts(state({ comments: [mine, theirs, comment('h', { status: 'hidden', hiddenBy: 'author' }), comment('w', { status: 'waiting' }), comment('x', { status: 'hidden', hiddenBy: 'comment' })], viewer: me, moderates: true, mode: 'approve' })));
+    expect(moderator).toContain('data-act="hide" data-id="t"');
+    expect(moderator).toContain('data-act="mute" data-id="author-t"');
+    expect(moderator).toContain('data-act="unmute" data-id="author-h">Unmute author');
+    expect(moderator).toContain('author muted: visitors do not see this');
+    expect(moderator).toContain('data-act="approve" data-id="w"');
+    expect(moderator).toContain('data-act="show" data-id="x">Show again');
+    expect(moderator).toContain('1 comment waits for approval');
+    expect(moderator).not.toContain('data-act="hide" data-id="m"');
+  });
+
+  it('show a visitor their own waiting comment, marked, and say how approval works', () => {
+    const me = { name: 'Me.dash', identityId: 'me' };
+    const html = toHtml(commentsParts(state({ mode: 'approve', viewer: me, comments: [comment('w', { authorId: 'me', status: 'waiting' })] })));
+    expect(html).toContain("waiting for approval: only you and the site's moderators see it");
+    expect(html).toContain("Comments show once the site's owner or a moderator approves them.");
+    expect(html).not.toContain('data-act="reply" data-id="w"');
+    expect(toHtml(commentsParts(state({ mode: 'approve', viewer: me, listed: true })))).not.toContain('approves them');
+  });
+
+  it('tell a visitor under invited that they cannot comment, before they sign anything', () => {
+    const signedOut = toHtml(commentsParts(state({ mode: 'invited' })));
+    expect(signedOut).toContain('Only people the owner of this site invited can comment here.');
+    expect(signedOut).toMatch(/<textarea[^>]* disabled=""/);
+    expect(signedOut).not.toContain('type="submit"');
+    expect(signedOut).toContain('data-act="signin"');
+    const stranger = toHtml(commentsParts(state({ mode: 'invited', viewer: { name: 'Eve.dash', identityId: 'eve' }, comments: [comment('a')] })));
+    expect(stranger).toContain('so you cannot comment here');
+    expect(stranger).not.toContain('type="submit"');
+    expect(stranger).not.toContain('data-act="reply"');
+    const invited = toHtml(commentsParts(state({ mode: 'invited', listed: true, viewer: { name: 'Bob.dash', identityId: 'bob' } })));
+    expect(invited).toContain('type="submit"');
+    expect(invited).not.toMatch(/<textarea[^>]* disabled=""/);
+  });
+
+  it('draw the sign-in and confirm dialog with Platform text as text', () => {
+    const code = toHtml(dialogParts({ kind: 'signin', step: 'code', uri: 'dashpay://connect?x', qr: { size: 21, path: 'M0 0h1v1h-1z' }, status: 'Waiting for your wallet.', left: 'This code works for 4:59.', site: 'alice.dash' }));
+    expect(code).toContain('<svg viewBox="0 0 21 21"');
+    expect(code).toContain('href="dashpay://connect?x"');
+    expect(code).toContain('0.01 DASH and 30 days');
+    const answered = toHtml(dialogParts({ kind: 'answered', names: ['Bob', 'Bobby'], identityId: 'ID', allowance: '0.01 DASH', until: 'Jan 2, 2027', site: 'alice.dash' }));
+    expect(answered).toContain('<option value="Bob">Bob.dash</option>');
+    expect(answered).toContain('data-act="keep"');
+    expect(answered).toContain('data-act="not-me"');
+    const review = toHtml(dialogParts({ kind: 'review', title: 'Post a comment', verb: 'Post comment', facts: [['Your comment', '<script>x</script>\u202E']], cost: 'About 0.0007 DASH.' }));
+    expect(review).toContain('&lt;script&gt;');
+    expect(review).toContain('<span class="dw-said" dir="auto">');
+    expect(review).toContain('data-act="confirm"');
+    const refused = toHtml(dialogParts({ kind: 'review', title: 'Vote', verb: 'Cast my vote', facts: [], cost: '', refusal: 'You have already voted in this poll.' }));
+    expect(refused).not.toContain('data-act="confirm"');
+    expect(refused).toContain('role="alert"');
   });
 
   it('say how things stand: loading, empty, failed, newer, more', () => {
@@ -123,7 +170,7 @@ describe('the widget views', () => {
   });
 
   it('draw a poll with its tally, the viewer\'s vote and the sentiment note', () => {
-    const base = { status: 'ready' as const, question: 'Tea?', options: ['Yes', 'No'], counts: [3, 1], now, mode: 'live' as const };
+    const base = { status: 'ready' as const, question: 'Tea?', options: ['Yes', 'No'], counts: [3, 1], now, look: 'live' as const };
     const open = toHtml(pollParts(base));
     expect(open).toContain('data-act="vote" data-id="0"');
     expect(open).toContain('style="--w:75%"');
@@ -139,8 +186,8 @@ describe('the widget views', () => {
   });
 
   it('show the sign-in button or the name', () => {
-    expect(toHtml(loginParts({ label: 'Sign in', mode: 'live' }))).toContain('data-act="signin"');
-    expect(toHtml(loginParts({ label: 'Sign in', mode: 'live', viewer: { name: 'Alice.dash', identityId: 'x' } }))).toContain('Signed in as <b class="dw-who" dir="auto">Alice.dash</b>');
+    expect(toHtml(loginParts({ label: 'Sign in', look: 'live' }))).toContain('data-act="signin"');
+    expect(toHtml(loginParts({ label: 'Sign in', look: 'live', viewer: { name: 'Alice.dash', identityId: 'x' } }))).toContain('Signed in as <b class="dw-who" dir="auto">Alice.dash</b>');
   });
 
   it('give times in words', () => {

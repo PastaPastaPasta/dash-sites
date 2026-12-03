@@ -26,6 +26,8 @@ export interface SocialScripts {
   social: string;
   /** The proved reads, loaded with the SDK when a widget comes into view. */
   read: string;
+  /** Signing in and writing, loaded when the visitor acts. */
+  write: string;
 }
 
 /** Whether a block on a page of a site for `network` needs the widget script. */
@@ -332,12 +334,13 @@ export function renderSite(model: PageModel, siteName: string, assets: readonly 
   ];
 }
 
-/** The SDK, named by hash and fetched from npm mirrors, and the two parts of the script that use it. */
+/** The SDK, named by hash and fetched from npm mirrors, and the three parts of the script that use it. */
 function socialFiles(scripts: SocialScripts): SiteFile[] {
   const type = 'text/javascript; charset=utf-8';
   return [
     { path: WIDGET_PATHS.social, bytes: utf8.encode(scripts.social), type },
     { path: WIDGET_PATHS.read, bytes: utf8.encode(scripts.read), type },
+    { path: WIDGET_PATHS.write, bytes: utf8.encode(scripts.write), type },
     { path: WIDGET_PATHS.sdk, bytes: new Uint8Array(0), type, npm: WIDGET_SDK },
   ];
 }

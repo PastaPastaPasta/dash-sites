@@ -20,7 +20,8 @@ const widgets = await build({ entryPoints: [join(root, 'src', 'widgets', 'index.
 const widgetScript = widgets.outputFiles[0].text;
 
 // Comments, polls and signing in: drawn by one script, read by another that brings in the SDK,
-// which a site names by hash (`@dash-sites/core/widgets`) and keeps at WIDGET_PATHS.sdk.
+// which a site names by hash (`@dash-sites/core/widgets`) and keeps at WIDGET_PATHS.sdk, and signed
+// by a third over the reader's connection.
 const SDK_PATH = '/dash-evo-sdk.js';
 const socialBuild = (entry, plugins = []) =>
   build({
@@ -43,14 +44,17 @@ const sdkFromSite = {
 };
 const socialScript = await socialBuild('social.ts');
 const readScript = await socialBuild('read.ts', [sdkFromSite]);
-// The same three scripts as files, for an uploaded site to carry and for the end-to-end tests.
+const writeScript = await socialBuild('write.ts', [sdkFromSite]);
+// The same four scripts as files, for an uploaded site to carry and for the end-to-end tests.
 const widgetsOut = join(root, 'dist-widgets');
 rmSync(widgetsOut, { recursive: true, force: true });
 mkdirSync(widgetsOut, { recursive: true });
 writeFileSync(join(widgetsOut, 'dash-widgets.js'), widgetScript);
 writeFileSync(join(widgetsOut, 'dash-social.js'), socialScript);
 writeFileSync(join(widgetsOut, 'dash-social-read.js'), readScript);
+writeFileSync(join(widgetsOut, 'dash-social-write.js'), writeScript);
 if (/@dashevo\/evo-sdk|evo-sdk\.module/.test(socialScript)) throw new Error('builder: the widget script that draws must not bring in the SDK');
+if (writeScript.includes(`from"${SDK_PATH}"`) || writeScript.includes(`import("${SDK_PATH}")`)) throw new Error('builder: the widget script that signs must use the reader\'s connection, not import the SDK');
 if (!readScript.includes(`from"${SDK_PATH}"`)) throw new Error(`builder: the widget reader no longer imports the SDK from ${SDK_PATH}`);
 
 const result = await build({
@@ -77,6 +81,7 @@ const result = await build({
     __WIDGETS_JS__: JSON.stringify(widgetScript),
     __SOCIAL_JS__: JSON.stringify(socialScript),
     __SOCIAL_READ_JS__: JSON.stringify(readScript),
+    __SOCIAL_WRITE_JS__: JSON.stringify(writeScript),
   },
   logLevel: 'warning',
 });
@@ -145,4 +150,4 @@ if (site) {
   writeFileSync(join(out, '.nojekyll'), '');
   if (process.env.BUILDER_CNAME) writeFileSync(join(out, 'CNAME'), `${process.env.BUILDER_CNAME}\n`);
 }
-console.log(out, { 'dash-widgets.js': widgetScript.length, 'dash-social.js': socialScript.length, 'dash-social-read.js': readScript.length });
+console.log(out, { 'dash-widgets.js': widgetScript.length, 'dash-social.js': socialScript.length, 'dash-social-read.js': readScript.length, 'dash-social-write.js': writeScript.length });

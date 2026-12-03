@@ -5,8 +5,8 @@
  * setting on its own. Flat rules only, so the builder can keep only the rules a page uses.
  */
 export const WIDGET_CSS = [
-  'dash-comments,dash-poll,dash-login{display:block;--dw-fg:var(--fg,CanvasText);--dw-muted:var(--muted,color-mix(in srgb,CanvasText 64%,Canvas));--dw-line:var(--line,color-mix(in srgb,CanvasText 20%,Canvas));--dw-accent:var(--accent,LinkText);--dw-link:var(--link,var(--accent,LinkText));--dw-on:var(--on,Canvas);--dw-card:var(--card,color-mix(in srgb,CanvasText 4%,Canvas));--dw-r:var(--r,8px);color:var(--dw-fg)}',
-  'dash-comments *,dash-poll *,dash-login *{box-sizing:border-box}',
+  'dash-comments,dash-poll,dash-login,.dw-dlg{display:block;--dw-fg:var(--fg,CanvasText);--dw-muted:var(--muted,color-mix(in srgb,CanvasText 64%,Canvas));--dw-line:var(--line,color-mix(in srgb,CanvasText 20%,Canvas));--dw-accent:var(--accent,LinkText);--dw-link:var(--link,var(--accent,LinkText));--dw-on:var(--on,Canvas);--dw-card:var(--card,color-mix(in srgb,CanvasText 4%,Canvas));--dw-r:var(--r,8px);color:var(--dw-fg)}',
+  'dash-comments *,dash-poll *,dash-login *,.dw-dlg *{box-sizing:border-box}',
   '.dw-own{color-scheme:light dark;background:Canvas;color:CanvasText;padding:16px 20px;border:1px solid var(--dw-line);border-radius:var(--dw-r);font:16px/1.55 system-ui,sans-serif}',
   '.dw{margin-block:2.5em}',
   '.dw-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:.8em}',
@@ -55,4 +55,33 @@ export const WIDGET_CSS = [
   '.dw-opt .dw-tag{position:relative}',
   '.dw-login{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-block:1.4em}',
   '.dw-in-as{margin:0}',
+  '.dw-wait-cm{border-left:3px solid color-mix(in srgb,var(--dw-accent) 55%,var(--dw-line));padding-left:12px}',
+  '.dw-pending{color:var(--dw-fg);font-weight:600}',
+  '.dw-queue{margin:0 0 1em;padding:10px 14px;font-size:.9rem;border-radius:var(--dw-r);border:1px solid color-mix(in srgb,var(--dw-accent) 45%,var(--dw-line));background:var(--dw-card)}',
+].join('');
+
+/** The sign-in and confirm dialog, which only the page's script draws: never in published markup. */
+export const DIALOG_CSS = [
+  '.dw-dlg:not([open]){display:none}',
+  '.dw-dlg{width:min(34rem,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;padding:22px 24px;color:var(--dw-fg);background:var(--bg,Canvas);border:1px solid var(--dw-line);border-radius:calc(var(--dw-r) + 4px);font:16px/1.55 system-ui,sans-serif;overflow-wrap:anywhere}',
+  '.dw-dlg::backdrop{background:rgb(0 0 0/.45)}',
+  '.dw-dlg.dw-own{color-scheme:light dark;background:Canvas;color:CanvasText}',
+  '.dw-dlg p{margin:0 0 .9em}',
+  '.dw-dh{margin:0 0 .7em;font-size:1.3rem;line-height:1.25}',
+  '.dw-wallet{display:flex;flex-wrap:wrap;gap:16px 22px;align-items:center;margin:1em 0}',
+  '.dw-qr{flex:none;display:block;width:200px;height:200px;padding:8px;background:#fff;border-radius:10px;line-height:0;border:1px solid var(--dw-line)}',
+  '.dw-qr svg{display:block;width:100%;height:100%}',
+  '.dw-qr-wait{background:var(--dw-card)}',
+  '.dw-wallet-side{flex:1;min-width:12rem}',
+  '.dw-wallet-side .dw-btn{text-decoration:none}',
+  '.dw-status{font-weight:600;margin-top:10px}',
+  '.dw-facts{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin:0 0 1em;padding:14px 16px;background:var(--dw-card);border:1px solid var(--dw-line);border-radius:var(--dw-r)}',
+  '.dw-facts dt{color:var(--dw-muted);font-size:.88rem}',
+  '.dw-facts dd{margin:0;min-width:0}',
+  '.dw-said{white-space:pre-wrap;unicode-bidi:isolate}',
+  '.dw-facts code{font-size:.82em;overflow-wrap:anywhere}',
+  '.dw-pick{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 1em}',
+  '.dw-sel{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--dw-line);background:var(--dw-card);color:var(--dw-fg);max-width:100%}',
+  '.dw-acts{display:flex;flex-wrap:wrap;gap:10px;margin:1.2em 0 .6em}',
+  '@media (max-width:34rem){.dw-facts{grid-template-columns:1fr;gap:2px}.dw-facts dd{margin-bottom:8px}.dw-wallet{flex-direction:column-reverse;align-items:stretch}.dw-qr{align-self:center}.dw-acts .dw-btn{flex:1 1 100%}.dw-dlg{padding:18px 16px}}',
 ].join('');

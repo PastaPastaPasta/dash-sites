@@ -207,6 +207,8 @@ export interface WalletRequestOptions {
   label?: string;
   /** The spending limit proposed for each key, in credits. */
   totalBudget?: bigint;
+  /** How long each key is proposed to work, from the chain's time; 90 days by default. */
+  lifetimeMs?: number;
   /**
    * More contracts, each asked for a key of its own in the same approval. App Connect takes this only
    * for contracts with the same owner. The wallet may leave these keys out; the first is required.
@@ -215,8 +217,9 @@ export interface WalletRequestOptions {
 }
 
 /**
- * Asks a wallet for one key: AUTHENTICATION, HIGH, bound to the dash-sites contract, with a budget
- * and an expiry. Such a key signs site and chunk documents and nothing else.
+ * Asks a wallet for one key: AUTHENTICATION, HIGH, bound to the contract `config` names (the
+ * dash-sites contract, or the social one), with a budget and an expiry. Such a key signs documents of
+ * that contract and nothing else.
  */
 export function newWalletRequest(config: NetworkConfig, options: WalletRequestOptions): WalletRequest {
   const now = options.now ?? Date.now();
@@ -227,7 +230,7 @@ export function newWalletRequest(config: NetworkConfig, options: WalletRequestOp
     id,
     securityLevel: KeySecurityLevel.HIGH,
     totalBudget: options.totalBudget ?? WALLET_BUDGET_CREDITS,
-    expiresAt: options.chainNow + WALLET_LIFETIME_MS,
+    expiresAt: options.chainNow + (options.lifetimeMs ?? WALLET_LIFETIME_MS),
   });
   const request: AppConnectRequest = {
     appEphemeralPubKey: secp.getPublicKey(appEphemeralPriv, true),

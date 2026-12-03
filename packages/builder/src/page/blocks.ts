@@ -474,8 +474,8 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
       if (!socialReady(context.network)) return unavailable(context, 'Comments');
       const now = Date.now();
       const state = context.still
-        ? { title: str(title), status: 'ready' as const, count: 3, comments: sampleComments(now), more: false, newer: 0, now, mode: 'still' as const }
-        : { title: str(title), status: 'loading' as const, comments: [], more: false, newer: 0, now: 0, mode: 'static' as const };
+        ? { title: str(title), status: 'ready' as const, count: 3, comments: sampleComments(now), more: false, newer: 0, now, look: 'still' as const }
+        : { title: str(title), status: 'loading' as const, comments: [], more: false, newer: 0, now: 0, look: 'static' as const };
       return h('dash-comments', { class: 'b dw', v: '1', net: context.network, order, size: count, thread: str(thread).trim() || undefined }, ...commentsParts(state));
     },
   },
@@ -490,8 +490,8 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
       if (!poll) return empty(context, 'Poll: write a question and at least two different options');
       const base = { question: poll.question, options: poll.options, closesAt: poll.closesAt };
       const state = context.still
-        ? { ...base, status: 'ready' as const, counts: poll.options.map((_, index) => SAMPLE_COUNTS[index] ?? 2), now: Date.now(), mode: 'still' as const }
-        : { ...base, status: 'loading' as const, now: 0, mode: 'static' as const };
+        ? { ...base, status: 'ready' as const, counts: poll.options.map((_, index) => SAMPLE_COUNTS[index] ?? 2), now: Date.now(), look: 'still' as const }
+        : { ...base, status: 'loading' as const, now: 0, look: 'static' as const };
       return h('dash-poll', { class: 'b dw dw-poll', v: '1', net: context.network, slug: poll.slug }, ...pollParts(state));
     },
   },
@@ -502,7 +502,7 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
     css: WIDGET_CSS,
     view: ({ label }, context) => {
       if (!socialReady(context.network)) return unavailable(context, 'Signing in with Dash');
-      return h('dash-login', { class: 'b dw-login', v: '1', net: context.network }, ...loginParts({ label: str(label), mode: context.still ? 'still' : 'static' }));
+      return h('dash-login', { class: 'b dw-login', v: '1', net: context.network }, ...loginParts({ label: str(label), look: context.still ? 'still' : 'static' }));
     },
   },
   divider: {
