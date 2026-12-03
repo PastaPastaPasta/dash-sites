@@ -338,11 +338,11 @@ describe('a live website', () => {
     expect(rebased('@import "/blog/a.css";p{background:url(/blog/i/t.png)}q{background:url("/fonts/a.woff2")}', 'css', 'https://alice.example', '/blog/')).toBe('@import "/a.css";p{background:url(/i/t.png)}q{background:url("/fonts/a.woff2")}');
   });
 
-  it('keeps a page that is not UTF-8 as it was fetched', async () => {
-    const latin = new Uint8Array([...new TextEncoder().encode('<a href="/blog/x.html">caf'), 0xe9, ...new TextEncoder().encode('</a>')]);
-    const { fetch } = web({ 'https://alice.example/blog/': { body: latin, type: 'text/html; charset=iso-8859-1' }, 'https://alice.example/blog/x.html': html('x') });
+  it('rewrites a page in any encoding, leaving every other byte as it was', async () => {
+    const page = (link: string): Uint8Array => new Uint8Array([...utf8.encode(`<a href="${link}">caf`), 0xe9, 0xa0, 0x85, ...utf8.encode('</a><p>caf\u00e9 \u00e0 la carte</p>')]);
+    const { fetch } = web({ 'https://alice.example/blog/': { body: page('/blog/x.html'), type: 'text/html; charset=iso-8859-1' }, 'https://alice.example/blog/x.html': html('x') });
     const site = await importSite('https://alice.example/blog/', { fetch });
-    expect([...site.files.find((file) => file.path === 'index.html')!.bytes]).toEqual([...latin]);
+    expect([...site.files.find((file) => file.path === 'index.html')!.bytes]).toEqual([...page('/x.html')]);
   });
 
   it('leaves a site taken from the root of its host as it was written', async () => {

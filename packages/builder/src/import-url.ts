@@ -444,8 +444,13 @@ export function references(body: string, kind: 'html' | 'css' | 'sitemap' | 'man
   return [...[...body.matchAll(ATTRIBUTE)].map(first), ...sets, ...[...body.matchAll(REFRESH)].map((match) => match[1] as string), ...css].map(entities).filter(Boolean);
 }
 
-const strict = new TextDecoder('utf-8', { fatal: true });
-const encoder = new TextEncoder();
+/** Each byte as one character and back, so a page is searched and rewritten in whatever encoding it came in. */
+function bytewise(bytes: Uint8Array): string {
+  let out = '';
+  for (let at = 0; at < bytes.length; at += 8192) out += String.fromCharCode(...bytes.subarray(at, at + 8192));
+  return out;
+}
+const fromBytewise = (body: string): Uint8Array => Uint8Array.from(body, (character) => character.charCodeAt(0));
 
 /**
  * A page or stylesheet taken from a folder of a website, with every reference that names that
@@ -499,15 +504,10 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
   let scripted = false;
   let refused = 0;
   let wave: Array<{ url: URL; optional?: boolean }> = [{ url: start }, { url: new URL(`${scope}sitemap.xml`, start), optional: true }];
-  const atRoot = (body: string, bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+  const atRoot = (bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+    const body = bytewise(bytes);
     const moved = rebased(body, kind, start.origin, scope);
-    if (moved === body) return bytes;
-    try {
-      strict.decode(bytes);
-    } catch {
-      return bytes;
-    }
-    return encoder.encode(moved);
+    return moved === body ? bytes : fromBytewise(moved);
   };
 
   const visit = async ({ url, optional }: { url: URL; optional?: boolean }, next: Array<{ url: URL }>): Promise<void> => {
@@ -550,7 +550,7 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     if (files.size >= run.maxFiles || held + bytes.length > run.maxBytes) throw tooLarge(run);
     const kind = html ? 'html' : /\btext\/css/.test(type) ? 'css' : /\bxml/.test(type) && path.endsWith('sitemap.xml') ? 'sitemap' : /\bjson/.test(type) && /manifest/.test(path) ? 'manifest' : undefined;
     const body = kind ? text.decode(bytes) : '';
-    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(body, bytes, kind) : bytes;
+    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(bytes, kind) : bytes;
     held += stored.length;
     files.set(path, { bytes: stored, query: landed.search });
     run.progress({ phase: 'fetching', done: files.size });
