@@ -174,7 +174,7 @@ export function siteRoutes(model: PageModel): Route[] {
 /** Whether the site shows its header: it has somewhere to go, or a name or a mark of its own to show. */
 function hasHeader(model: PageModel): boolean {
   const { site } = model;
-  return site.nav !== 'none' && (model.pages.filter((page) => page.menu === 'show').length > 1 || site.links.length > 0 || site.title !== '' || site.logo !== '');
+  return site.nav !== 'none' && (model.pages.some((page) => page.menu === 'show' && page.path !== '/') || site.links.length > 0 || site.title !== '' || site.logo !== '');
 }
 
 function siteHeader(model: PageModel, siteName: string, context: ViewContext): Element | null {
@@ -191,10 +191,13 @@ function siteHeader(model: PageModel, siteName: string, context: ViewContext): E
 
 const siteFooter = (model: PageModel): Element | null => (model.site.footer ? h('footer', { class: 'foot' }, model.site.footer) : null);
 
-/** The page that lists every post, where a post links back to. */
-function postsHome(model: PageModel): Page | undefined {
+/** The page a post links back to: the one that lists every post, or failing that one that lists the latest. */
+function postsHome(model: PageModel): { page: Page; label: string } | undefined {
   const lists = (show: string) => (page: Page) => page.blocks.some((block) => block.type === 'posts' && block.props.show === show);
-  return model.pages.find(lists('all')) ?? model.pages.find(lists('latest'));
+  const every = model.pages.find(lists('all'));
+  if (every) return { page: every, label: 'All posts' };
+  const latest = model.pages.find(lists('latest'));
+  return latest ? { page: latest, label: 'Latest posts' } : undefined;
 }
 
 function postHead(post: Post, context: ViewContext): Element {
@@ -218,7 +221,7 @@ function postFoot(model: PageModel, post: Post, context: ViewContext): Element[]
             'nav',
             { class: 'b pg', 'aria-label': 'More posts' },
             before ? h('a', { href: `${before.path}/`, rel: 'prev' }, `← ${before.title || 'Untitled'}`) : h('span', null),
-            home ? h('a', { href: home.path === '/' ? '/' : `${home.path}/` }, 'All posts') : h('span', null),
+            home ? h('a', { href: home.page.path === '/' ? '/' : `${home.page.path}/` }, home.label) : h('span', null),
             after ? h('a', { href: `${after.path}/`, rel: 'next' }, `${after.title || 'Untitled'} →`) : h('span', null),
           ),
         ]
@@ -283,7 +286,7 @@ function notFound(model: PageModel, siteName: string, context: Omit<ViewContext,
   const at: ViewContext = { ...context, at: { path: '/404', kind: 'page', postsPage: 1 } };
   const name = siteTitle(model, siteName);
   const main = h('main', null, '\n', h('div', { class: 'b' }, h('h1', null, 'Nothing here'), h('p', { class: 'lead' }, h('a', { href: '/' }, `Back to ${name}`))), '\n');
-  return { title: `Not found · ${name}`, description: '', body: [siteHeader(model, siteName, at), main].filter((part): part is Element => part !== null).map(toHtml).join('\n') };
+  return { title: `Not found · ${name}`, description: '', body: [siteHeader(model, siteName, at), main, siteFooter(model)].filter((part): part is Element => part !== null).map(toHtml).join('\n') };
 }
 
 /** The address an image reference is shown from on the published site: the site's own path, or the other address. */
@@ -355,6 +358,8 @@ export function renderHomePage(model: PageModel, siteName: string, src?: (ref: s
  */
 const HERE = 'about:srcdoc';
 
+const SPOT = /(<[a-z][^<>]*?) id="([^"]+)"/g;
+
 const anchorOf = (path: string): string => `p${path.replace(/[^a-z0-9]+/g, '-').replace(/-$/, '') || '-home'}`;
 
 /**
@@ -377,16 +382,25 @@ export function renderPreview(model: PageModel, siteName: string, src: (ref: str
     known.set(route.path, anchor);
   }
   const opening = known.get(start === '/' ? '/' : start.replace(/\/$/, '')) ?? anchorOf('/');
-  const relink = (body: string): string =>
-    body.replace(/ href="(\/[^"#?]*)(#[^"]*)?"/g, (whole, path: string) => {
-      const anchor = known.get(path === '/' ? '/' : path.replace(/\/$/, ''));
-      return anchor ? ` href="#${anchor}"` : whole;
-    });
-  const sections = routes.map((route) => {
-    const page = drawRoute(tidy, route, siteName, context);
-    return `<section class="pv" id="${known.get(route.path)}">\n${relink(page.body)}\n</section>`;
+  // Every page is in one document here, so a heading's name is kept apart from the same name on another page.
+  const drawn = routes.map((route) => {
+    const body = drawRoute(tidy, route, siteName, context).body;
+    return { anchor: known.get(route.path) as string, body, spots: new Set([...body.matchAll(SPOT)].map((match) => match[2] as string)) };
   });
-  const body = sections.join('\n');
+  const spots = new Map(drawn.map((page) => [page.anchor, page.spots]));
+  const place = (anchor: string, spot: string | undefined): string => (spot && spots.get(anchor)?.has(spot) ? `${anchor}--${spot}` : anchor);
+  const body = drawn
+    .map(({ anchor, body }) => {
+      const linked = body
+        .replace(SPOT, (_, tag: string, spot: string) => `${tag} id="${anchor}--${spot}"`)
+        .replace(/ href="#([^"]*)"/g, (_, spot: string) => ` href="#${place(anchor, spot)}"`)
+        .replace(/ href="(\/[^"#?]*)(?:#([^"]*))?"/g, (whole, path: string, spot: string | undefined) => {
+          const target = known.get(path === '/' ? '/' : path.replace(/\/$/, ''));
+          return target ? ` href="#${place(target, spot)}"` : whole;
+        });
+      return `<section class="pv" id="${anchor}">\n${linked}\n</section>`;
+    })
+    .join('\n');
   const css = `${pageStylesheet(styleOf(tidy), usedTypes(tidy), body)}${STILL_CSS}.pv{display:none}.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #${opening}{display:block}`;
   return `<!doctype html>
 <html lang="en">

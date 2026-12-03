@@ -37,16 +37,21 @@ function youtube(url: URL): string | undefined {
   return `https://www.youtube-nocookie.com/embed/${id}${listPart ? `?list=${listPart}` : ''}`;
 }
 
+/** Vimeo's player for a video. An unlisted one plays only with the key its address carries. */
+const vimeo = (id: string, key: string | null | undefined): string => `https://player.vimeo.com/video/${id}${key && /^[0-9a-f]{6,40}$/i.test(key) ? `?h=${key}` : ''}`;
+
 /** The address of a known provider's player for a page address someone copied from their browser. */
 function player(url: URL): { src: string; provider: string } | undefined {
   const host = url.hostname.replace(/^www\./, '');
   const tube = youtube(url);
   if (tube) return { src: tube, provider: 'YouTube' };
   if (host === 'vimeo.com') {
-    const id = url.pathname.split('/').filter(Boolean).find((part) => /^\d{5,12}$/.test(part));
-    if (id) return { src: `https://player.vimeo.com/video/${id}`, provider: 'Vimeo' };
+    const parts = url.pathname.split('/').filter(Boolean);
+    const at = parts.findIndex((part) => /^\d{5,12}$/.test(part));
+    if (at >= 0) return { src: vimeo(parts[at] as string, url.searchParams.get('h') ?? parts[at + 1]), provider: 'Vimeo' };
   }
-  if (host === 'player.vimeo.com' && /^\/video\/\d+/.test(url.pathname)) return { src: `https://player.vimeo.com${url.pathname}`, provider: 'Vimeo' };
+  const played = host === 'player.vimeo.com' ? /^\/video\/(\d+)/.exec(url.pathname) : null;
+  if (played) return { src: vimeo(played[1] as string, url.searchParams.get('h')), provider: 'Vimeo' };
   if (host === 'odysee.com') {
     const path = url.pathname.replace(/^\/\$\/embed/, '');
     if (/^\/@?[^/]+(\/[^/]+)?$/.test(path) && path.length > 2) return { src: `https://odysee.com/$/embed${path}`, provider: 'Odysee' };
@@ -83,8 +88,9 @@ export function embedTarget(ref: string): { src: string; provider: string } | un
  */
 export function pastedAddress(input: string): string {
   const trimmed = input.trim();
-  const framed = /<iframe\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(trimmed);
-  const address = (framed ? (framed[1] ?? framed[2] ?? framed[3] ?? '') : trimmed).replace(/&amp;/g, '&').trim();
+  const frame = /<iframe\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/i.exec(trimmed);
+  const src = frame ? [...(frame[1] as string).matchAll(/([^\s"'=<>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)].find((attribute) => attribute[1]?.toLowerCase() === 'src') : undefined;
+  const address = (frame ? (src?.[2] ?? src?.[3] ?? src?.[4] ?? '') : trimmed).replace(/&amp;/g, '&').trim();
   if (/^\/\//.test(address)) return `https:${address}`;
   if (/^(https?|ipfs):\/\//i.test(address) || address === '') return address.replace(/^http:\/\//i, 'https://');
   if (/^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,})(\/.*)?$/.test(address)) return `ipfs://${address}`;

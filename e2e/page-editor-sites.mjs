@@ -72,9 +72,9 @@ async function testPages(page, { menu, check, renderSite, shots }) {
   await page.getByRole('combobox', { name: 'Posts at a time', exact: true }).selectOption('3');
   await (await pagesMenu(page)).locator('.ed-row-main', { hasText: 'Home' }).click();
 
-  await page.locator('.ed-seg').getByRole('radio', { name: 'Phone' }).click();
+  await page.locator('.ed-seg').getByRole('button', { name: 'Phone' }).click();
   check((await page.locator('.dsp').boundingBox()).width === 390, 'the Phone screen-size picker makes the canvas 390px wide');
-  await page.locator('.ed-seg').getByRole('radio', { name: 'Computer' }).click();
+  await page.locator('.ed-seg').getByRole('button', { name: 'Computer' }).click();
   const background = () => page.locator('.dsp').evaluate((el) => getComputedStyle(el).backgroundColor);
   const paper = await background();
   await chooseLook(page, 'Night');

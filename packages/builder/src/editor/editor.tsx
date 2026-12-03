@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
@@ -12,7 +12,6 @@ import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Bloc
 import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
-import { siteAssets } from '../assets.js';
 import { keepOutside } from '../outside.js';
 import { toReact } from './react-view.js';
 import { DEFAULTS, FIELDS, image } from './fields.js';
@@ -156,12 +155,15 @@ function toPuck(entry: Page | Post | undefined): Data {
 const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ ...(data.root.props as Partial<Page & Post>), blocks: (data.content ?? []).map((item) => ({ type: item.type, props: item.props }) as Block) });
 
 function Meter({ model, siteName, network, widgetScript, socialScripts }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string; socialScripts?: SocialScripts }) {
-  useAssets();
-  useSyncExternalStore(onFeesChange, feesVersion);
-  useSyncExternalStore(onPublishedPollsChange, publishedPolls);
-  const files = costSplit(keepOutside(renderSite(model, siteName, siteAssets(), { network, widgetScript, socialScripts })));
-  const polls = socialReady(network) ? newPolls(model).length : 0;
-  const split = files && { ...files, total: files.total + BigInt(polls) * POLL_CREDITS };
+  const assets = useAssets();
+  const fees = useSyncExternalStore(onFeesChange, feesVersion);
+  const published = useSyncExternalStore(onPublishedPollsChange, publishedPolls);
+  const settled = useDeferredValue(model);
+  const polls = useMemo(() => (socialReady(network) ? newPolls(settled).length : 0), [settled, network, published]);
+  const split = useMemo(() => {
+    const files = costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript, socialScripts })));
+    return files && { ...files, total: files.total + BigInt(polls) * POLL_CREDITS };
+  }, [settled, siteName, assets, network, widgetScript, socialScripts, fees, polls]);
   if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
     <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
@@ -391,9 +393,9 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   return (
     <>
       <p className="ed-head">Look</p>
-      <div className="ed-looks" role="radiogroup" aria-label="Look">
+      <div className="ed-looks" role="group" aria-label="Look">
         {(Object.keys(THEMES) as Theme[]).map((name) => (
-          <button key={name} type="button" role="radio" aria-checked={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change({ ...model, theme: name })}>
+          <button key={name} type="button" aria-pressed={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change({ ...model, theme: name })}>
             <span className="ed-swatch" aria-hidden="true">
               {swatch(name).map((colors, index) => (
                 <span key={index} style={{ background: colors.bg, color: colors.fg }}>
@@ -459,9 +461,9 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
 
 function WidthPicker({ width, choose }: { width: Width; choose: (width: Width) => void }) {
   return (
-    <div className="ed-seg" role="radiogroup" aria-label="Screen size">
+    <div className="ed-seg" role="group" aria-label="Screen size">
       {(Object.keys(WIDTHS) as Width[]).map((name) => (
-        <button key={name} type="button" role="radio" aria-checked={width === name} aria-label={WIDTHS[name].label} title={WIDTHS[name].label} onClick={() => choose(name)}>
+        <button key={name} type="button" aria-pressed={width === name} aria-label={WIDTHS[name].label} title={WIDTHS[name].label} onClick={() => choose(name)}>
           <Icon d={GLYPHS[name]} size={18} />
         </button>
       ))}
@@ -604,7 +606,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
       go: (next) => setAt(next),
       say: setToast,
       change: (next, how = {}) => {
-        report(tidyPageModel(next), true);
+        report(tidyPageModel(next), Boolean(how.at ?? how.remount));
         if (how.at) setAt(how.at);
         if (how.remount) setMount((count) => count + 1);
       },

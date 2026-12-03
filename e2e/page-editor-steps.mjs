@@ -50,7 +50,7 @@ export async function useTemplate(page) {
 
 export async function chooseLook(page, name) {
   await page.getByRole('button', { name: 'Design and site settings' }).click();
-  await page.locator('.ed-looks').getByRole('radio', { name, exact: true }).click();
+  await page.locator('.ed-looks').getByRole('button', { name, exact: true }).click();
   await page.keyboard.press('Escape');
 }
 

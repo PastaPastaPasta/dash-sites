@@ -49,14 +49,14 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
   const title = el('b', 'tpl-view-name');
   const about = el('span', 'tpl-view-about');
   const widths = el('div', 'seg');
-  widths.setAttribute('role', 'radiogroup');
+  widths.setAttribute('role', 'group');
   widths.setAttribute('aria-label', 'Screen size');
   const use = el('button', undefined, 'Use this template');
   use.type = 'button';
   const close = el('button', 'quiet', 'Close');
   close.type = 'button';
   const list = el('div', 'tpl-view-list');
-  list.setAttribute('role', 'tablist');
+  list.setAttribute('role', 'group');
   list.setAttribute('aria-label', 'Templates');
   const stage = el('div', 'tpl-view-stage');
   const names = el('div', 'tpl-view-names');
@@ -74,16 +74,15 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
     const page = frame(preview(template), `The ${template.name} template`);
     page.style.maxWidth = WIDTHS[width][1];
     stage.replaceChildren(page);
-    for (const tab of list.children) tab.setAttribute('aria-selected', String((tab as HTMLElement).dataset.id === template.id));
+    for (const other of list.children) other.setAttribute('aria-pressed', String((other as HTMLElement).dataset.id === template.id));
   };
   for (const name of Object.keys(WIDTHS) as Array<keyof typeof WIDTHS>) {
     const button = el('button', undefined, WIDTHS[name][0]);
     button.type = 'button';
-    button.setAttribute('role', 'radio');
-    button.setAttribute('aria-checked', String(name === width));
+    button.setAttribute('aria-pressed', String(name === width));
     button.addEventListener('click', () => {
       width = name;
-      for (const other of widths.children) other.setAttribute('aria-checked', String(other === button));
+      for (const other of widths.children) other.setAttribute('aria-pressed', String(other === button));
       const page = stage.querySelector('iframe');
       if (page) page.style.maxWidth = WIDTHS[name][1];
     });
@@ -104,7 +103,6 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
   const cards = options.templates.map((template) => {
     const tab = el('button', undefined, template.name);
     tab.type = 'button';
-    tab.setAttribute('role', 'tab');
     tab.dataset.id = template.id;
     tab.addEventListener('click', () => show(template));
     list.append(tab);

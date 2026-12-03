@@ -358,9 +358,10 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
     view: ({ title, show, count, style }, context) => {
       const all = context.site.posts;
       const size = Number(count);
-      const pages = show === 'all' ? Math.max(1, Math.ceil(all.length / size)) : 1;
+      const paged = show === 'all' && context.at.kind !== 'post';
+      const pages = paged ? Math.max(1, Math.ceil(all.length / size)) : 1;
       const page = Math.min(context.at.postsPage, pages);
-      const shown = show === 'all' ? all.slice((page - 1) * size, page * size) : all.slice(0, size);
+      const shown = paged ? all.slice((page - 1) * size, page * size) : all.slice(0, size);
       const heading = present(title) ? h('h2', null, title) : null;
       if (all.length === 0) return context.editing ? h('div', { class: 'b posts' }, heading, h('div', { class: 'ph' }, 'Your posts will be listed here. Add one from the pages menu.')) : heading ? h('div', { class: 'b posts' }, heading, h('p', { class: 'meta' }, 'Nothing posted yet.')) : null;
       const meta = (post: SiteView['posts'][number]): Element | null => (post.date || post.tags.length > 0 ? h('p', { class: 'meta' }, [longDate(post.date), ...post.tags].filter(Boolean).join(' · ')) : null);
@@ -372,8 +373,9 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
               ...shown.map((post) => h('article', { class: 'card' }, picture(post.cover, context), meta(post), h('h3', null, h('a', { href: pageHref(post.path) }, post.title || 'Untitled')), post.summary ? h('p', null, post.summary) : null)),
             )
           : shown.map((post) => h('article', { class: 'post' }, h('h3', null, h('a', { href: pageHref(post.path) }, post.title || 'Untitled')), meta(post), post.summary ? h('p', null, post.summary) : null));
-      const nav = show === 'all' ? pagination(context.at.path, page, pages) : null;
-      return h('div', { class: cls('b posts', style === 'cards' && 'wide') }, heading, list, nav ? { ...nav, attrs: { ...nav.attrs, class: 'pg' } } : null);
+      const nav = paged ? pagination(context.at.path, page, pages) : null;
+      const cut = context.editing && show === 'all' && !paged && all.length > size ? h('div', { class: 'ph' }, `Inside a post this lists the first ${size}. On a page it lists them all, a page at a time.`) : null;
+      return h('div', { class: cls('b posts', style === 'cards' && 'wide') }, heading, list, nav ? { ...nav, attrs: { ...nav.attrs, class: 'pg' } } : null, cut);
     },
   },
   menu: {

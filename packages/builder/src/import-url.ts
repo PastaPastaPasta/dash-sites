@@ -1,4 +1,4 @@
-import { gunzipSync, unzipSync } from 'fflate';
+import { Gunzip, unzipSync } from 'fflate';
 import { MAX_FILES, MAX_SITE_BYTES } from '@dash-sites/core';
 import type { RawFile } from './files.js';
 
@@ -140,10 +140,37 @@ async function get(run: Run, url: string, headers?: Record<string, string>): Pro
   }
 }
 
-async function bytesOf(run: Run, response: Response, held: number): Promise<Uint8Array> {
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (held + bytes.length > run.maxBytes) throw tooLarge(run);
+function joined(parts: Uint8Array[], size: number): Uint8Array {
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.length;
+  }
   return bytes;
+}
+
+/** The body of a response, given up as soon as it is larger than what the site still has room for. */
+async function bytesOf(run: Run, response: Response, held: number): Promise<Uint8Array> {
+  const room = run.maxBytes - held;
+  const reader = response.body?.getReader();
+  if (!reader) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.length > room) throw tooLarge(run);
+    return bytes;
+  }
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return joined(parts, size);
+    size += value.length;
+    if (size > room) {
+      void reader.cancel().catch(() => undefined);
+      throw tooLarge(run);
+    }
+    parts.push(value);
+  }
 }
 
 const tooLarge = (run: Run): ImportError => new ImportError('too-large', `That site is larger than a Dash Site may be: ${Math.round(run.maxBytes / 1048576)} MB and ${run.maxFiles.toLocaleString('en-US')} files at most.`);
@@ -151,10 +178,16 @@ const tooLarge = (run: Run): ImportError => new ImportError('too-large', `That s
 /** Runs `work` over `items`, a few at a time. */
 async function pool<T>(run: Run, items: T[], work: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
+  let failed = false;
   const worker = async (): Promise<void> => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       stopIfAborted(run);
-      await work(items[next++] as T);
+      try {
+        await work(items[next++] as T);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(run.concurrency, items.length) }, worker));
@@ -244,17 +277,32 @@ function unzip(bytes: Uint8Array, limits: { maxFiles: number; maxBytes: number }
   });
 }
 
+const GZIP_STEP = 65536;
+
+/** Unpacks gzip a slice at a time, so an archive that expands past `limit` is given up before it fills memory. */
+function gunzipWithin(bytes: Uint8Array, limit: number, run: Run): Uint8Array {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  const stream = new Gunzip((chunk) => {
+    size += chunk.length;
+    if (size > limit) throw tooLarge(run);
+    parts.push(chunk);
+  });
+  try {
+    for (let at = 0; at < bytes.length; at += GZIP_STEP) stream.push(bytes.subarray(at, at + GZIP_STEP), at + GZIP_STEP >= bytes.length);
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError('failed', 'That archive is damaged or incomplete.');
+  }
+  return joined(parts, size);
+}
+
 function unpack(bytes: Uint8Array, kind: 'zip' | 'tar', run: Run): RawFile[] {
   run.progress({ phase: 'unpacking', done: 0 });
   if (kind === 'zip') return unzip(bytes, run);
   let tar = bytes;
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    try {
-      tar = gunzipSync(bytes);
-    } catch {
-      throw new ImportError('failed', 'That archive is damaged or incomplete.');
-    }
-    if (tar.length > run.maxBytes * 2) throw tooLarge(run);
+    tar = gunzipWithin(bytes, run.maxBytes * 2, run);
   }
   return untar(tar, run);
 }
@@ -378,8 +426,9 @@ const ATTRIBUTE = new RegExp(`\\s(?:href|src|poster|data)\\s*=\\s*${quoted}`, 'g
 const SRCSET = new RegExp(`\\s(?:srcset|imagesrcset)\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'gi');
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)/gi;
 const CSS_IMPORT = /@import\s+(?:"([^"]*)"|'([^']*)')/gi;
-const REFRESH = /<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*content\s*=\s*["'][^"']*?url\s*=\s*([^"'\s;>]+)/gi;
-const BASE = new RegExp(`<base\\s[^>]*href\\s*=\\s*${quoted}`, 'i');
+// Each tag is read for a bounded length, so a page of unclosed tags is still scanned in linear time.
+const REFRESH = /<meta[^>]{1,2000}?http-equiv\s*=\s*["']?refresh["']?[^>]{0,2000}?content\s*=\s*["'][^"']{0,2000}?url\s*=\s*([^"'\s;>]+)/gi;
+const BASE = new RegExp(`<base\\s[^>]{0,2000}?href\\s*=\\s*${quoted}`, 'i');
 const entities = (value: string): string => value.replace(/&amp;/g, '&').replace(/&#(\d+);/g, (_, code: string) => String.fromCodePoint(Number(code)));
 const first = (match: RegExpMatchArray): string => match[1] ?? match[2] ?? match[3] ?? '';
 
@@ -389,7 +438,7 @@ export function references(body: string, kind: 'html' | 'css' | 'sitemap' | 'man
   if (kind === 'manifest') return [...body.matchAll(/"src"\s*:\s*"([^"]+)"/g)].map((match) => match[1] as string);
   const css = [...body.matchAll(CSS_URL), ...body.matchAll(CSS_IMPORT)].map(first);
   if (kind === 'css') return css;
-  body = body.replace(/<base\s[^>]*>/gi, '');
+  body = body.replace(/<base\s[^>]{0,4000}>/gi, '');
   const sets = [...body.matchAll(SRCSET)].flatMap((match) => (match[1] ?? match[2] ?? '').split(',').map((candidate) => candidate.trim().split(/\s+/)[0] ?? ''));
   return [...[...body.matchAll(ATTRIBUTE)].map(first), ...sets, ...[...body.matchAll(REFRESH)].map((match) => match[1] as string), ...css].map(entities).filter(Boolean);
 }
@@ -461,7 +510,7 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     const kind = html ? 'html' : /\btext\/css/.test(type) ? 'css' : /\bxml/.test(type) && path.endsWith('sitemap.xml') ? 'sitemap' : /\bjson/.test(type) && /manifest/.test(path) ? 'manifest' : undefined;
     if (!kind) return;
     const body = text.decode(bytes);
-    if (html && (/<script[^>]+type\s*=\s*["']?module/i.test(body) || /<(div|main)\s[^>]*id\s*=\s*["']?(root|app|__next|__nuxt)["']?[^>]*>\s*<\/\1>/i.test(body))) scripted = true;
+    if (html && (/<script[^>]{1,2000}?type\s*=\s*["']?module/i.test(body) || /<(div|main)\s[^>]{0,2000}?id\s*=\s*["']?(root|app|__next|__nuxt)["']?[^>]{0,2000}>\s*<\/\1>/i.test(body))) scripted = true;
     const declared = html ? BASE.exec(body) : null;
     let base = landed;
     if (declared) {
@@ -509,6 +558,7 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
 export async function importSite(input: string, options: ImportOptions = {}): Promise<ImportedSite> {
   const source = parseSource(input);
   if (!source) throw new ImportError('invalid', 'That is not an address this can fetch. Use an https address, a GitHub repository or an ipfs:// address.');
+  let over = false;
   const run: Run = {
     fetch: options.fetch ?? ((...args) => fetch(...args)),
     signal: options.signal,
@@ -517,11 +567,17 @@ export async function importSite(input: string, options: ImportOptions = {}): Pr
     concurrency: Math.max(1, options.concurrency ?? 6),
     notes: [],
     dropped: 0,
-    progress: (progress) => options.onProgress?.(progress),
+    progress: (progress) => {
+      if (!over) options.onProgress?.(progress);
+    },
   };
-  stopIfAborted(run);
-  if (source.kind === 'github') return importGithub(run, source);
-  if (source.kind === 'ipfs') return importIpfs(run, source);
-  if (source.kind === 'website') return importWebsite(run, source.url);
-  return importArchive(run, source.url, source.kind);
+  try {
+    stopIfAborted(run);
+    if (source.kind === 'github') return await importGithub(run, source);
+    if (source.kind === 'ipfs') return await importIpfs(run, source);
+    if (source.kind === 'website') return await importWebsite(run, source.url);
+    return await importArchive(run, source.url, source.kind);
+  } finally {
+    over = true;
+  }
 }
