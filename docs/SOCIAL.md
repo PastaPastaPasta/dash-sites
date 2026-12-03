@@ -518,11 +518,15 @@ click itself:
    the owner, not the author, already voted, poll closed, no name.
 5. It shows what will be written, on which site and thread, under which name
    (a choice when the identity has several), what it costs roughly and the
-   identity's credit, and enables the confirm button only after it has been
-   in view for 1.2 s. It writes, sends
+   identity's credit. The confirm button works only after the tab has been in
+   view for 1.2 s with no key or pointer pressed, and only for a press that
+   began after that (`ConfirmGate`). It writes, sends
    `{ type: "dash-widgets:result", v: 1, nonce, ok, signedIn?, error? }` to
    the opener's origin, and closes. A refusal from Platform is said in plain
-   words, with the code after it (`explainWriteError`).
+   words, with the code after it (`explainWriteError`). Until the visitor has
+   confirmed, the page is told only "Nothing was written.", whatever the
+   reason: the reason is shown in the tab. When a write's answer never comes,
+   "Try again" first asks Platform whether it was written.
 6. The page reads again until Platform shows the change.
 
 Signing in on a page (`<dash-login>`) is the same exchange with nothing
@@ -544,10 +548,14 @@ the integrity of what is shown.
   where it came from: the tab shows the page's real origin and the proved
   site record of the name it writes to. It cannot change the request after it
   is shown (only the first is taken; a new address reloads the tab and starts
-  again), cannot click for the visitor (the confirm waits until the tab has
-  been in view for 1.2 s; a frame gets nothing, see below), and gets an
-  answer only through `postMessage` to its exact origin. It learns the
-  visitor's name only after the visitor confirms "Tell the page".
+  again), cannot click for the visitor (every press that comes before the
+  tab has been in view and untouched for 1.2 s starts that wait over, so
+  clicks meant for the page cannot land on the confirm button; a frame gets
+  nothing, see below), and gets an answer only through `postMessage` to its
+  exact origin. It learns the visitor's name only after the visitor confirms
+  "Tell the page", and learns nothing from a refusal or a cancel: both are
+  answered with the same words, so it cannot ask "does this visitor own that
+  site" or "has this visitor voted" and read the answer back.
 - **A hostile page reads the key.** It cannot: the key is in the write site's
   origin. Each name is its own origin under the shell, and the write site
   loads only its own files, which the shell checks against the record of its
@@ -559,7 +567,7 @@ the integrity of what is shown.
   (`dir="auto"`, `unicode-bidi: isolate`); request fields are checked against
   the contract's limits before they are shown.
 - **Strict policy.** The write site's page carries
-  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src https:; base-uri 'none'; form-action 'none'`
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; style-src 'self'; img-src 'self'; connect-src https:; base-uri 'none'; form-action 'none'`
   (the SDK starts a worker from a `blob:` URL; Platform nodes are bare https
   addresses).
 - **Residual risks.** Whoever controls the write site's name controls what

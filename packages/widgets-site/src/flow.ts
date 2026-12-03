@@ -44,7 +44,7 @@ export interface Facts {
   identityId: string;
   /** The identity that wrote the site record, and so may hide, mute and open polls. */
   siteOwnerId: string;
-  comment?: { authorId: string; siteId: string };
+  comment?: { authorId: string; siteId: string; thread: string };
   siteId: string;
   poll?: { closesAt?: number; options: string[] };
   voted?: boolean;
@@ -66,6 +66,7 @@ export function refusal(action: WidgetAction, facts: Facts, siteName: string): s
   if (action.kind === 'delete' || action.kind === 'hide' || (action.kind === 'comment' && action.replyTo)) {
     if (!facts.comment) return action.kind === 'comment' ? 'The comment you are answering is not on Dash Platform any more.' : 'That comment is not on Dash Platform any more.';
     if (facts.comment.siteId !== facts.siteId) return `That comment is not on ${siteName}.`;
+    if (action.kind === 'comment' && facts.comment.thread !== action.thread) return 'The comment you are answering is in another thread.';
     if (action.kind === 'delete' && facts.comment.authorId !== facts.identityId) return 'This comment was written by someone else, so only they can delete it.';
     if (action.kind === 'hide' && facts.comment.authorId === facts.identityId) return 'This is your own comment: delete it instead of hiding it.';
   }
@@ -127,3 +128,43 @@ export function describeOrigin(origin: string): string {
 
 /** How long the confirm button waits after it appears, so a click meant for the page that opened this tab cannot land on it. */
 export const CONFIRM_DELAY_MS = 1200;
+
+/**
+ * When a click on confirm counts. The tab has to be in view for `CONFIRM_DELAY_MS` with no key or
+ * pointer going down, and the click has to come from a press that began after that. So a visitor
+ * who is clicking fast on the page that opened this tab cannot confirm by clicking on.
+ */
+export class ConfirmGate {
+  private readyAt = Infinity;
+  private early = false;
+
+  constructor(private readonly delayMs = CONFIRM_DELAY_MS) {}
+
+  /** The wait starts over: the review appeared, or the tab went out of view or came back. */
+  rest(now: number, visible: boolean): void {
+    this.readyAt = visible ? now + this.delayMs : Infinity;
+  }
+
+  ready(now: number): boolean {
+    return now >= this.readyAt;
+  }
+
+  /** A key or pointer went down. Says whether it came too early, which starts the wait over. */
+  press(now: number, visible: boolean): boolean {
+    this.early = !this.ready(now);
+    if (this.early) this.rest(now, visible);
+    return this.early;
+  }
+
+  /** The press ended, and any click it made has been seen. */
+  release(): void {
+    this.early = false;
+  }
+
+  accepts(now: number): boolean {
+    return this.ready(now) && !this.early;
+  }
+}
+
+/** What the asking page is told when nothing was confirmed: the same words whatever the reason, so it learns nothing about the visitor from them. */
+export const NOT_CONFIRMED = 'Nothing was written.';

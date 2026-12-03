@@ -168,6 +168,8 @@ describe('refused writes', () => {
     expect(explainWriteError(new Error('Insufficient identity balance 10 required 20'))).toMatch(/enough credit/);
     expect(explainWriteError(new Error('alice.dash is not this identity\'s name'))).toMatch(/does not belong to your identity/);
     expect(explainWriteError(new Error('something odd'))).toBe('Dash Platform did not take this: something odd');
+    expect(explainWriteError(new Error('no answer from 1.2.3.4:1443 within 30000 ms'))).toMatch(/Nothing was written/);
+    expect(explainWriteError(new Error('no answer from 1.2.3.4:1443 within 30000 ms'), true)).toMatch(/may or may not have been written/);
   });
 });
 

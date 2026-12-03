@@ -8,7 +8,7 @@ import { connectSdk, EvoReader, KeyRefused } from '@dash-sites/core/evo';
 import { APP_CONNECT_MIN_PROTOCOL, awaitWalletGrant, connectPort, newWalletRequest, PollTrigger, RequestExpired } from '@dash-sites/core/connect';
 import { socialConfig, SocialReader, SocialWriter, type Comment, type Hide, type Poll } from '@dash-sites/core/social';
 import { explainWriteError, READY, readRequest, WIDGET_VERSION, type WidgetAction, type WidgetRequest, type WidgetResult } from '@dash-sites/core/widgets';
-import { actionText, CONFIRM_DELAY_MS, decodeKey, describeOrigin, encodeKey, KEY_BUDGET_CREDITS, keyStorageName, refusal, WALLET_LABEL, type Facts, type StoredKey } from './flow.js';
+import { actionText, CONFIRM_DELAY_MS, ConfirmGate, decodeKey, describeOrigin, encodeKey, KEY_BUDGET_CREDITS, keyStorageName, NOT_CONFIRMED, refusal, WALLET_LABEL, type Facts, type StoredKey } from './flow.js';
 import { qrShape } from './qr.js';
 
 declare const __NETWORK__: Network;
@@ -174,6 +174,8 @@ interface Review {
   facts: Array<[string, string | HTMLElement]>;
   refusal?: string;
   run(label: string): Promise<void>;
+  /** Whether Platform already holds what `run` writes, asked before trying again after a write whose answer never came. */
+  landed(): Promise<boolean>;
 }
 
 const el = (tag: string, className: string | undefined, text: string, dir = false): HTMLElement => {
@@ -205,25 +207,29 @@ async function prepare(action: Exclude<WidgetAction, { kind: 'signin' }>, writer
   let poll: Poll | undefined;
   let hide: Hide | undefined;
   let run: (label: string) => Promise<unknown>;
+  let landed = async (): Promise<boolean> => false;
   switch (action.kind) {
     case 'comment': {
       shown.push(['Thread', el('code', undefined, action.thread)]);
       if (action.replyTo) {
         const parent = (await social.getComment(action.replyTo)).value;
-        if (parent) facts.comment = { authorId: parent.authorId, siteId: parent.siteId };
+        if (parent) facts.comment = { authorId: parent.authorId, siteId: parent.siteId, thread: parent.thread };
         if (parent) shown.push(['In reply to', commentLine(parent)]);
       }
       shown.push(['Text', said(action.text)]);
       run = (label) => writer.postComment({ siteId, thread: action.thread, label, text: action.text, ...(action.replyTo ? { replyTo: action.replyTo } : {}) });
+      const since = facts.now;
+      landed = async () => (await social.listComments(siteId, action.thread, { order: 'desc', limit: 20 })).value.items.some((comment) => comment.authorId === key.identityId && comment.text === action.text && comment.replyTo === action.replyTo && comment.createdAt >= since);
       break;
     }
     case 'delete':
     case 'hide': {
       const comment = (await social.getComment(action.comment)).value;
-      if (comment) facts.comment = { authorId: comment.authorId, siteId: comment.siteId };
+      if (comment) facts.comment = { authorId: comment.authorId, siteId: comment.siteId, thread: comment.thread };
       if (comment) shown.push(['Comment', commentLine(comment)]);
       if (action.kind === 'hide') shown.push(['Effect', 'Visitors of the site stop seeing this comment. It stays on Dash Platform, and you can show it again.']);
       run = () => (action.kind === 'delete' ? writer.deleteComment(action.comment) : writer.hide(siteId, { commentId: action.comment }));
+      if (action.kind === 'delete') landed = async () => (await social.getComment(action.comment)).value === undefined;
       break;
     }
     case 'mute': {
@@ -244,6 +250,7 @@ async function prepare(action: Exclude<WidgetAction, { kind: 'signin' }>, writer
       }
       shown.push(['Effect', 'Visitors see it again.']);
       run = () => writer.unhide(action.hide);
+      landed = async () => (await social.getHide(action.hide)).value === undefined;
       break;
     }
     case 'vote': {
@@ -256,11 +263,12 @@ async function prepare(action: Exclude<WidgetAction, { kind: 'signin' }>, writer
         shown.push(['Question', said(poll.question)], ['Your choice', said(poll.options[action.choice] ?? '')]);
       }
       run = (label) => writer.vote(poll as Poll, action.choice, label);
+      landed = async () => poll !== undefined && (await social.hasVoted(poll.id, key.identityId)).value;
       break;
     }
   }
   const why = refusal(action, facts, siteName);
-  return { facts: shown, ...(why ? { refusal: why } : {}), run: async (label) => void (await run(label)) };
+  return { facts: shown, ...(why ? { refusal: why } : {}), run: async (label) => void (await run(label)), landed };
 }
 
 function nameField(names: DomainRecord[], key: StoredKey): HTMLElement {
@@ -294,25 +302,50 @@ function confirm(title: string, verb: string, facts: Review['facts'], cost: stri
   yes.hidden = why !== undefined;
   yes.disabled = true;
   $('review-no').textContent = why ? 'Back to the page' : 'Cancel';
+  const gate = new ConfirmGate();
+  const visible = (): boolean => document.visibilityState === 'visible';
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const arm = (): void => {
+  const wait = (): void => {
     clearTimeout(timer);
     yes.disabled = true;
-    if (document.visibilityState === 'visible') timer = setTimeout(() => (yes.disabled = false), CONFIRM_DELAY_MS);
+    if (visible()) timer = setTimeout(() => (yes.disabled = !gate.ready(performance.now())), CONFIRM_DELAY_MS + 20);
   };
-  arm();
-  document.addEventListener('visibilitychange', arm);
-  window.addEventListener('blur', arm);
-  window.addEventListener('focus', arm);
+  const rest = (): void => {
+    gate.rest(performance.now(), visible());
+    wait();
+  };
+  const press = (): void => {
+    if (gate.press(performance.now(), visible())) wait();
+  };
+  const release = (): void => void setTimeout(() => gate.release(), 0);
+  const guard = (event: Event): void => {
+    if (gate.accepts(performance.now())) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  };
+  rest();
+  const watched: Array<[EventTarget, string, () => void]> = [
+    [document, 'visibilitychange', rest],
+    [window, 'blur', rest],
+    [window, 'focus', rest],
+    [document, 'pointerdown', press],
+    [document, 'keydown', press],
+    [document, 'pointerup', release],
+    [document, 'pointercancel', release],
+    [document, 'keyup', release],
+  ];
+  for (const [target, type, listener] of watched) target.addEventListener(type, listener, true);
+  yes.addEventListener('click', guard, true);
   return choice(yes, $('review-no')).finally(() => {
     clearTimeout(timer);
-    document.removeEventListener('visibilitychange', arm);
-    window.removeEventListener('blur', arm);
-    window.removeEventListener('focus', arm);
+    for (const [target, type, listener] of watched) target.removeEventListener(type, listener, true);
+    yes.removeEventListener('click', guard, true);
   });
 }
 
 let answered = false;
+/** The visitor confirmed a write. Until then the asking page is told nothing about why nothing happened. */
+let confirmed = false;
 
 function answer(request: WidgetRequest, origin: string, result: Omit<WidgetResult, 'type' | 'v' | 'nonce'>): void {
   if (answered) return;
@@ -360,6 +393,7 @@ async function handle(request: WidgetRequest, origin: string): Promise<void> {
       writer.forget();
       throw new Cancelled(review.refusal ?? 'Cancelled. Nothing was written.');
     }
+    confirmed = true;
     const label = (document.getElementById('review-name') as HTMLSelectElement | null)?.value ?? key.name ?? names[0]?.label ?? '';
     if (label && label !== key.name) saveKey({ ...key, name: label });
     show('working');
@@ -368,10 +402,14 @@ async function handle(request: WidgetRequest, origin: string): Promise<void> {
       await review.run(label);
     } catch (error) {
       show('failed');
-      $('failed-text').textContent = explainWriteError(error);
-      if (await choice($('failed-retry'), $('failed-back'))) continue;
-      writer.forget();
-      throw new Cancelled(explainWriteError(error));
+      $('failed-text').textContent = explainWriteError(error, true);
+      if (!(await choice($('failed-retry'), $('failed-back')))) {
+        writer.forget();
+        throw new Cancelled(explainWriteError(error, true));
+      }
+      show('working');
+      $('working-title').textContent = 'Checking what Dash Platform holds…';
+      if (!(await review.landed().catch(() => false))) continue;
     }
     writer.forget();
     renderAccount();
@@ -434,7 +472,7 @@ async function main(): Promise<void> {
     await handle(asked.request, asked.origin);
   } catch (error) {
     const text = error instanceof Cancelled ? error.message : error instanceof RequestExpired ? 'The sign-in code expired before your wallet answered.' : explainWriteError(error);
-    answer(asked.request, asked.origin, { ok: false, error: text });
+    answer(asked.request, asked.origin, { ok: false, error: confirmed ? text : NOT_CONFIRMED });
     if (error instanceof Cancelled) window.close();
     show('failed');
     $('failed-text').textContent = text;

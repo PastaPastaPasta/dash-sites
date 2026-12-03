@@ -216,9 +216,10 @@ export function newNonce(): string {
 
 /**
  * What a refused write means, in plain words. Platform's consensus code is kept at the end, so that
- * it can be looked up, but never given alone.
+ * it can be looked up, but never given alone. `sent` says the write had gone out when it failed, so
+ * an answer that never came does not mean nothing was written.
  */
-export function explainWriteError(error: unknown): string {
+export function explainWriteError(error: unknown, sent = false): string {
   const message = String((error as Error)?.message ?? error).replace(/\s+/g, ' ');
   const code = /\b(10[0-9]{3}|40[0-9]{3})\b/.exec(message)?.[1];
   const tail = code ? ` (Platform code ${code})` : '';
@@ -238,6 +239,6 @@ export function explainWriteError(error: unknown): string {
   if (says(/expire/i)) return 'Your sign-in has expired. Sign out, then sign in again with your wallet.';
   if (says(/disabled/i)) return 'Your wallet has removed this sign-in. Sign out, then sign in again.';
   if (says(/insufficient|not enough|balance/i)) return 'Your identity does not have enough credit for this. Top it up in your wallet, then try again.';
-  if (says(/timed? ?out|no answer|network|fetch/i)) return 'Dash Platform could not be reached. Nothing was written. Try again in a moment.';
+  if (says(/timed? ?out|no answer|network|fetch/i)) return sent ? 'Dash Platform did not answer in time, so this may or may not have been written. Trying again checks first.' : 'Dash Platform could not be reached. Nothing was written. Try again in a moment.';
   return `Dash Platform did not take this: ${message.slice(0, 200)}`;
 }
