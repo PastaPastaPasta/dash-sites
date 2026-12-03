@@ -6,6 +6,7 @@
  */
 export const WIDGET_CSS = [
   'dash-comments,dash-poll,dash-login{display:block;--dw-fg:var(--fg,CanvasText);--dw-muted:var(--muted,color-mix(in srgb,CanvasText 64%,Canvas));--dw-line:var(--line,color-mix(in srgb,CanvasText 20%,Canvas));--dw-accent:var(--accent,LinkText);--dw-on:var(--on,Canvas);--dw-card:var(--card,color-mix(in srgb,CanvasText 4%,Canvas));--dw-r:var(--r,8px);color:var(--dw-fg)}',
+  'dash-comments *,dash-poll *,dash-login *{box-sizing:border-box}',
   '.dw-own{color-scheme:light dark;background:Canvas;color:CanvasText;padding:16px 20px;border:1px solid var(--dw-line);border-radius:var(--dw-r);font:16px/1.55 system-ui,sans-serif}',
   '.dw{margin-block:2.5em}',
   '.dw-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:.8em}',

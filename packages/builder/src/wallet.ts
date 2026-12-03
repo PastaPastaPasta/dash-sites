@@ -34,19 +34,20 @@ export interface SavedSession {
   privateKey: Uint8Array;
 }
 
-const sessionName = (network: Network): string => `dash-sites.wallet.${network}`;
+/** `network`, or another name for a second key kept beside it. */
+const sessionName = (network: string): string => `dash-sites.wallet.${network}`;
 
 /** Keeps a wallet's key for this tab only, so a reload does not need another approval. */
-export function saveSession(storage: KeyValue | undefined, network: Network, session: SavedSession): void {
+export function saveSession(storage: KeyValue | undefined, network: string, session: SavedSession): void {
   quietly(() => storage?.setItem(sessionName(network), JSON.stringify({ identityId: session.identityId, key: toHex(session.privateKey) })));
 }
 
-export function loadSession(storage: KeyValue | undefined, network: Network): SavedSession | undefined {
+export function loadSession(storage: KeyValue | undefined, network: string): SavedSession | undefined {
   const saved = quietly(() => JSON.parse(storage?.getItem(sessionName(network)) ?? 'null') as { identityId?: unknown; key?: unknown } | null);
   return saved && typeof saved.identityId === 'string' && isHash(saved.key) ? { identityId: saved.identityId, privateKey: fromHex(saved.key) } : undefined;
 }
 
-export function clearSession(storage: KeyValue | undefined, network: Network): void {
+export function clearSession(storage: KeyValue | undefined, network: string): void {
   quietly(() => storage?.removeItem(sessionName(network)));
 }
 

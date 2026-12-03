@@ -169,3 +169,10 @@ describe('templates', () => {
     expect(serializePageModel(blog.build())).toBe(serializePageModel(blog.build('mainnet')));
   });
 });
+
+describe('the editor canvas', () => {
+  it('passes a style attribute to React as an object, custom properties kept', async () => {
+    const { styleObject } = await import('../src/editor/react-view.js');
+    expect(styleObject('--w:34%; margin-top: 2px')).toEqual({ '--w': '34%', marginTop: '2px' });
+  });
+});

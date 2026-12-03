@@ -5,6 +5,7 @@ import {
   describeLinkProblem,
   DEPLOYMENTS,
   formatDash,
+  SOCIAL_DEPLOYMENTS,
   isValidLabel,
   networkConfig,
   normalizeLabel,
@@ -19,6 +20,8 @@ import {
   type SiteFile,
 } from '@dash-sites/core';
 import type { EvoWriter } from '@dash-sites/core/evo';
+import type { SocialWriter } from '@dash-sites/core/social';
+import type { EvoSDK } from '@dashevo/evo-sdk';
 import { AutoSignOut, type SignOutReason } from './sign-out.js';
 import { allowanceText, clearSession, connectionId, countdown, loadSession, qrShape, quietly, saveSession, type KeyValue } from './wallet.js';
 import { normalizeUpload, previewHtml, unzip, type RawFile } from './files.js';
@@ -26,7 +29,8 @@ import { browserFetchers } from './elsewhere.js';
 import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
-import { mountPageTab, pageFiles, pagePreview, suggestReopen } from './page-tab.js';
+import { mountPageTab, pageFiles, pagePolls, pagePreview, suggestReopen } from './page-tab.js';
+import { POLL_CREDITS, setPublishedPolls, socialReady } from './page/social.js';
 import { describeSource, importSite, ImportError } from './import-url.js';
 
 declare const __GATEWAY_DOMAIN__: string;
@@ -42,6 +46,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 const message = (error: unknown): string => String((error as Error)?.message ?? error);
 const loadEvo = () => import('@dash-sites/core/evo');
 const loadConnect = () => import('@dash-sites/core/connect');
+const loadSocial = () => import('@dash-sites/core/social');
 const loadFees = async () => (await loadEvo()).loadFeeModel(networkConfig(NETWORK));
 const SVG = 'http://www.w3.org/2000/svg';
 const EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -61,6 +66,8 @@ function expiring(key: EvoWriter): boolean {
 }
 
 let writer: EvoWriter | undefined;
+/** Opens the site's polls, with a key that can write dash-sites-social documents, when the sign-in gave one. */
+let social: SocialWriter | undefined;
 let names: DomainRecord[] = [];
 let chosen: DomainRecord | undefined;
 let session = 0;
@@ -133,6 +140,7 @@ function refresh(): void {
     const next = writer && chosen ? '' : writer ? ' Pick a name in step 3 to publish this.' : ' Sign in and pick a name to publish this. Your draft is kept.';
     cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${outside}${noIndex}${next}`;
   }
+  $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
   button.disabled = !bundle || !chosen || publishing || working > 0;
   button.textContent = chosen ? `Publish to ${label()}.dash` : 'Publish';
@@ -261,6 +269,7 @@ async function signIn(identity: string, key: string): Promise<void> {
       connected.forget();
       return;
     }
+    social = await socialWriterFor({ identityId, privateKeyWif: key.trim() });
     $<HTMLInputElement>('key').value = '';
     await enter(connected, attempt);
     if (attempt === session) clearSession(storage('sessionStorage'), NETWORK);
@@ -342,7 +351,8 @@ async function signInWithWallet(): Promise<void> {
     if (clock.protocolVersion < connect.APP_CONNECT_MIN_PROTOCOL) {
       throw new Error(`Wallet sign-in needs Platform protocol ${connect.APP_CONNECT_MIN_PROTOCOL}, and ${NETWORK} runs ${clock.protocolVersion}. Sign in with a private key instead.`);
     }
-    const pending = connect.newWalletRequest(config, { connectionId: connectionId(storage('localStorage'), NETWORK), chainNow: clock.timeMs });
+    const pollKey = wantsPollKey();
+    const pending = connect.newWalletRequest(config, { connectionId: connectionId(storage('localStorage'), NETWORK), chainNow: clock.timeMs, ...(pollKey ? { moreContracts: [pollKey] } : {}) });
     drawCode(pending.uri);
     const link = $<HTMLAnchorElement>('wallet-link');
     link.href = pending.uri;
@@ -391,19 +401,25 @@ async function signInWithWallet(): Promise<void> {
         if (attempt !== session) return;
         throw new Error('The key your wallet approved has run out. Start again.');
       }
+      const pollGrant = grant.more.find((key) => key.contractId === pollKey);
+      social = pollGrant ? await socialWriterFor({ identityId: grant.identityId, privateKey: pollGrant.privateKey }, sdk) : undefined;
       if (__REMEMBER_WALLET__) {
         saveSession(storage('sessionStorage'), NETWORK, { identityId: grant.identityId, privateKey: grant.privateKey });
+        if (pollGrant) saveSession(storage('sessionStorage'), SOCIAL_SESSION, { identityId: grant.identityId, privateKey: pollGrant.privateKey });
         saved = true;
       }
       grant.privateKey.fill(0);
+      for (const key of grant.more) key.privateKey.fill(0);
       await enter(connected, attempt);
       if (attempt === session) cancelWallet();
     } finally {
       grant.privateKey.fill(0);
+      for (const key of grant.more) key.privateKey.fill(0);
     }
   } catch (caught) {
     if (attempt !== session || abort.signal.aborted) return;
     if (saved) clearSession(storage('sessionStorage'), NETWORK);
+    if (saved) clearSession(storage('sessionStorage'), SOCIAL_SESSION);
     cancelWallet();
     error.textContent = message(caught);
   } finally {
@@ -429,6 +445,9 @@ async function resumeWallet(): Promise<void> {
       connected.forget();
       throw new evo.KeyRefused('expired');
     }
+    const pollKey = loadSession(storage('sessionStorage'), SOCIAL_SESSION);
+    if (pollKey?.identityId === saved.identityId) social = await socialWriterFor(pollKey);
+    pollKey?.privateKey.fill(0);
     await enter(connected, attempt);
     if (attempt === session) $('wallet-progress').textContent = '';
   } catch (caught) {
@@ -449,8 +468,11 @@ function signOut(reason = ''): void {
   session += 1;
   cancelWallet();
   clearSession(storage('sessionStorage'), NETWORK);
+  clearSession(storage('sessionStorage'), SOCIAL_SESSION);
   writer?.forget();
   writer = undefined;
+  social?.forget();
+  social = undefined;
   outsidePanel?.forget();
   names = [];
   chosen = undefined;
@@ -605,6 +627,56 @@ async function importFromUrl(address: string): Promise<void> {
   }
 }
 
+/** Where the poll key from a wallet sign-in is kept for this tab, beside the publishing key. */
+const SOCIAL_SESSION = `${NETWORK}.social`;
+
+/** The social contract to ask the wallet for a second key on, when the site being built has a poll. */
+function wantsPollKey(): string | undefined {
+  if (mode !== 'write' || !socialReady(NETWORK) || pagePolls().length === 0) return undefined;
+  return SOCIAL_DEPLOYMENTS[NETWORK]?.contractId;
+}
+
+/** A writer of polls and hides with these credentials, or nothing when the key cannot write them. */
+async function socialWriterFor(credentials: { identityId: string; privateKey?: Uint8Array; privateKeyWif?: string }, sdk?: EvoSDK): Promise<SocialWriter | undefined> {
+  if (!socialReady(NETWORK)) return undefined;
+  try {
+    const [module, evo] = await Promise.all([loadSocial(), loadEvo()]);
+    return await module.SocialWriter.on(sdk ?? (await evo.connectSdk(networkConfig(NETWORK))), module.socialConfig(NETWORK), credentials);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Opens the polls the site asks for that it does not have yet. Platform takes a poll only from the
+ * identity that wrote the site record, so this runs after the record is written. Says what it did.
+ */
+async function openPolls(siteId: string, say: (text: string) => void): Promise<string> {
+  const polls = pagePolls();
+  if (polls.length === 0) return '';
+  const module = await loadSocial();
+  const reader = social ?? (await module.SocialReader.connect(module.socialConfig(NETWORK)));
+  const open: string[] = [];
+  const missing = [];
+  for (const poll of polls) {
+    if ((await reader.getPoll(siteId, poll.slug)).value) open.push(poll.slug);
+    else missing.push(poll);
+  }
+  setPublishedPolls(open);
+  if (missing.length === 0) return '';
+  const count = missing.length === 1 ? 'Its poll is' : `${missing.length} of its polls are`;
+  if (!social) {
+    return ` ${count} not open yet: this sign-in can publish sites but cannot open polls. Sign out, sign in with DashPay again and approve both keys it asks for, or sign in with a key that is not limited to one app. Then publish again: only the polls are added, for about ${formatDash(BigInt(missing.length) * POLL_CREDITS)}.`;
+  }
+  for (const [index, poll] of missing.entries()) {
+    say(`Opening poll ${index + 1} of ${missing.length}…`);
+    await social.createPoll({ siteId, slug: poll.slug, question: poll.question, options: poll.options, ...(poll.closesAt !== undefined ? { closesAt: poll.closesAt } : {}) });
+    open.push(poll.slug);
+    setPublishedPolls(open);
+  }
+  return ` Opened ${missing.length === 1 ? 'its poll' : `its ${missing.length} polls`}.`;
+}
+
 async function publish(): Promise<void> {
   const signer = writer;
   if (!signer || !chosen || !bundle || publishing || working > 0) return;
@@ -635,6 +707,10 @@ async function publish(): Promise<void> {
       }
     }, { fees: currentFees() ?? (await loadFees().then((model) => (setFees(model), model), () => undefined)) });
     status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.`;
+    if (mode === 'write') {
+      const polls = await openPolls(result.site.id, (text) => (status.textContent = text)).catch((error: unknown) => ` Its polls were not opened: ${message(error)} Publish again to try once more.`);
+      status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polls}`;
+    }
     const link = $<HTMLAnchorElement>('result-link');
     link.href = url;
     link.textContent = `${published}.${GATEWAY}`;

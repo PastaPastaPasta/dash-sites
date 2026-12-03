@@ -8,7 +8,7 @@ import { loadPageDraft, savePageDraft } from './page/draft.js';
 import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
-import { newPolls, onPublishedPollsChange, POLL_CREDITS, socialReady } from './page/social.js';
+import { newPolls, onPublishedPollsChange, POLL_CREDITS, setPublishedPolls, sitePolls, socialReady, type PollSpec } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
@@ -53,6 +53,11 @@ const assetUrl = (path: string): string | undefined => {
   const asset = findSiteAsset(path);
   return asset && dataUrl(asset.bytes, asset.type);
 };
+
+/** The polls the site being built asks for, which publishing opens where they are missing. */
+export function pagePolls(): PollSpec[] {
+  return socialReady(options.network) ? sitePolls(model) : [];
+}
 
 /** The site being built as one document for the builder's preview, where scripts do not run; nothing while it is empty. */
 export function pagePreview(siteName: string): string | undefined {
@@ -202,6 +207,7 @@ async function reopen(input: string): Promise<void> {
     const trusted = trustedOutside(opened, options.identity());
     for (const file of trusted) rememberOutside(file.sha256, file.places);
     setSiteAssets(opened.assets);
+    setPublishedPolls(sitePolls(opened.model).map((poll) => poll.slug));
     setPageModel(opened.model);
     const outside = opened.outside.length - trusted.length;
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;

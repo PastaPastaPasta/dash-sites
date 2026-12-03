@@ -10,8 +10,9 @@ import type * as Read from './read.js';
 declare const __NETWORK__: Network;
 const NETWORK = __NETWORK__;
 const SIGNIN_KEY = `dash-widgets.signin.${NETWORK}`;
-const REFRESH_TRIES = 10;
-const REFRESH_MS = 2000;
+const REFRESH_TRIES = 20;
+const REFRESH_MS = 3000;
+const NOT_YET = 'Written to Dash Platform. It has not shown up here yet; reload in a minute to see it.';
 
 const plain = (error: unknown): string => String((error as Error)?.message ?? error);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -80,8 +81,6 @@ window.addEventListener('storage', (event) => {
   }
 });
 
-class Refused extends Error {}
-
 /**
  * Opens the write site in a tab and hands it one request. It must be called straight from a click,
  * before anything is awaited, or the browser blocks the tab. Messages are taken only from that tab,
@@ -91,9 +90,9 @@ class Refused extends Error {}
 function ask(element: Element, action: WidgetAction): Promise<WidgetResult | undefined> {
   const name = element.getAttribute('writer') || WIDGET_SITES[NETWORK]?.name;
   const origin = name ? writeOrigin(location, name) : undefined;
-  if (!origin) return Promise.reject(new Refused('This page is not at an address the Dash write site can be opened from.'));
+  if (!origin) return Promise.reject(new Error('This page is not at an address the Dash write site can be opened from.'));
   const tab = window.open(`${origin}/`, '_blank');
-  if (!tab) return Promise.reject(new Refused('Your browser blocked the Dash tab. Allow pop-ups for this site, then try again.'));
+  if (!tab) return Promise.reject(new Error('Your browser blocked the Dash tab. Allow pop-ups for this site, then try again.'));
   const request = { type: 'dash-widgets:request', v: WIDGET_VERSION, nonce: newNonce(), action };
   return new Promise((resolve) => {
     const end = (result: WidgetResult | undefined): void => {
@@ -200,6 +199,14 @@ class CommentsWidget {
     if (!this.place.problem) whenVisible(element, () => void this.load());
   }
 
+  /**
+   * The count to show. Platform's count includes hidden comments; once the whole thread has been
+   * read, the comments visitors see are counted instead.
+   */
+  private shownCount(platform: number): number {
+    return this.next === undefined ? this.items.filter((item) => !item.hide).length : platform;
+  }
+
   private visible(): CommentItem[] {
     const owner = viewer !== undefined && viewer.identityId === this.site?.ownerId;
     return this.items.flatMap(({ comment, hide }) => {
@@ -228,7 +235,7 @@ class CommentsWidget {
       const page = await read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit, fresh });
       this.items = page.items;
       this.next = page.next;
-      this.update({ status: 'ready', count: page.count ?? 0, more: page.next !== undefined, newer: page.newer, comments: this.visible(), owner: viewer !== undefined && viewer.identityId === this.site.ownerId });
+      this.update({ status: 'ready', count: this.shownCount(page.count ?? 0), more: page.next !== undefined, newer: page.newer, comments: this.visible(), owner: viewer !== undefined && viewer.identityId === this.site.ownerId });
     } catch (error) {
       if (!fresh) this.update(failure(error, 'Comments'));
       else throw error;
@@ -244,7 +251,7 @@ class CommentsWidget {
       const known = new Set(this.items.map((item) => item.comment.id));
       this.items = [...this.items, ...page.items.filter((item) => !known.has(item.comment.id))];
       this.next = page.next;
-      this.update({ loadingMore: false, more: page.next !== undefined, newer: this.state.newer + page.newer, comments: this.visible() });
+      this.update({ loadingMore: false, more: page.next !== undefined, newer: this.state.newer + page.newer, comments: this.visible(), count: this.shownCount(this.state.count ?? 0) });
     } catch {
       this.update({ loadingMore: false, notice: { ok: false, text: 'More comments could not be read just now. Try again.' } });
     }
@@ -299,12 +306,7 @@ class CommentsWidget {
   /** Sends one write to the write site, then reads until Platform shows it. */
   private write(action: WidgetAction, busy: string, landed: (items: CommentsWidget['items']) => boolean, done: string, onDone?: () => void): void {
     if (this.state.busy) return;
-    let asked: Promise<WidgetResult | undefined>;
-    try {
-      asked = ask(this.element, action);
-    } catch (error) {
-      return this.update({ notice: { ok: false, text: plain(error) } });
-    }
+    const asked = ask(this.element, action);
     this.update({ busy, notice: undefined });
     void asked.then(
       async (result) => {
@@ -312,12 +314,13 @@ class CommentsWidget {
         if (!result.ok) return this.update({ busy: undefined, notice: { ok: false, text: result.error ?? 'The Dash tab could not write this.' } });
         onDone?.();
         this.update({ busy: 'Written. Reading it back from Dash Platform…' });
-        for (let attempt = 0; attempt < REFRESH_TRIES; attempt++) {
+        let shown = false;
+        for (let attempt = 0; attempt < REFRESH_TRIES && !shown; attempt++) {
           await this.load(true).catch(() => undefined);
-          if (landed(this.items)) break;
-          await sleep(REFRESH_MS);
+          shown = landed(this.items);
+          if (!shown) await sleep(REFRESH_MS);
         }
-        this.update({ busy: undefined, notice: { ok: true, text: done } });
+        this.update({ busy: undefined, notice: { ok: true, text: shown ? done : NOT_YET } });
       },
       (error: unknown) => this.update({ busy: undefined, notice: { ok: false, text: plain(error) } }),
     );
@@ -372,24 +375,18 @@ class PollWidget {
     if (target.getAttribute('data-act') === 'retry') return void this.load();
     if (target.getAttribute('data-act') !== 'vote' || !this.site || this.state.busy) return;
     const choice = Number(target.getAttribute('data-id'));
-    let asked: Promise<WidgetResult | undefined>;
-    try {
-      asked = ask(this.element, { kind: 'vote', site: this.site.label, slug: this.slug, choice });
-    } catch (error) {
-      return this.draw({ notice: { ok: false, text: plain(error) } });
-    }
+    const asked = ask(this.element, { kind: 'vote', site: this.site.label, slug: this.slug, choice });
     this.draw({ busy: 'Waiting for the Dash tab…', notice: undefined });
     void asked.then(
       async (result) => {
         if (!result) return this.draw({ busy: undefined, notice: { ok: false, text: CLOSED } });
         if (!result.ok) return this.draw({ busy: undefined, notice: { ok: false, text: result.error ?? 'The Dash tab could not vote.' } });
         this.draw({ busy: 'Voted. Reading the new count from Dash Platform…' });
-        for (let attempt = 0; attempt < REFRESH_TRIES; attempt++) {
+        for (let attempt = 0; attempt < REFRESH_TRIES && this.state.mine === undefined; attempt++) {
           await this.load(true);
-          if (this.state.mine !== undefined) break;
-          await sleep(REFRESH_MS);
+          if (this.state.mine === undefined) await sleep(REFRESH_MS);
         }
-        this.draw({ busy: undefined, notice: { ok: true, text: 'Your vote is counted.' } });
+        this.draw({ busy: undefined, notice: { ok: true, text: this.state.mine !== undefined ? 'Your vote is counted.' : NOT_YET } });
       },
       (error: unknown) => this.draw({ busy: undefined, notice: { ok: false, text: plain(error) } }),
     );
@@ -418,12 +415,7 @@ class LoginWidget {
     const action = (event.target as Element).closest('[data-act]')?.getAttribute('data-act');
     if (action === 'signout') return setViewer(undefined);
     if (action !== 'signin' || this.state.busy) return;
-    let asked: Promise<WidgetResult | undefined>;
-    try {
-      asked = ask(this.element, { kind: 'signin' });
-    } catch (error) {
-      return this.draw({ notice: { ok: false, text: plain(error) } });
-    }
+    const asked = ask(this.element, { kind: 'signin' });
     this.draw({ busy: true, notice: undefined });
     void asked.then(
       (result) => this.draw({ busy: false, viewer, notice: result?.ok ? undefined : { ok: false, text: result?.error ?? 'The sign-in tab was closed before you signed in.' } }),

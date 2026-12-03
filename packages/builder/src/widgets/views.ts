@@ -253,7 +253,7 @@ export function pollParts(state: PollState): Kid[] {
     status,
     notice(state.notice),
     state.busy ? h('p', { class: 'dw-note', role: 'status' }, state.busy) : null,
-    h('p', { class: 'dw-meta' }, state.status === 'loading' ? 'Reading the votes from Dash Platform…' : meta),
+    state.status === 'loading' ? h('p', { class: 'dw-meta' }, 'Reading the votes from Dash Platform…') : state.status === 'ready' ? h('p', { class: 'dw-meta' }, meta) : null,
     state.mine === undefined && open && state.status === 'ready' && state.mode === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
     h('p', { class: 'dw-note' }, 'One vote per Dash name. Names cost little, so a poll shows sentiment, not a count of people.'),
   ];
