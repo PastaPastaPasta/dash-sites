@@ -60,7 +60,12 @@ export async function publishSite(
   name: string,
   bundle: SiteBundle,
   onProgress: (progress: PublishProgress) => void = () => {},
-  options: { prune?: PruneOptions & PruneRunOptions; fees?: FeeModel } = {},
+  options: {
+    prune?: PruneOptions & PruneRunOptions;
+    fees?: FeeModel;
+    /** Runs once every chunk is stored, before the name points at the new content: a throw stops the publish there. */
+    beforeLive?: (record: SiteRecord) => Promise<void>;
+  } = {},
 ): Promise<PublishResult> {
   onProgress({ step: 'check' });
   const domain = await requireOwnedName(writer, name);
@@ -96,6 +101,7 @@ export async function publishSite(
       replacedError = String((error as Error)?.message ?? error);
     }
   }
+  await options.beforeLive?.(record);
   onProgress({ step: 'record' });
   const site = await writer.putSite(domain, bundle.contentUri);
   // The record is live whatever happens to the prune, so a prune that cannot run is reported, not thrown.

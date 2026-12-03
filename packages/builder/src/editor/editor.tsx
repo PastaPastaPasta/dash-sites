@@ -7,7 +7,7 @@ import { formatDash } from '@dash-sites/core';
 import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
-import { newPolls, onPublishedPollsChange, POLL_CREDITS, publishedPolls, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
+import { currentPublished, newPolls, onPublishedChange, POLL_CREDITS, publishedFor, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
 import { BLOCK_TYPES, dashName, MAX_BLOCKS, MAX_INVITED, MAX_MODERATORS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
 import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
@@ -157,9 +157,9 @@ const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ 
 function Meter({ model, siteName, network, widgetScript, socialScripts }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string; socialScripts?: SocialScripts }) {
   const assets = useAssets();
   const fees = useSyncExternalStore(onFeesChange, feesVersion);
-  const published = useSyncExternalStore(onPublishedPollsChange, publishedPolls);
+  const published = useSyncExternalStore(onPublishedChange, currentPublished);
   const settled = useDeferredValue(model);
-  const polls = useMemo(() => (socialReady(network) ? newPolls(settled).length : 0), [settled, network, published]);
+  const polls = useMemo(() => (socialReady(network) ? newPolls(settled, publishedFor(siteName.replace(/\.dash$/, ''))).length : 0), [settled, network, published, siteName]);
   const split = useMemo(() => {
     const files = costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript, socialScripts })));
     return files && { ...files, total: files.total + BigInt(polls) * POLL_CREDITS };

@@ -5,23 +5,10 @@ import { dataUrl } from './files.js';
 import { keepOutside, onOutsideChange, outsidePlaces, rememberOutside } from './outside.js';
 import { costSplit, currentFees, onFeesChange, pendingCostText, platformPrice, sizeText, type CostSplit } from './page/cost.js';
 import { loadPageDraft, savePageDraft } from './page/draft.js';
-import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
+import { emptyPageModel, imagePaths, isBlankModel, MAX_INVITED, MAX_MODERATORS, tidyPageModel, type PageModel } from './page/model.js';
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
-import {
-  moderationChanges,
-  moderationOfModel,
-  newPolls,
-  onPublishedPollsChange,
-  POLL_CREDITS,
-  publishedModeration,
-  setPublishedModeration,
-  setPublishedPolls,
-  sitePolls,
-  socialReady,
-  type ModerationSpec,
-  type PollSpec,
-} from './page/social.js';
+import { moderationChanges, moderationOfModel, newPolls, onPublishedChange, POLL_CREDITS, publishedFor, setPublished, sitePolls, socialReady, type ModerationSpec, type PollSpec, type Role } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
@@ -46,8 +33,8 @@ export interface PageTabOptions {
   places: PlaceFetchers;
   /** Which of these polls, by slug, a site record has open on Platform. */
   pollsOpen(siteId: string, slugs: string[]): Promise<string[]>;
-  /** Who may comment on a site record as Platform holds it, with each member under a name it owns, preferring the names given. */
-  moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: ModerationSpec['members']; unnamed: number }>;
+  /** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring the names given. */
+  moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: Array<{ identityId: string; role: Role; name?: string }> }>;
   /** Called whenever the page or its images change. */
   onChange(): void;
 }
@@ -92,14 +79,21 @@ function costText(split: CostSplit | undefined): string {
   if (!split) return '';
   const images = split.imageCount === 0 ? '' : ` Of that, ${split.imageCount === 1 ? 'one picture' : `${split.imageCount} pictures`} (${sizeText(split.imageBytes)}) ${split.imageCount === 1 ? 'is' : 'are'} about ${formatDash(split.images)}.`;
   const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One picture is kept outside Platform and costs' : `${split.outsideCount} pictures are kept outside Platform and cost`} nothing to store on it.`;
-  const polls = socialReady(options.network) ? newPolls(model).length : 0;
-  const opened = polls === 0 ? '' : ` Opening ${polls === 1 ? 'its new poll' : `its ${polls} new polls`} adds about ${formatDash(BigInt(polls) * POLL_CREDITS)}.`;
-  const changes = socialReady(options.network) ? moderationChanges(moderationOfModel(model), publishedModeration()) : undefined;
+  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${socialCostText()}`;
+}
+
+/** What publishing adds for the site's polls and who may comment, at the name it goes to; an upper bound while what it holds is not known. */
+export function socialCostText(): string {
+  if (!socialReady(options.network)) return '';
+  const known = publishedFor(options.siteName().replace(/\.dash$/, ''));
+  const polls = newPolls(model, known).length;
+  const opened = polls === 0 ? '' : ` Opening ${polls === 1 ? 'its new poll' : `its ${polls} new polls`} adds ${known ? 'about' : 'up to'} ${formatDash(BigInt(polls) * POLL_CREDITS)}.`;
+  const changes = moderationChanges(moderationOfModel(model), known);
   const settings =
-    !changes || changes.writes === 0
+    changes.writes === 0
       ? ''
       : ` Writing who may comment takes up to ${changes.writes === 1 ? 'one record' : `${changes.writes} records`}${changes.credits > 0n ? `, about ${formatDash(changes.credits)}` : ''}${changes.removals > 0 ? `; taking ${changes.removals === 1 ? 'a name' : `${changes.removals} names`} off the list refunds a little` : ''}.`;
-  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${opened}${settings}`;
+  return `${opened}${settings}`;
 }
 
 const DRAFT_NOTES = {
@@ -240,19 +234,30 @@ async function reopen(input: string): Promise<void> {
     const trusted = trustedOutside(opened, options.identity());
     for (const file of trusted) rememberOutside(file.sha256, file.places);
     setSiteAssets(opened.assets);
-    setPublishedPolls(open);
+    const named = (role: Role) => (moderation?.members ?? []).filter((member) => member.role === role && member.name).map(({ name }) => ({ name: name as string }));
     if (moderation) {
-      setPublishedModeration({ mode: moderation.mode, members: new Map(moderation.members.map((member) => [normalizeLabel(member.name), member.role])) });
       opened.model.site.comments = moderation.mode;
-      opened.model.site.moderators = moderation.members.filter((member) => member.role === 'moderator').map(({ name }) => ({ name }));
-      opened.model.site.invited = moderation.members.filter((member) => member.role === 'commenter').map(({ name }) => ({ name }));
-    } else setPublishedModeration({ mode: 'open', members: new Map() });
+      opened.model.site.moderators = named('moderator');
+      opened.model.site.invited = named('commenter');
+    }
     setPageModel(opened.model);
+    // The names the editor kept, within its limits: only these does a publish change or take off.
+    const shown = new Set([...model.site.moderators, ...model.site.invited].map(({ name }) => normalizeLabel(name)));
+    const members = moderation?.members ?? [];
+    setPublished({
+      label: normalizeLabel(name.label),
+      siteId: opened.siteId,
+      polls: new Set(open),
+      mode: moderation?.mode ?? 'open',
+      members: new Map(members.map((member) => [member.identityId, member.role])),
+      names: new Map(members.filter((member) => member.name && shown.has(normalizeLabel(member.name))).map((member) => [normalizeLabel(member.name as string), member.identityId])),
+    });
     const outside = opened.outside.length - trusted.length;
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;
     const dropped = trusted.length === 0 || opened.unknownPlaces === 0 ? '' : ` Its images also list ${opened.unknownPlaces === 1 ? 'a place' : `${opened.unknownPlaces} places`} of a kind this builder does not know, and publishing from here leaves ${opened.unknownPlaces === 1 ? 'it' : 'them'} out: reload to get the latest builder first.`;
     const lost = opened.lost.length === 0 ? '' : ` ${opened.lost.length === 1 ? 'One image is' : `${opened.lost.length} images are`} kept outside Platform and could not be fetched (${opened.lost.join(', ')}); add ${opened.lost.length === 1 ? 'it' : 'them'} again in the editor.`;
-    const unnamed = moderation && moderation.unnamed > 0 ? ` ${moderation.unnamed === 1 ? 'One identity it lists for comments owns' : `${moderation.unnamed} identities it lists for comments own`} no Dash name now, so publishing from here takes ${moderation.unnamed === 1 ? 'it' : 'them'} off the list.` : '';
+    const kept = members.filter((member) => !member.name || !shown.has(normalizeLabel(member.name))).length;
+    const unnamed = kept > 0 ? ` ${kept === 1 ? 'One identity it lists for comments is' : `${kept} identities it lists for comments are`} not shown in the editor (no Dash name now, or past its limits of ${MAX_MODERATORS} moderators and ${MAX_INVITED} invited); publishing from here leaves ${kept === 1 ? 'it' : 'them'} on the list as ${kept === 1 ? 'it is' : 'they are'}.` : '';
     status.textContent = `Opened the site published at ${opened.name}${moderation ? ', with who may comment as Dash Platform holds it' : ''}. Publishing again stores only what changed.${unkept}${dropped}${lost}${unnamed}`;
   } catch (error) {
     status.textContent = message(error);
@@ -272,7 +277,7 @@ export function mountPageTab(given: PageTabOptions): void {
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
-  onPublishedPollsChange(render);
+  onPublishedChange(render);
   mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, network: options.network, use: useTemplate });
   render();
   for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));
