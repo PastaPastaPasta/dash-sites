@@ -353,7 +353,7 @@ export function renderPreview(model: PageModel, siteName: string, src: (ref: str
     taken.add(anchor);
     known.set(route.path, anchor);
   }
-  const opening = known.get(start === '/' ? '/' : start.replace(/\/$/, '')) ?? anchorOf('/');
+  const opening = known.get(start === '/' ? '/' : start.replace(/\/$/, '')) ?? known.get('/') ?? (known.values().next().value as string);
   // Every page is in one document here, so a heading's name is kept apart from the same name on another page.
   const drawn = routes.map((route) => {
     const body = drawRoute(tidy, route, siteName, context).body;
