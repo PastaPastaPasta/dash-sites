@@ -560,8 +560,16 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
   // The page being edited is handed to Puck once per visit to it; Puck keeps its own state from there.
   const initial = useMemo(() => toPuck(entryAt(latest.current, at)), [at, mount]);
 
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const report = useCallback(
     (next: PageModel, now = false) => {
+      if (!live.current) return;
       latest.current = next;
       setModel(next);
       clearTimeout(timer.current);
@@ -594,6 +602,7 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
   const done = (): void => {
     clearTimeout(timer.current);
     options.onChange(latest.current);
+    live.current = false;
     close();
   };
 
