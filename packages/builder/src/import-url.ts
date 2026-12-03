@@ -444,8 +444,37 @@ export function references(body: string, kind: 'html' | 'css' | 'sitemap' | 'man
   return [...[...body.matchAll(ATTRIBUTE)].map(first), ...sets, ...[...body.matchAll(REFRESH)].map((match) => match[1] as string), ...css].map(entities).filter(Boolean);
 }
 
-const strict = new TextDecoder('utf-8', { fatal: true });
-const encoder = new TextEncoder();
+/** Each byte as one character and back, so a page is searched and rewritten in whatever encoding it came in. */
+function bytewise(bytes: Uint8Array): string {
+  let out = '';
+  for (let at = 0; at < bytes.length; at += 8192) out += String.fromCharCode(...bytes.subarray(at, at + 8192));
+  return out;
+}
+const fromBytewise = (body: string): Uint8Array => Uint8Array.from(body, (character) => character.charCodeAt(0));
+
+/** The encoding a fetched text is in: its byte order mark, else what its server says, else what its own first lines say. */
+function encodingOf(type: string, bytes: Uint8Array, kind: 'html' | 'css' | undefined): string {
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  const named = /charset\s*=\s*"?([\w.:-]+)/.exec(type)?.[1];
+  if (named) return named;
+  const head = bytewise(bytes.subarray(0, 1024));
+  const own = kind === 'html' ? /<meta[^>]{0,200}?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head) : kind === 'css' ? /^@charset "([\w.:-]+)"/.exec(head) : null;
+  return own?.[1] ?? 'utf-8';
+}
+
+/** A text as UTF-8, which is how a Dash Site serves every page, stylesheet and script; as fetched when it already is, or names an encoding nobody knows. */
+function asUtf8(bytes: Uint8Array, encoding: string): Uint8Array {
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(encoding);
+  } catch {
+    return bytes;
+  }
+  return decoder.encoding === 'utf-8' ? bytes : new TextEncoder().encode(decoder.decode(bytes));
+}
+
+const TEXTUAL = /^\s*(text\/|application\/(javascript|json|xml|xhtml|[\w.+-]*\+(xml|json)))/;
 
 /**
  * A page or stylesheet taken from a folder of a website, with every reference that names that
@@ -499,15 +528,10 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
   let scripted = false;
   let refused = 0;
   let wave: Array<{ url: URL; optional?: boolean }> = [{ url: start }, { url: new URL(`${scope}sitemap.xml`, start), optional: true }];
-  const atRoot = (body: string, bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+  const atRoot = (bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+    const body = bytewise(bytes);
     const moved = rebased(body, kind, start.origin, scope);
-    if (moved === body) return bytes;
-    try {
-      strict.decode(bytes);
-    } catch {
-      return bytes;
-    }
-    return encoder.encode(moved);
+    return moved === body ? bytes : fromBytewise(moved);
   };
 
   const visit = async ({ url, optional }: { url: URL; optional?: boolean }, next: Array<{ url: URL }>): Promise<void> => {
@@ -533,7 +557,8 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     }
     const type = (response.headers.get('content-type') ?? '').toLowerCase();
     const html = /\b(text\/html|application\/xhtml)/.test(type);
-    const bytes = await bytesOf(run, response, held);
+    const fetched = await bytesOf(run, response, held);
+    const bytes = TEXTUAL.test(type) ? asUtf8(fetched, encodingOf(type, fetched, html ? 'html' : /\btext\/css/.test(type) ? 'css' : undefined)) : fetched;
     if (home && !html) {
       const packed = bytes[0] === 0x50 && bytes[1] === 0x4b ? 'zip' : bytes[0] === 0x1f && bytes[1] === 0x8b ? 'tar' : undefined;
       if (packed) throw new Packed(packed, bytes);
@@ -550,7 +575,7 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     if (files.size >= run.maxFiles || held + bytes.length > run.maxBytes) throw tooLarge(run);
     const kind = html ? 'html' : /\btext\/css/.test(type) ? 'css' : /\bxml/.test(type) && path.endsWith('sitemap.xml') ? 'sitemap' : /\bjson/.test(type) && /manifest/.test(path) ? 'manifest' : undefined;
     const body = kind ? text.decode(bytes) : '';
-    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(body, bytes, kind) : bytes;
+    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(bytes, kind) : bytes;
     held += stored.length;
     files.set(path, { bytes: stored, query: landed.search });
     run.progress({ phase: 'fetching', done: files.size });

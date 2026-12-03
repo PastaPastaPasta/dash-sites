@@ -338,11 +338,34 @@ describe('a live website', () => {
     expect(rebased('@import "/blog/a.css";p{background:url(/blog/i/t.png)}q{background:url("/fonts/a.woff2")}', 'css', 'https://alice.example', '/blog/')).toBe('@import "/a.css";p{background:url(/i/t.png)}q{background:url("/fonts/a.woff2")}');
   });
 
-  it('keeps a page that is not UTF-8 as it was fetched', async () => {
-    const latin = new Uint8Array([...new TextEncoder().encode('<a href="/blog/x.html">caf'), 0xe9, ...new TextEncoder().encode('</a>')]);
-    const { fetch } = web({ 'https://alice.example/blog/': { body: latin, type: 'text/html; charset=iso-8859-1' }, 'https://alice.example/blog/x.html': html('x') });
+  it('stores pages, stylesheets and scripts as UTF-8, which is how a Dash Site serves them', async () => {
+    const latin = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0));
+    const wide = (text: string): Uint8Array => new Uint8Array([0xff, 0xfe, ...[...text].flatMap((character) => [character.charCodeAt(0) & 0xff, character.charCodeAt(0) >> 8])]);
+    const { fetch } = web({
+      'https://alice.example/blog/': { body: latin('<a href="/blog/x.html">caf\u00e9</a><a href="/blog/wide.html">w</a><link rel="stylesheet" href="s.css"><script src="a.js"></script><img src="i.png">'), type: 'text/html; charset=ISO-8859-1' },
+      'https://alice.example/blog/x.html': { body: latin('<meta charset="windows-1252"><p>\u00e0 la carte \u0080</p>'), type: 'text/html' },
+      'https://alice.example/blog/wide.html': { body: wide('<a href="/blog/found.html">na\u00efve</a>'), type: 'text/html' },
+      'https://alice.example/blog/found.html': html('found'),
+      'https://alice.example/blog/s.css': { body: latin('@charset "iso-8859-1";p::after{content:"\u00e9"}'), type: 'text/css' },
+      'https://alice.example/blog/a.js': { body: latin('x="\u00e9"'), type: 'text/javascript; charset=latin1' },
+      'https://alice.example/blog/i.png': { body: new Uint8Array([0xff, 0xfe, 0xe9, 0x00]), type: 'image/png' },
+    });
     const site = await importSite('https://alice.example/blog/', { fetch });
-    expect([...site.files.find((file) => file.path === 'index.html')!.bytes]).toEqual([...latin]);
+    const stored = (path: string): Uint8Array => site.files.find((file) => file.path === path)!.bytes;
+    expect(read(stored('index.html'))).toContain('<a href="/x.html">caf\u00e9</a><a href="/wide.html">w</a>');
+    expect(read(stored('x.html'))).toBe('<meta charset="windows-1252"><p>\u00e0 la carte \u20ac</p>');
+    expect(read(stored('wide.html'))).toBe('<a href="/found.html">na\u00efve</a>');
+    expect(read(stored('found.html'))).toBe('found');
+    expect(read(stored('s.css'))).toBe('@charset "iso-8859-1";p::after{content:"\u00e9"}');
+    expect(read(stored('a.js'))).toBe('x="\u00e9"');
+    expect([...stored('i.png')]).toEqual([0xff, 0xfe, 0xe9, 0x00]);
+  });
+
+  it('rewrites a page that says it is UTF-8 and is not, leaving every other byte as it was', async () => {
+    const page = (link: string): Uint8Array => new Uint8Array([...utf8.encode(`<a href="${link}">caf`), 0xe9, 0xa0, 0x85, ...utf8.encode('</a><p>caf\u00e9 \u00e0 la carte</p>')]);
+    const { fetch } = web({ 'https://alice.example/blog/': { body: page('/blog/x.html'), type: 'text/html; charset=utf-8' }, 'https://alice.example/blog/x.html': html('x') });
+    const site = await importSite('https://alice.example/blog/', { fetch });
+    expect([...site.files.find((file) => file.path === 'index.html')!.bytes]).toEqual([...page('/x.html')]);
   });
 
   it('leaves a site taken from the root of its host as it was written', async () => {
