@@ -30,7 +30,7 @@ export interface CommentItem {
   text: string;
   createdAt: number;
   replyTo?: string;
-  /** Absent: shown to everyone. Otherwise shown only to its author and the site's moderators. */
+  /** Absent: this site shows it to everyone. Otherwise it shows it only to its author and the site's moderators; it is public on Dash Platform either way. */
   status?: 'waiting' | 'hidden';
   /** What hides it: a decision on the comment or on its author. */
   hiddenBy?: 'comment' | 'author';
@@ -47,6 +47,8 @@ export interface CommentsState {
   /** Why it failed or is unavailable, in plain words. */
   reason?: string;
   count?: number;
+  /** `count` is how many comments the thread holds on Dash Platform, not how many are shown: not all of it was read. */
+  countStored?: boolean;
   comments: CommentItem[];
   more: boolean;
   loadingMore?: boolean;
@@ -84,6 +86,8 @@ export interface PollState {
   closed?: boolean;
   /** The option the viewer chose, when known. */
   mine?: number;
+  /** The viewer voted, perhaps in a newer format than this page reads. */
+  voted?: boolean;
   viewer?: Viewer;
   busy?: string;
   notice?: { ok: boolean; text: string };
@@ -170,8 +174,8 @@ function commentView(entry: { comment: CommentItem; depth: 0 | 1; orphan: boolea
     }
   } else if (state.look === 'still') tools.push(h('span', { class: 'dw-a' }, 'Reply'));
   const tag = (() => {
-    if (comment.status === 'waiting') return mine && !state.moderates ? 'waiting for approval: only you and the site\'s moderators see it' : 'waiting for approval';
-    if (comment.status === 'hidden') return comment.hiddenBy === 'author' ? 'author muted: visitors do not see this' : 'hidden: visitors do not see this';
+    if (comment.status === 'waiting') return mine && !state.moderates ? 'waiting for approval: this site does not show it to others yet' : 'waiting for approval';
+    if (comment.status === 'hidden') return comment.hiddenBy === 'author' ? 'author muted: this site does not show it to visitors' : 'hidden: this site does not show it to visitors';
     return null;
   })();
   return h(
@@ -191,7 +195,8 @@ function commentView(entry: { comment: CommentItem; depth: 0 | 1; orphan: boolea
 }
 
 export function commentsHead(state: CommentsState): Node {
-  return h('div', { class: 'dw-head' }, state.title ? h('h2', { class: 'dw-h' }, state.title) : null, h('span', { class: 'dw-n' }, state.count === undefined ? '' : plural(state.count, 'comment')));
+  const count = state.count === undefined ? '' : state.countStored ? `${plural(state.count, 'comment')} on Dash Platform` : plural(state.count, 'comment');
+  return h('div', { class: 'dw-head' }, state.title ? h('h2', { class: 'dw-h' }, state.title) : null, h('span', { class: 'dw-n' }, count));
 }
 
 /** Whether the composer takes a comment: under invited, only from the owner and those listed. */
@@ -205,7 +210,7 @@ function composerNote(state: CommentsState): Kid {
       : 'Only people the owner of this site invited can comment here. If you were invited, sign in with Dash.';
   }
   const who: Kid = state.viewer ? ['Posting as ', said('b', 'dw-who', state.viewer.name)] : 'You sign in with a Dash name when you post.';
-  if (state.mode === 'approve' && !state.listed) return [who, ' Comments show once the site\'s owner or a moderator approves them.'];
+  if (state.mode === 'approve' && !state.listed) return [who, ' Your comment is public on Dash Platform at once; this site shows it once its owner or a moderator approves it.'];
   return who;
 }
 
@@ -248,11 +253,13 @@ export function commentsBody(state: CommentsState): Node {
     'div',
     { class: 'dw-body', 'aria-busy': state.status === 'loading' || state.loadingMore ? 'true' : undefined, 'aria-live': 'polite' },
     notice(state.notice),
-    waiting > 0 ? h('p', { class: 'dw-queue' }, `${plural(waiting, 'comment waits', 'comments wait')} for approval. Only you and the other moderators see ${waiting === 1 ? 'it' : 'them'} until approved.`) : null,
+    waiting > 0
+      ? h('p', { class: 'dw-queue' }, `${plural(waiting, 'comment waits', 'comments wait')} for approval. This site shows ${waiting === 1 ? 'it' : 'them'} only to its author and its moderators until approved; ${waiting === 1 ? 'it is' : 'they are'} public on Dash Platform all the same.`)
+      : null,
     ...status,
     state.newer > 0 ? h('p', { class: 'dw-note' }, `${plural(state.newer, 'comment needs', 'comments need')} a newer version of this page to be shown.`) : null,
     state.status === 'ready' && state.more ? act(state.loadingMore ? 'Reading…' : 'Show more comments', 'more', undefined, { class: 'dw-btn dw-ghost dw-more', disabled: state.loadingMore || state.look !== 'live' ? '' : undefined }) : null,
-    h('p', { class: 'dw-note' }, 'Comments are signed with Dash names and kept on Dash Platform.'),
+    h('p', { class: 'dw-note' }, 'Comments are signed with Dash names and public on Dash Platform, whatever this site shows.'),
   );
 }
 
@@ -262,7 +269,7 @@ function optionView(state: PollState, index: number, total: number, open: boolea
   const count = state.counts?.[index];
   const share = count !== undefined && total > 0 ? Math.round((count / total) * 100) : 0;
   const mine = state.mine === index;
-  const voting = open && state.mine === undefined && state.status === 'ready' && state.look === 'live' && !state.busy;
+  const voting = open && state.mine === undefined && !state.voted && state.status === 'ready' && state.look === 'live' && !state.busy;
   const known = count !== undefined;
   return h(
     voting ? 'button' : 'div',
@@ -294,7 +301,8 @@ export function pollParts(state: PollState): Kid[] {
     notice(state.notice),
     state.busy ? h('p', { class: 'dw-note', role: 'status' }, state.busy) : null,
     state.status === 'loading' ? h('p', { class: 'dw-meta' }, 'Reading the votes from Dash Platform…') : state.status === 'ready' ? h('p', { class: 'dw-meta' }, meta) : null,
-    state.mine === undefined && open && state.status === 'ready' && state.look === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
+    state.mine === undefined && state.voted ? h('p', { class: 'dw-note' }, 'You voted in this poll from a newer version of this page, so this one does not show or count your vote.') : null,
+    state.mine === undefined && !state.voted && open && state.status === 'ready' && state.look === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
     h('p', { class: 'dw-note' }, 'One vote per Dash name. Names cost little, so a poll shows sentiment, not a count of people.'),
   ];
 }

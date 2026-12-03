@@ -21,6 +21,8 @@ export interface Viewer {
   /** The label alone, when there is a name. */
   label?: string;
   identityId: string;
+  /** Which of the identity's keys this site keeps: a new sign-in replaces it. */
+  keyId: number;
   expiresAt: number;
 }
 
@@ -58,5 +60,5 @@ export function viewerOf(text: string | null, network: Network, contractId: stri
   const value = parse(text, network, contractId);
   if (!value || (value.expiresAt as number) <= now) return undefined;
   const label = labelOf(value.name);
-  return { name: label ? `${label}.dash` : (value.identityId as string), ...(label ? { label } : {}), identityId: value.identityId as string, expiresAt: value.expiresAt as number };
+  return { name: label ? `${label}.dash` : (value.identityId as string), ...(label ? { label } : {}), identityId: value.identityId as string, keyId: value.keyId as number, expiresAt: value.expiresAt as number };
 }

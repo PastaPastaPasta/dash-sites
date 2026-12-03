@@ -65,7 +65,7 @@ function viewerChanged(): void {
 }
 
 function setViewer(next: Viewer | undefined): void {
-  const changed = next?.identityId !== viewer?.identityId || next?.name !== viewer?.name;
+  const changed = next?.identityId !== viewer?.identityId || next?.name !== viewer?.name || next?.keyId !== viewer?.keyId;
   viewer = next;
   if (changed) viewerChanged();
 }
@@ -150,6 +150,13 @@ class Dialog {
   /** Resolves with the first of `actions` pressed, or `close` when the dialog is closed. */
   choose(actions: string[]): Promise<string> {
     return new Promise((resolve) => (this.waiting = { actions: [...actions, 'close'], resolve }));
+  }
+
+  /** Ends a wait on `choose` with `action`, as if it had been pressed. */
+  interrupt(action: string): void {
+    const waiting = this.waiting;
+    this.waiting = undefined;
+    waiting?.resolve(action);
   }
 
   value(selector: string): string | undefined {
@@ -239,60 +246,92 @@ function signOut(): string {
   return `Signed out: the key was deleted from this browser. Your wallet still lists ${label}${until ? ` until ${new Date(until).toLocaleDateString()}` : ''}; you can remove it there.`;
 }
 
+const SESSION_CHANGED = 'The sign-in on this site changed in another tab, so nothing was written. Try again if you still want to.';
+
 /**
  * Signs `action` in the page: signs in first when needed, shows what will be written and what it
- * costs, refuses before paying what cannot succeed, and writes on confirm. Resolves with whether
- * anything was written.
+ * costs, refuses before paying what cannot succeed, and writes on confirm. A sign-in that changes
+ * meanwhile, in another tab, ends it unwritten. `siteId` is the site record the widget shows.
+ * Resolves with whether anything was written.
  */
-async function perform(siteLabel: string, action: WriteAction): Promise<boolean> {
+async function perform(siteLabel: string, action: WriteAction, siteId?: string): Promise<boolean> {
   if (framed()) throw new Error(FRAMED);
   if (!viewer && !(await signIn())) return false;
   const write = await loadWrite();
   const titles: Record<WriteAction['kind'], string> = { comment: 'Post', delete: 'Delete', vote: 'Vote', approve: 'Approve', hide: 'Hide', show: 'Show again', mute: 'Mute', unmute: 'Unmute' };
-  dialog.show({ kind: 'checking', title: titles[action.kind] });
-  let review: Write.Review;
-  try {
-    review = await write.review(NETWORK, siteLabel, action);
-  } catch (error) {
-    if ((error as Error)?.name === 'Stopped') setViewer(readViewer());
-    dialog.show({ kind: 'failed', title: 'Nothing was written', text: (error as Error)?.name === 'Stopped' ? plain(error) : explainWriteError(error), retry: false });
+  const interrupt = (): void => dialog.interrupt('session');
+  viewerListeners.add(interrupt);
+  let review: Write.Review | undefined;
+  const end = async (title: string, text: string): Promise<false> => {
+    review?.cancel();
+    dialog.show({ kind: 'failed', title, text, retry: false });
     await dialog.choose([]);
     dialog.hide();
     return false;
-  }
-  for (;;) {
-    const { title, verb, facts, cost, refusal } = review;
-    dialog.show({ kind: 'review', title, verb, facts, cost, ...(refusal ? { refusal } : {}) });
-    if ((await dialog.choose(['confirm'])) !== 'confirm') {
-      review.cancel();
-      dialog.hide();
-      return false;
-    }
-    dialog.show({ kind: 'working', title, text: 'Writing to Dash Platform… This takes a few seconds.' });
-    try {
-      await review.run();
-      dialog.hide();
-      return true;
-    } catch (error) {
-      dialog.show({ kind: 'failed', title: 'Not written', text: explainWriteError(error, true), retry: true });
-      if ((await dialog.choose(['retry-write'])) !== 'retry-write') {
+  };
+  const current = (): boolean => review !== undefined && viewer?.identityId === review.identityId && viewer.keyId === review.keyId;
+  try {
+    const newReview = async (): Promise<Write.Review | string> => {
+      try {
+        return await write.review(NETWORK, siteLabel, action, siteId);
+      } catch (error) {
+        if ((error as Error)?.name === 'Stopped') setViewer(readViewer());
+        return (error as Error)?.name === 'Stopped' ? plain(error) : explainWriteError(error);
+      }
+    };
+    dialog.show({ kind: 'checking', title: titles[action.kind] });
+    const first = await newReview();
+    if (typeof first === 'string') return await end('Nothing was written', first);
+    review = first;
+    for (;;) {
+      if (!current()) return await end('Nothing was written', SESSION_CHANGED);
+      const { title, verb, facts, cost, refusal } = review;
+      dialog.show({ kind: 'review', title, verb, facts, cost, ...(refusal ? { refusal } : {}) });
+      const choice = await dialog.choose(['confirm']);
+      if (choice === 'session' || (choice === 'confirm' && !current())) return await end('Nothing was written', SESSION_CHANGED);
+      if (choice !== 'confirm') {
+        review.cancel();
         dialog.hide();
         return false;
       }
-      dialog.show({ kind: 'working', title, text: 'Checking what Dash Platform holds…' });
-      if (await review.landed().catch(() => false)) {
+      dialog.show({ kind: 'working', title, text: 'Writing to Dash Platform… This takes a few seconds.' });
+      try {
+        await review.run();
         dialog.hide();
         return true;
+      } catch (error) {
+        if ((error as Error)?.name === 'Stopped') return await end('Not written', plain(error));
+        dialog.show({ kind: 'failed', title: 'Not written', text: explainWriteError(error, true), retry: true });
       }
-      try {
-        review = await write.review(NETWORK, siteLabel, action);
-      } catch (again) {
-        dialog.show({ kind: 'failed', title: 'Nothing was written', text: explainWriteError(again), retry: false });
-        await dialog.choose([]);
-        dialog.hide();
-        return false;
+      // An answer that never came: ask Platform what it holds before anything is sent again.
+      for (;;) {
+        if ((await dialog.choose(['retry-write'])) !== 'retry-write') {
+          review.cancel();
+          dialog.hide();
+          return false;
+        }
+        dialog.show({ kind: 'working', title, text: 'Checking what Dash Platform holds…' });
+        const landed = await review.landed().then(
+          (yes) => (yes ? 'yes' : 'no'),
+          () => 'unknown',
+        );
+        if (landed === 'yes') {
+          review.cancel();
+          dialog.hide();
+          return true;
+        }
+        if (landed === 'no') break;
+        dialog.show({ kind: 'failed', title: 'Not known yet', text: 'Dash Platform could not be asked whether it was written, so nothing more was sent. Try again to ask again.', retry: true });
       }
+      if (review.resend) continue;
+      review.cancel();
+      dialog.show({ kind: 'checking', title });
+      const next = await newReview();
+      if (typeof next === 'string') return await end('Nothing was written', next);
+      review = next;
     }
+  } finally {
+    viewerListeners.delete(interrupt);
   }
 }
 
@@ -330,9 +369,10 @@ function failure(error: unknown, what: string): { status: 'failed' | 'unavailabl
 }
 
 interface ThreadData {
+  /** Every comment of the pages read so far. */
   comments: Read.Comment[];
-  decisions: Read.Decision[];
-  moderation: Read.SiteModeration;
+  /** The site's moderation and the decisions on all of them, from one read. */
+  view: Read.Moderated;
 }
 
 class CommentsWidget {
@@ -344,6 +384,10 @@ class CommentsWidget {
   private site?: Read.SiteOnPlatform;
   private next?: string;
   private data?: ThreadData;
+  /** How many comments the thread holds on Platform, waiting, hidden and newer ones included. */
+  private stored = 0;
+  /** Counts reads of the first page: a page read before the latest one is dropped. */
+  private generation = 0;
   private read?: typeof Read;
   private head!: HTMLElement;
   private form!: HTMLFormElement;
@@ -373,7 +417,8 @@ class CommentsWidget {
   /** What the viewer sees of the comments read so far, and what they may do. */
   private derived(): Partial<CommentsState> {
     if (!this.data || !this.read) return { viewer };
-    const { comments, decisions, moderation } = this.data;
+    const { comments } = this.data;
+    const { decisions, moderation } = this.data.view;
     const read = this.read;
     const items: CommentItem[] = read.seen(moderation, comments, decisions, viewer?.identityId).map(({ comment, status, by }) => ({
       id: comment.id,
@@ -385,14 +430,15 @@ class CommentsWidget {
       ...(status === 'shown' ? {} : { status }),
       ...(status === 'hidden' && by ? { hiddenBy: by.authorId ? ('author' as const) : ('comment' as const) } : {}),
     }));
-    const shownToAll = read.seen(moderation, comments, decisions, undefined).length;
+    const whole = this.next === undefined;
     return {
       viewer,
       mode: moderation.mode,
       moderates: read.canModerate(moderation, viewer?.identityId),
       listed: read.isListed(moderation, viewer?.identityId),
       comments: items,
-      ...(this.next === undefined ? { count: shownToAll } : {}),
+      count: whole ? items.length : this.stored,
+      countStored: !whole,
     };
   }
 
@@ -407,29 +453,51 @@ class CommentsWidget {
     this.body = this.element.querySelector('.dw-body') as HTMLElement;
   }
 
-  /** Reads the first page again. `fresh` also reads the site's settings and members again. */
-  async load(fresh = false): Promise<void> {
-    if (!fresh) this.update({ status: 'loading', notice: undefined });
+  /**
+   * The site's moderation and the decisions on `comments`, read again in full. An answer proved at an
+   * older block than the one shown is read again, and never replaces it: what was hidden stays hidden.
+   */
+  private async moderated(comments: Read.Comment[]): Promise<Read.Moderated> {
+    const read = this.read as typeof Read;
+    for (let attempt = 0; ; attempt++) {
+      const view = await read.readModeration(NETWORK, this.site as Read.SiteOnPlatform, comments);
+      if (!this.data || view.height >= this.data.view.height) return view;
+      if (attempt >= 3) throw new Error('Dash Platform answered from an older block than the one shown.');
+      await sleep(1500);
+    }
+  }
+
+  /** Reads the first page again, with the site's settings, members and decisions. `quiet` keeps what is shown meanwhile. */
+  async load(quiet = false): Promise<void> {
+    const generation = ++this.generation;
+    if (!quiet) this.update({ status: 'loading', notice: undefined });
     try {
       this.read ??= await loadRead();
       this.site ??= await this.read.siteOf(NETWORK, this.place.label as string);
-      const page = await this.read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit, fresh });
-      this.data = { comments: page.comments, decisions: page.decisions, moderation: page.moderation };
+      const page = await this.read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit });
+      const view = await this.moderated(page.comments);
+      if (generation !== this.generation) return;
+      this.data = { comments: page.comments, view };
       this.next = page.next;
-      this.update({ status: 'ready', count: page.count ?? 0, more: page.next !== undefined, newer: page.newer, ...this.derived() });
+      this.stored = page.count ?? 0;
+      this.update({ status: 'ready', more: page.next !== undefined, newer: page.newer, ...this.derived() });
     } catch (error) {
-      if (!fresh) this.update(failure(error, 'Comments'));
+      if (!quiet) this.update(failure(error, 'Comments'));
       else throw error;
     }
   }
 
   private async more(): Promise<void> {
     if (!this.site || !this.next || !this.data || !this.read || this.state.loadingMore) return;
+    const generation = this.generation;
     this.update({ loadingMore: true });
     try {
       const page = await this.read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit, startAfter: this.next });
       const known = new Set(this.data.comments.map((comment) => comment.id));
-      this.data = { ...this.data, comments: [...this.data.comments, ...page.comments.filter((comment) => !known.has(comment.id))] };
+      const comments = [...this.data.comments, ...page.comments.filter((comment) => !known.has(comment.id))];
+      const view = await this.moderated(comments);
+      if (generation !== this.generation) return this.update({ loadingMore: false });
+      this.data = { comments, view };
       this.next = page.next;
       this.update({ loadingMore: false, more: page.next !== undefined, newer: this.state.newer + page.newer, ...this.derived() });
     } catch {
@@ -465,13 +533,13 @@ class CommentsWidget {
       case 'delete':
         return void this.write({ kind: 'delete', comment: id }, item((entry) => entry === undefined), 'Deleted.');
       case 'approve':
-        return void this.write({ kind: 'approve', comment: id, thread: this.thread }, item((entry) => entry?.status === undefined), 'Approved. Visitors see it now.');
+        return void this.write({ kind: 'approve', comment: id }, item((entry) => entry?.status === undefined), 'Approved. This site shows it to everyone now.');
       case 'hide':
-        return void this.write({ kind: 'hide', comment: id, thread: this.thread }, item((entry) => entry?.status === 'hidden'), 'Hidden. Visitors no longer see it.');
+        return void this.write({ kind: 'hide', comment: id }, item((entry) => entry?.status === 'hidden'), 'Hidden. This site no longer shows it to visitors; it stays public on Dash Platform.');
       case 'show':
-        return void this.write({ kind: 'show', comment: id, thread: this.thread }, item((entry) => entry?.status !== 'hidden'), 'Visitors see it again.');
+        return void this.write({ kind: 'show', comment: id }, item((entry) => entry?.status !== 'hidden'), 'This site shows it again.');
       case 'mute':
-        return void this.write({ kind: 'mute', author: id }, byAuthor(true), 'Muted. Visitors no longer see comments by this author.');
+        return void this.write({ kind: 'mute', author: id }, byAuthor(true), 'Muted. This site no longer shows comments by this author.');
       case 'unmute':
         return void this.write({ kind: 'unmute', author: id }, byAuthor(false), 'Unmuted.');
     }
@@ -485,7 +553,7 @@ class CommentsWidget {
     const replyTo = this.state.replyingTo?.id;
     const mine = (): CommentItem | undefined => this.state.comments.find((entry) => entry.authorId === viewer?.identityId && entry.text === text && entry.replyTo === replyTo);
     const posted = async (): Promise<boolean> => mine() !== undefined;
-    await this.write({ kind: 'comment', thread: this.thread, text, ...(replyTo ? { replyTo } : {}) }, posted, () => (mine()?.status === 'waiting' ? 'Posted. It shows to others once the owner of the site or a moderator approves it.' : 'Posted.'), () => {
+    await this.write({ kind: 'comment', thread: this.thread, text, ...(replyTo ? { replyTo } : {}) }, posted, () => (mine()?.status === 'waiting' ? 'Posted. It is public on Dash Platform now; this site shows it to others once its owner or a moderator approves it.' : 'Posted.'), () => {
       field.value = '';
       this.update({ replyingTo: undefined });
     });
@@ -497,7 +565,7 @@ class CommentsWidget {
     this.update({ busy: 'Waiting…', notice: undefined });
     let written: boolean;
     try {
-      written = await perform(this.site.label, action);
+      written = await perform(this.site.label, action, this.site.siteId);
     } catch (error) {
       return this.update({ busy: undefined, notice: { ok: false, text: plain(error) } });
     }
@@ -548,7 +616,7 @@ class PollWidget {
         this.draw({ status: 'missing' });
         return false;
       }
-      this.draw({ status: 'ready', question: found.poll.question, options: found.poll.options, counts: found.tally.counts, closesAt: found.poll.closesAt, closed: found.tally.closed, mine: found.mine, viewer });
+      this.draw({ status: 'ready', question: found.poll.question, options: found.poll.options, counts: found.tally.counts, closesAt: found.poll.closesAt, closed: found.tally.closed, mine: found.mine, voted: found.voted, viewer });
       return true;
     } catch (error) {
       if (!quiet) this.draw(failure(error, 'The poll'));
@@ -564,7 +632,7 @@ class PollWidget {
     const choice = Number(target.getAttribute('data-id'));
     const site = this.site;
     this.draw({ busy: 'Waiting…', notice: undefined });
-    void perform(site.label, { kind: 'vote', slug: this.slug, choice }).then(
+    void perform(site.label, { kind: 'vote', slug: this.slug, choice }, site.siteId).then(
       async (written) => {
         if (!written) return this.draw({ busy: undefined, viewer });
         this.draw({ busy: 'Voted. Reading the new count from Dash Platform…' });

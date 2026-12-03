@@ -3,7 +3,7 @@
 // what it writes and what it costs. Uses the connection of `/dash-social-read.js`.
 import { formatDash, SOCIAL_DEPLOYMENTS, type DomainRecord, type Network } from '@dash-sites/core';
 import { APP_CONNECT_MIN_PROTOCOL, awaitWalletGrant, connectPort, newWalletRequest, PollTrigger } from '@dash-sites/core/connect';
-import type { Comment, DecisionTarget, SocialWriter } from '@dash-sites/core/social';
+import type { Comment, DecisionTarget, SignedWrite, SocialWriter } from '@dash-sites/core/social';
 import { KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, WIDGET_PATHS, walletLabel } from '@dash-sites/core/widgets';
 import { actionText, refusal, type Facts, type WriteAction } from './flow.js';
 import { qrShape, type QrShape } from './qr.js';
@@ -100,7 +100,7 @@ export async function signIn(network: Network, siteLabel: string, ui: SignInUi):
   grant.privateKey.fill(0);
   saveKey(key);
   key.privateKey.fill(0);
-  return viewerOf(storage()?.getItem(keyStorageName(network)) ?? null, network, contractOf(network)) ?? { name: chosen ? `${chosen}.dash` : grant.identityId, identityId: grant.identityId, expiresAt: grant.expiresAt };
+  return viewerOf(storage()?.getItem(keyStorageName(network)) ?? null, network, contractOf(network)) ?? { name: chosen ? `${chosen}.dash` : grant.identityId, identityId: grant.identityId, keyId: grant.keyId, expiresAt: grant.expiresAt };
 }
 
 /** Deletes the key from this browser. The wallet still lists it until it expires or its owner removes it there. */
@@ -133,9 +133,15 @@ export interface Review {
   facts: Array<[string, string]>;
   cost: string;
   refusal?: string;
+  /** Whose key signs, and which key: a confirm is refused once the site's sign-in is another. */
+  identityId: string;
+  keyId: number;
+  /** Writes, after reading the name again: a name that now shows another site record writes nothing. */
   run(): Promise<void>;
-  /** Whether Platform already holds what `run` writes, asked before trying again after an answer that never came. */
+  /** Whether Platform already holds what `run` writes, asked before trying again after an answer that never came. Throws when it cannot tell. */
   landed(): Promise<boolean>;
+  /** `run` sends the very write it sent before, so it can be confirmed again without a new review. */
+  resend: boolean;
   /** Drops the key from memory without writing. */
   cancel(): void;
 }
@@ -143,11 +149,14 @@ export interface Review {
 const quote = (text: string): string => (text.length > 280 ? `${text.slice(0, 280)}…` : text);
 const byLine = (comment: Comment): string => `“${quote(comment.text)}” by ${comment.name.label}.dash`;
 
-/** Reads, with proofs, everything a write touches, and says what it will do. */
-export async function review(network: Network, siteLabel: string, action: WriteAction): Promise<Review> {
+/**
+ * Reads, with proofs, everything a write touches, and says what it will do. The name is read again:
+ * when it shows another site record than `shownSiteId`, the one the page read, nothing can be written.
+ */
+export async function review(network: Network, siteLabel: string, action: WriteAction, shownSiteId?: string): Promise<Review> {
   const r = await read();
-  const site = await r.siteOf(network, siteLabel);
-  const moderation = await r.moderationOf(network, site, true);
+  const site = await r.siteOf(network, siteLabel, true);
+  const moderation = await r.moderationOf(network, site);
   const { writer: signer, key } = await writer(network);
   const { names, social } = await r.connect(network);
   const owned = await names.listOwnedNames(key.identityId).catch(() => [] as DomainRecord[]);
@@ -166,6 +175,8 @@ export async function review(network: Network, siteLabel: string, action: WriteA
   const text = actionText(action);
   let run: () => Promise<unknown> = async () => undefined;
   let landed = async (): Promise<boolean> => false;
+  /** Whether the key is still needed after `run`: a comment keeps it until it is signed. */
+  let keepKey = (): boolean => false;
   const decide = (target: DecisionTarget, state: 'hide' | 'show'): Promise<unknown> => signer.decide(site.siteId, target, state);
   const own = async (target: DecisionTarget) => (await social.decisionOf(site.siteId, key.identityId, target)).value;
   switch (action.kind) {
@@ -177,11 +188,15 @@ export async function review(network: Network, siteLabel: string, action: WriteA
         if (parent) shown.push(['In reply to', byLine(parent)]);
       }
       shown.push(['Your comment', action.text]);
-      if (moderation.mode !== 'open' && !facts.listed) shown.push(['Shown', 'Once the owner of the site or a moderator approves it. Until then only you and they see it.']);
-      run = () => signer.postComment({ siteId: site.siteId, thread: action.thread, label, text: action.text, ...(action.replyTo ? { replyTo: action.replyTo } : {}) });
-      const since = Date.now() - 60_000;
-      landed = async () =>
-        (await social.listComments(site.siteId, action.thread, { order: 'desc', limit: 20 })).value.items.some((comment) => comment.authorId === key.identityId && comment.text === action.text && comment.replyTo === action.replyTo && comment.createdAt >= since);
+      shown.push(['Public', 'Anyone can read it on Dash Platform as soon as it is written, whatever this site shows.']);
+      if (moderation.mode !== 'open' && !facts.listed) shown.push(['On this site', `${siteName} shows it once its owner or a moderator approves it.`]);
+      let signed: SignedWrite | undefined;
+      run = async () => {
+        signed ??= await signer.signComment({ siteId: site.siteId, thread: action.thread, label, text: action.text, ...(action.replyTo ? { replyTo: action.replyTo } : {}) });
+        await signed.send();
+      };
+      landed = async () => signed !== undefined && (await social.getComment(signed.id)).value !== undefined;
+      keepKey = () => signed === undefined;
       break;
     }
     case 'delete':
@@ -196,19 +211,26 @@ export async function review(network: Network, siteLabel: string, action: WriteA
         landed = async () => (await social.getComment(action.comment)).value === undefined;
         break;
       }
-      const target = { commentId: action.comment, thread: action.thread };
+      const target = { commentId: action.comment };
       const mine = await own(target);
       if (action.kind === 'show' && mine?.state === 'hide' && comment) {
-        const decisions = (await social.decisions(site.siteId, action.thread, [moderation.ownerId, ...moderation.moderators])).value.filter((decision) => decision.id !== mine.id);
+        const decisions = (await social.decisions(site.siteId, { comments: [comment.id], authors: [comment.authorId] })).value.filter((decision) => decision.id !== mine.id);
         if (r.judge(moderation, comment, decisions).status === 'shown') {
-          shown.push(['Effect', 'Takes back your hide: visitors see the comment again.']);
+          shown.push(['Effect', `Takes back your hide: ${siteName} shows the comment again.`]);
           run = () => signer.withdraw(mine.id);
           landed = async () => (await own(target)) === undefined;
           break;
         }
       }
       const state = action.kind === 'hide' ? 'hide' : 'show';
-      shown.push(['Effect', action.kind === 'hide' ? 'Visitors stop seeing this comment. It stays on Dash Platform, and it can be shown again.' : action.kind === 'approve' ? 'Visitors see this comment.' : 'Visitors see this comment again.']);
+      shown.push([
+        'Effect',
+        action.kind === 'hide'
+          ? `${siteName} stops showing this comment. It stays public on Dash Platform, and it can be shown here again.`
+          : action.kind === 'approve'
+            ? `${siteName} shows this comment to its visitors.`
+            : `${siteName} shows this comment again.`,
+      ]);
       if (mine) shown.push(['Your earlier decision', mine.state === 'hide' ? 'hidden' : 'shown']);
       run = () => decide(target, state);
       landed = async () => (await own(target))?.state === state;
@@ -221,7 +243,7 @@ export async function review(network: Network, siteLabel: string, action: WriteA
       const target = { authorId: action.author };
       const mine = await own(target);
       if (action.kind === 'mute') {
-        shown.push(['Effect', `Visitors of ${siteName} stop seeing every comment by this author, past and future, until they are unmuted.`]);
+        shown.push(['Effect', `${siteName} stops showing every comment by this author, past and future, until they are unmuted. Their comments stay public on Dash Platform.`]);
         run = () => decide(target, 'hide');
         landed = async () => (await own(target))?.state === 'hide';
       } else if (mine) {
@@ -252,21 +274,26 @@ export async function review(network: Network, siteLabel: string, action: WriteA
   if (action.kind === 'comment' || action.kind === 'vote') shown.push(['As', label ? `${label}.dash` : 'an identity with no Dash name']);
   else shown.push(['As', label ? `${label}.dash` : key.identityId]);
   const balance = await names.identityBalance(key.identityId).catch(() => undefined);
-  const why = refusal(action, facts, siteName);
+  const moved = `${siteName} now shows another site record than the one this page read: its name changed hands. Reload the page.`;
+  const why = shownSiteId !== undefined && shownSiteId !== site.siteId ? moved : refusal(action, facts, siteName);
   return {
     title: text.title,
     verb: text.verb,
     facts: shown,
     cost: `${text.cost}${balance !== undefined ? ` Your identity has ${formatDash(balance)} of credit.` : ''}`,
     ...(why ? { refusal: why } : {}),
+    identityId: key.identityId,
+    keyId: key.keyId,
     run: async () => {
       try {
+        if ((await r.siteOf(network, siteLabel, true)).siteId !== site.siteId) throw new Stopped(`${moved} Nothing was written.`);
         await run();
       } finally {
-        signer.forget();
+        if (!keepKey()) signer.forget();
       }
     },
     landed,
+    resend: action.kind === 'comment',
     cancel: () => signer.forget(),
   };
 }

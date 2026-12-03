@@ -19,8 +19,10 @@ export interface SiteOnPlatform {
 export interface PollRead {
   poll?: Poll;
   tally?: Tally;
-  /** The viewer's choice, when a viewer was given and has voted. */
+  /** The viewer's choice, when a viewer was given and has voted in a format this page reads. */
   mine?: number;
+  /** The viewer has voted, in any format: a vote in a newer one is not counted here. */
+  voted?: boolean;
 }
 
 /** Why a site has no threads to show. */
@@ -39,7 +41,6 @@ export interface Connection {
 
 const connections = new Map<Network, Promise<Connection>>();
 const sites = new Map<string, Promise<SiteOnPlatform>>();
-const moderations = new Map<string, Promise<SiteModeration>>();
 
 export function connect(network: Network): Promise<Connection> {
   let found = connections.get(network);
@@ -52,18 +53,33 @@ export function connect(network: Network): Promise<Connection> {
   return found;
 }
 
-/** The record a name shows now, proved: the one its current owner wrote. */
-export function siteOf(network: Network, label: string): Promise<SiteOnPlatform> {
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const lasting = (error: unknown): boolean => ['NoSite', 'NewerSocialFormatError'].includes((error as Error)?.name);
+
+/** Reads, and reads again twice after a failure that may pass: a node or a script that did not answer once. */
+async function again<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt >= 2 || lasting(error)) throw error;
+      await sleep(1500 * (attempt + 1));
+    }
+  }
+}
+
+/** The record a name shows now, proved: the one its current owner wrote. `fresh` reads it again, as every write does. */
+export function siteOf(network: Network, label: string, fresh = false): Promise<SiteOnPlatform> {
   const key = `${network} ${label}`;
-  let found = sites.get(key);
+  let found = fresh ? undefined : sites.get(key);
   if (!found) {
-    found = (async () => {
+    found = again(async () => {
       const { names } = await connect(network);
       const resolution = await resolveName(names, label);
       if (resolution.status === 'ok' || resolution.status === 'unsupported') return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId };
       if (resolution.status === 'no-site') throw new NoSite(`${label}.dash has no site record yet, so it has no comments.`);
       throw new NoSite(`${label}.dash is not a registered name on ${network}.`);
-    })();
+    });
     sites.set(key, found);
     found.catch(() => sites.delete(key));
   }
@@ -71,15 +87,9 @@ export function siteOf(network: Network, label: string): Promise<SiteOnPlatform>
 }
 
 /** Who may comment and moderate on a site: its settings and members, as Platform holds them now. */
-export function moderationOf(network: Network, site: SiteOnPlatform, fresh = false): Promise<SiteModeration> {
-  const key = `${network} ${site.siteId}`;
-  let found = fresh ? undefined : moderations.get(key);
-  if (!found) {
-    found = connect(network).then(({ social }) => social.moderation({ id: site.siteId, ownerId: site.ownerId })).then((proved) => proved.value);
-    moderations.set(key, found);
-    found.catch(() => moderations.delete(key));
-  }
-  return found;
+export async function moderationOf(network: Network, site: SiteOnPlatform): Promise<SiteModeration> {
+  const { social } = await connect(network);
+  return (await again(() => social.moderation({ id: site.siteId, ownerId: site.ownerId }))).value;
 }
 
 /** One comment as Platform holds it now, or nothing once it is deleted. */
@@ -91,33 +101,41 @@ export async function readComment(network: Network, id: string): Promise<Comment
 export interface ThreadPage {
   /** In the order asked for, every comment of the page, whatever its status. */
   comments: Comment[];
-  /** The decisions of the site's owner and current moderators on the thread and its authors. */
-  decisions: Decision[];
-  moderation: SiteModeration;
   next?: string;
   newer: number;
-  /** On the first page: how many comments the thread holds, waiting and hidden ones included. */
+  /** On the first page: how many comments the thread holds on Platform, waiting and hidden ones included. */
   count?: number;
 }
 
-/** A page of a thread, with the site's moderation and the decisions that count, and on the first page the thread's count. */
-export async function readThread(network: Network, site: SiteOnPlatform, thread: string, options: { order: 'asc' | 'desc'; limit: number; startAfter?: string; fresh?: boolean }): Promise<ThreadPage> {
+/** A page of a thread, and on the first page the thread's count. Its moderation is read with `readModeration`. */
+export async function readThread(network: Network, site: SiteOnPlatform, thread: string, options: { order: 'asc' | 'desc'; limit: number; startAfter?: string }): Promise<ThreadPage> {
   const { social } = await connect(network);
   const first = options.startAfter === undefined;
-  const moderation = await moderationOf(network, site, options.fresh === true);
-  const [page, decisions, count] = await Promise.all([
-    social.listComments(site.siteId, thread, { order: options.order, limit: options.limit, ...(options.startAfter ? { startAfter: options.startAfter } : {}) }),
-    social.decisions(site.siteId, thread, [moderation.ownerId, ...moderation.moderators]),
-    first ? social.countComments(site.siteId, thread) : undefined,
-  ]);
-  return {
-    comments: page.value.items,
-    decisions: decisions.value,
-    moderation,
-    newer: page.value.newer,
-    ...(page.value.next ? { next: page.value.next } : {}),
-    ...(count ? { count: count.value } : {}),
-  };
+  const [page, count] = await again(() =>
+    Promise.all([
+      social.listComments(site.siteId, thread, { order: options.order, limit: options.limit, ...(options.startAfter ? { startAfter: options.startAfter } : {}) }),
+      first ? social.countComments(site.siteId, thread) : undefined,
+    ]),
+  );
+  return { comments: page.value.items, newer: page.value.newer, ...(page.value.next ? { next: page.value.next } : {}), ...(count ? { count: count.value } : {}) };
+}
+
+/** A site's moderation, read again in full, with every decision on the comments given and on their authors. */
+export interface Moderated {
+  moderation: SiteModeration;
+  /** Whoever wrote them: `seen` counts only the owner's and the current moderators'. */
+  decisions: Decision[];
+  /** The oldest block these reads were proved at: an answer from an older block never replaces a newer one. */
+  height: number;
+}
+
+export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[]): Promise<Moderated> {
+  const { social } = await connect(network);
+  const [moderation, decisions] = await again(() =>
+    Promise.all([social.moderation({ id: site.siteId, ownerId: site.ownerId }), social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) })]),
+  );
+  const heights = [moderation.meta.height, ...(comments.length > 0 ? [decisions.meta.height] : [])];
+  return { moderation: moderation.value, decisions: decisions.value, height: Math.min(...heights) };
 }
 
 /** The comments of the pages read so far that `viewerId` sees, each with its status. */
@@ -126,10 +144,12 @@ export const seen = (moderation: SiteModeration, comments: Comment[], decisions:
 /** A site's poll by slug, its proved tally and, given a viewer, their vote. */
 export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string): Promise<PollRead> {
   const { social } = await connect(network);
-  const poll = (await social.getPoll(site.siteId, slug)).value;
-  if (!poll) return {};
-  const [tally, vote] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined]);
-  return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}) };
+  return again(async () => {
+    const poll = (await social.getPoll(site.siteId, slug)).value;
+    if (!poll) return {};
+    const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
+    return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}) };
+  });
 }
 
 /** A writer for the visitor's key, over the same connection. */

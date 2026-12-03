@@ -10,7 +10,7 @@ export type WriteAction =
   | { kind: 'comment'; thread: string; text: string; replyTo?: string }
   | { kind: 'delete'; comment: string }
   | { kind: 'vote'; slug: string; choice: number }
-  | { kind: 'approve' | 'hide' | 'show'; comment: string; thread: string }
+  | { kind: 'approve' | 'hide' | 'show'; comment: string }
   | { kind: 'mute' | 'unmute'; author: string };
 
 export interface ActionText {

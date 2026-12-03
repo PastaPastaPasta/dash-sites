@@ -4,7 +4,7 @@ import { pollSlug, WIDGET_PATHS, WIDGET_SDK } from '@dash-sites/core/widgets';
 import { toHtml } from '../src/page/markup.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { newPolls, pollOfBlock, setPublishedPolls, sitePolls } from '../src/page/social.js';
+import { ModerationConflict, moderationChanges, newPolls, planModeration, pollOfBlock, POLL_CREDITS, sitePolls, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -77,9 +77,60 @@ describe('polls in the builder', () => {
   it('open at publish only where the site does not have them yet', () => {
     const model = site([poll, poll, newBlock('poll', { question: 'Again?', options: [{ label: 'Yes' }, { label: 'No' }] })], [newPost('p', 'P', [poll])]);
     expect(sitePolls(model)).toHaveLength(2);
-    setPublishedPolls([pollSlug('Tea or coffee?', ['Tea', 'Coffee'])]);
-    expect(newPolls(model).map((spec) => spec.question)).toEqual(['Again?']);
-    setPublishedPolls([]);
+    const known: Published = { label: 'alice', siteId: 'site', polls: new Set([pollSlug('Tea or coffee?', ['Tea', 'Coffee'])]), mode: 'open', members: new Map(), names: new Map() };
+    expect(newPolls(model, known).map((spec) => spec.question)).toEqual(['Again?']);
+    expect(newPolls(model, undefined).map((spec) => spec.question)).toEqual(['Tea or coffee?', 'Again?']);
+  });
+
+  it('estimate a poll at no less than its measured cost', () => {
+    expect(POLL_CREDITS).toBeGreaterThanOrEqual(31_500_000n);
+  });
+});
+
+describe('who may comment, at publish', () => {
+  const base = (more: Partial<Published> = {}): Published => ({ label: 'alice', siteId: 'site', polls: new Set(), mode: 'approve', members: new Map(), names: new Map(), ...more });
+  const live = (published: Published) => ({ mode: published.mode, members: new Map(published.members) });
+  const spec = (members: Array<[string, 'moderator' | 'commenter']>, mode: Published['mode'] = 'approve') => ({ mode, members: members.map(([name, role]) => ({ name, role })) });
+  const resolved = (members: Array<[string, 'moderator' | 'commenter', string]>) => members.map(([name, role, identityId]) => ({ name, role, identityId }));
+
+  it('lists one identity once, as moderator when either of its names says so', () => {
+    const plan = planModeration('alice', 'site', spec([]), resolved([['Bob', 'commenter', 'B'], ['bobby', 'moderator', 'B'], ['Carol', 'commenter', 'C']]), base(), live(base()));
+    expect(plan.put.map((member) => `${member.identityId}:${member.role}`)).toEqual(['B:moderator', 'C:commenter']);
+    expect([...plan.after.members]).toEqual([
+      ['B', 'moderator'],
+      ['C', 'commenter'],
+    ]);
+  });
+
+  it('refuses to list a name that changed hands since the site was opened, and an edit to a list changed elsewhere', () => {
+    const opened = base({ members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'MALLORY']]), opened, live(opened))).toThrow(ModerationConflict);
+    const elsewhere = { mode: 'approve' as const, members: new Map<string, 'moderator' | 'commenter'>() };
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator'], ['Carol', 'commenter']]), resolved([['Bob', 'moderator', 'B'], ['Carol', 'commenter', 'C']]), opened, elsewhere)).toThrow(/changed on Dash Platform/);
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']], 'invited'), resolved([['Bob', 'moderator', 'B']]), opened, { ...live(opened), mode: 'open' })).toThrow(/changed on Dash Platform/);
+  });
+
+  it('writes nothing for an unrelated edit, and never restores a moderator removed elsewhere', () => {
+    const opened = base({ members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
+    const removedElsewhere = { mode: 'approve' as const, members: new Map<string, 'moderator' | 'commenter'>() };
+    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, removedElsewhere);
+    expect(plan.put).toEqual([]);
+    expect(plan.remove).toEqual([]);
+    expect(plan.mode).toBeUndefined();
+  });
+
+  it('keeps members the editor does not show, and takes off only those it shows', () => {
+    const opened = base({ members: new Map([['B', 'moderator'], ['HIDDEN', 'commenter'], ['C', 'commenter']]), names: new Map([['b0b', 'B'], ['car0l', 'C']]) });
+    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, live(opened));
+    expect(plan.remove).toEqual(['C']);
+    expect([...plan.after.members.keys()].sort()).toEqual(['B', 'HIDDEN']);
+  });
+
+  it('estimates every name as new and the settings as first written while what the site holds is not known', () => {
+    const asked = spec([['Bob', 'moderator']], 'invited');
+    expect(moderationChanges(asked, undefined)).toMatchObject({ writes: 2, credits: 110_000_000n });
+    const opened = base({ mode: 'invited', members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
+    expect(moderationChanges(asked, opened)).toMatchObject({ writes: 0, credits: 0n });
   });
 });
 
@@ -112,7 +163,9 @@ describe('the widget views', () => {
     expect(moderator).toContain('data-act="hide" data-id="t"');
     expect(moderator).toContain('data-act="mute" data-id="author-t"');
     expect(moderator).toContain('data-act="unmute" data-id="author-h">Unmute author');
-    expect(moderator).toContain('author muted: visitors do not see this');
+    expect(moderator).toContain('author muted: this site does not show it to visitors');
+    expect(moderator).toContain('public on Dash Platform all the same');
+    expect(moderator).not.toMatch(/only you and the other moderators see/i);
     expect(moderator).toContain('data-act="approve" data-id="w"');
     expect(moderator).toContain('data-act="show" data-id="x">Show again');
     expect(moderator).toContain('1 comment waits for approval');
@@ -122,10 +175,28 @@ describe('the widget views', () => {
   it('show a visitor their own waiting comment, marked, and say how approval works', () => {
     const me = { name: 'Me.dash', identityId: 'me' };
     const html = toHtml(commentsParts(state({ mode: 'approve', viewer: me, comments: [comment('w', { authorId: 'me', status: 'waiting' })] })));
-    expect(html).toContain("waiting for approval: only you and the site's moderators see it");
-    expect(html).toContain("Comments show once the site's owner or a moderator approves them.");
+    expect(html).toContain('waiting for approval: this site does not show it to others yet');
+    expect(html).toContain('Your comment is public on Dash Platform at once; this site shows it once its owner or a moderator approves it.');
+    expect(html).not.toMatch(/only you and/i);
     expect(html).not.toContain('data-act="reply" data-id="w"');
-    expect(toHtml(commentsParts(state({ mode: 'approve', viewer: me, listed: true })))).not.toContain('approves them');
+    expect(toHtml(commentsParts(state({ mode: 'approve', viewer: me, listed: true })))).not.toContain('approves it');
+  });
+
+  it('count what the viewer is shown once the whole thread is read, and say what Dash Platform holds before', () => {
+    expect(toHtml(commentsParts(state({ count: 3 })))).toContain('<span class="dw-n">3 comments</span>');
+    expect(toHtml(commentsParts(state({ count: 12, countStored: true })))).toContain('<span class="dw-n">12 comments on Dash Platform</span>');
+  });
+
+  it('say a comment is public on Dash Platform, whatever this site shows', () => {
+    expect(toHtml(commentsParts(state({})))).toContain('public on Dash Platform, whatever this site shows');
+  });
+
+  it('take no second vote from a viewer who voted in a newer format', () => {
+    const poll = { status: 'ready' as const, question: 'Q', options: ['a', 'b'], counts: [1, 0], now, look: 'live' as const, viewer: { name: 'Me.dash', identityId: 'me' } };
+    expect(toHtml(pollParts(poll))).toContain('data-act="vote"');
+    const voted = toHtml(pollParts({ ...poll, voted: true }));
+    expect(voted).not.toContain('data-act="vote"');
+    expect(voted).toContain('newer version of this page');
   });
 
   it('tell a visitor under invited that they cannot comment, before they sign anything', () => {

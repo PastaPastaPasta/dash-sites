@@ -88,7 +88,7 @@ describe('the key a site keeps', () => {
 
   it('tells the drawing script who it belongs to without the key, until it expires', () => {
     const viewer = viewerOf(encodeKey(key), 'testnet', contract, 4_000);
-    expect(viewer).toEqual({ name: 'Alice.dash', label: 'Alice', identityId: me, expiresAt: 5_000 });
+    expect(viewer).toEqual({ name: 'Alice.dash', label: 'Alice', identityId: me, keyId: 7, expiresAt: 5_000 });
     expect(JSON.stringify(viewer)).not.toContain('0404');
     expect(viewerOf(encodeKey(key), 'testnet', contract, 5_000)).toBeUndefined();
     expect(viewerOf(encodeKey({ ...key, name: undefined }), 'testnet', contract, 0)?.name).toBe(me);
