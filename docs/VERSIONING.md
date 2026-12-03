@@ -43,8 +43,8 @@ change. It also lists every format version that has been written.
 | Chunk | `v` in the `chunk` document | 1 | The bytes are `d0` then `d1` then `d2`; `hash` is their SHA-256 | `FORMATS.chunk` |
 | Content URI | `dash-manifest:vN:` | 1 | A gzip-compressed manifest split over the listed chunks of the same site record. (`ipfs://<cid>` is a pointer form with no version.) | `FORMATS.contentUri` |
 | Manifest | `v` in the manifest | 1, 2, 3 | 1: files stored in chunks, plain or gzip. 2: adds `enc: "br"` (brotli) and `ext` (a file of a published npm package that the site does not store), from #25. 3: adds `src` (a file kept at places outside Platform, as `https://` and `ipfs://` URIs), from #16, and is [open](#manifest-version-3-is-open) | `FORMATS.manifest` |
-| Page model | `v` in `/dash-site.json` | 1 | The builder's block list | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
-| Widgets | `v` attribute on each tag, proposed in [VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2 | none yet | | |
+| Page model | `v` in `/dash-site.json` | 1, 2 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §10) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
+| Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1, on `<dash-chain>` only | 1: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net` | the script a site was published with; it leaves a tag with another `v` as published |
 
 Taken and not yet written: none.
 
@@ -258,8 +258,14 @@ format version, with the chunk bytes as they were written:
   files it lists as served, refuses the others one by one, and marks the
   manifest partial.
 
+- `page-model-v1.json` and `page-model-v2.json` are page models as each
+  version of the builder wrote them. The second uses every kind of block,
+  three pages and two posts.
+
 The fixture tests:
 
+- `packages/builder/test/page.test.ts` opens each page model with the
+  current builder, and checks that version 2 is written back byte for byte.
 - `packages/core/test/formats.test.ts` loads each fixture with the current
   core, file by file against the recorded SHA-256s.
 - `packages/shell/test/host.test.ts` serves each fixture through the

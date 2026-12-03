@@ -2,7 +2,7 @@
 // (dist-site, as dash.site/new serves it, with its Content-Security-Policy), with no network.
 //   npm run build && node e2e/page-editor.mjs [screenshot-dir]
 // Checks: no policy violations, no request to any other host, the editor loads only when opened,
-// the published HTML matches what the editor shows and is about the size the prototype measured.
+// the published HTML matches what the editor shows and stays within the measured size budget.
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,14 +12,15 @@ import { brotliCompressSync, constants, deflateSync, gzipSync } from 'node:zlib'
 import { build } from 'esbuild';
 import { zipSync } from 'fflate';
 import { chromium } from 'playwright';
-import { closeEditor, fillItems, openEditor, typeInPlace } from './page-editor-steps.mjs';
+import { chooseLook, closeEditor, fillItems, openEditor, typeInPlace } from './page-editor-steps.mjs';
+import { testChain, testGallery, testImports, testMedia } from './page-editor-sites.mjs';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const site = join(repo, 'packages', 'builder', 'dist-site');
 const shots = process.argv[2];
 if (shots) mkdirSync(shots, { recursive: true });
 const check = (ok, message) => {
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${message}`);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${message.trim().replace(/\s+/g, ' ')}`);
   if (!ok) process.exitCode = 1;
 };
 const brotli = (bytes) => brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
@@ -27,18 +28,18 @@ const gzip = (bytes) => gzipSync(bytes, { level: 9 }).length;
 
 // The policy of dash.site/new (packages/builder/build.mjs) and of the builder's own meta tag.
 const HEADER_CSP =
-  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; media-src https:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const META_CSP =
-  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'";
-// Measured for the Puck prototype in docs/VISUAL-BUILDER.md §3: the reference page as published.
-const PROTOTYPE = { raw: 2286, gzip: 1254, brotli: 943 };
+  "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; media-src https:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'";
+// Published reference page, excluding the separate image and model files.
+const BASELINE = { raw: 3233, gzip: 1582, brotli: 1205 };
 
 if (!existsSync(join(site, '_headers'))) throw new Error('build first: npm run build');
 const headers = readFileSync(join(site, '_headers'), 'utf8');
 const served = Object.fromEntries([...headers.split('\n/new/')[0].matchAll(/^ {2}([\w-]+): (.*)$/gm)].map((m) => [m[1], m[2]]));
-check(served['Content-Security-Policy'] === HEADER_CSP, 'dash.site/new is served with the same Content-Security-Policy as before');
+check(served['Content-Security-Policy'] === HEADER_CSP, 'dash.site/new is served with the pinned Content-Security-Policy');
 const index = readFileSync(join(site, 'new', 'index.html'), 'utf8');
-check(index.includes(`content="${META_CSP}"`), 'the builder page carries the same policy in its meta tag');
+check(index.includes(`<meta http-equiv="Content-Security-Policy" content="${META_CSP}">`), 'the builder page carries the same policy in its meta tag');
 
 function png(width, height) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -105,12 +106,12 @@ const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP builde
 const violations = [];
 const outside = [];
 const requested = [];
-async function open({ phone = false, dark = false, draft, stubs = {} } = {}) {
-  const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, colorScheme: dark ? 'dark' : 'light', hasTouch: phone, isMobile: phone });
+async function open({ phone = false, dark = false, draft, stubs = {}, expectedError = () => false } = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 800 }, colorScheme: dark ? 'dark' : 'light', hasTouch: phone, isMobile: phone });
   await context.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.host === host || url.protocol === 'data:' || url.protocol === 'blob:') return route.continue();
-    if (stubs[url.host]) return stubs[url.host](route, url);
+    if (url.protocol === 'https:' && Object.hasOwn(stubs, url.host)) return stubs[url.host](route, url);
     outside.push(route.request().url());
     return route.abort();
   });
@@ -119,11 +120,13 @@ async function open({ phone = false, dark = false, draft, stubs = {} } = {}) {
     if (saved && window === window.top) for (const [key, value] of Object.entries(saved)) localStorage.setItem(key, value);
   }, draft);
   const page = await context.newPage();
-  page.on('console', (m) => m.type() === 'error' && violations.push(m.text()));
+  // The script this test adds to every document is refused in the preview frame, where no script may run: that is the frame working.
+  const ownScript = (m) => /^Blocked script execution in 'about:srcdoc[^']*' because the document's frame is sandboxed/.test(m.text());
+  page.on('console', (m) => m.type() === 'error' && !expectedError(m) && !ownScript(m) && violations.push(m.text()));
   page.on('pageerror', (e) => violations.push(`page error: ${e.message}`));
   page.on('request', (r) => requested.push(r.url()));
   await page.goto(`http://${host}/new`);
-  await page.waitForSelector('#edit-page');
+  await page.locator('#templates .tpl-open').first().waitFor({ state: 'attached' });
   return page;
 }
 
@@ -133,19 +136,19 @@ const ABOUT =
 try {
   const page = await open();
   check(!requested.some((url) => /\/c\/editor-/.test(url)), 'the builder loads without the editor');
+  await page.click('#blank-page');
+  await page.locator('.ed .dsp h1').waitFor();
   check((await page.textContent('#themes button[aria-checked=true]')) === 'Auto', 'a new page starts on the look that follows the visitor’s light or dark setting');
-
-  await openEditor(page);
   check(requested.some((url) => /\/c\/editor-/.test(url)), 'opening the page editor loads it');
   await typeInPlace(page, '.dsp h1', 'Alice Nakamoto');
-  await typeInPlace(page, '.dsp .tagline', 'Woodworker in Lisbon. I build small furniture and write about the tools.');
+  await typeInPlace(page, '.dsp p.lead', 'Woodworker in Lisbon. I build small furniture and write about the tools.');
   await page.locator('.dsp header').click();
   await page.setInputFiles('.ed-image:visible input[type=file]', photo);
   await page.waitForSelector('.ed-size:visible select', { timeout: 30000 });
   const sizes = await page.locator('.ed-size:visible option').allTextContents();
   check(sizes.length >= 2 && sizes.every((text) => /\d+ × \d+, [\d.]+ KB, 0\.\d{5} DASH/.test(text)), `the picture is offered in ${sizes.length} sizes with their prices: ${sizes.join(' | ')}`);
   await page.selectOption('.ed-size:visible select', { index: 0 });
-  await page.waitForSelector('.dsp img.me[src^="data:image/"]');
+  await page.waitForSelector('.dsp img.pic[src^="data:image/"]');
   await typeInPlace(page, '.dsp .tx', ABOUT);
   await fillItems(page, '.links', [
     { label: 'Shop: stools and side tables', url: 'https://example.com/shop' },
@@ -161,10 +164,9 @@ try {
     { title: 'Local oak and ash', text: 'Timber comes from two sawmills within an hour of the workshop.' },
     { title: 'Pay in Dash', text: 'Send to alice.dash from any DashPay wallet, with no card fees.' },
   ]);
-  await typeInPlace(page, '.dsp footer', 'alice.dash is published on Dash Platform.');
-  await page.click('.ed-themes button:has-text("Night")');
-  await page.click('.ed-themes button:has-text("Paper")');
-  await page.waitForTimeout(600);
+  await typeInPlace(page, '.dsp footer.fine', 'alice.dash is published on Dash Platform.');
+  await chooseLook(page, 'Night');
+  await chooseLook(page, 'Paper');
   check(/^0\.\d{5} DASH/.test(await page.textContent('.ed-cost b')), `the editor shows the cost while editing: ${(await page.textContent('.ed-cost')).replace(/\s+/g, ' ')}`);
   const canvas = (await page.locator('.dsp main').innerText()).replace(/\s+/g, ' ').trim();
   await page.locator('.dsp header img').click();
@@ -173,73 +175,71 @@ try {
   if (shots) await page.screenshot({ path: join(shots, 'editor-desktop-light.png') });
   await closeEditor(page);
 
-  check((await page.textContent('#page-summary')) === '5 blocks: Profile header, Text, Link list, Columns of cards, Footer.', `the builder lists the page: ${await page.textContent('#page-summary')}`);
-  await page.waitForFunction(() => /Estimated cost/.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 }).catch(() => {});
-  check(/Text about 0\.\d{5} DASH, one image \([\d.]+ KB\) about 0\.\d{5} DASH/.test(await page.textContent('#page-cost')), `and splits its cost: ${await page.textContent('#page-cost')}`);
-  check((await page.locator('#page-images li').count()) === 1, `and lists the image with its price: ${await page.textContent('#page-images li')}`);
+  check(await page.textContent('#page-draft') === 'Your draft is kept in this browser.' && (await page.textContent('#page-summary')) === 'Your site: one page, 5 blocks.', `the builder lists the page: ${await page.textContent('#page-summary')}`);
+  await page.waitForFunction(() => /^About /.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 });
+  check(/^About 0\.\d{5} DASH to publish, paid once\. Of that, one picture \([\d.]+ KB\) is about 0\.\d{5} DASH\.$/.test(await page.textContent('#page-cost')), `and splits its cost: ${await page.textContent('#page-cost')}`);
+  check((await page.locator('#page-images li').count()) === 1 && /KB, 0\.\d{5} DASH/.test(await page.textContent('#page-images li')), `and lists the image with its price: ${await page.textContent('#page-images li')}`);
   await page.waitForTimeout(400);
   if (shots) await page.screenshot({ path: join(shots, 'builder-page-tab.png'), fullPage: true });
 
   const stored = await page.evaluate(() => ({ model: localStorage.getItem('dash-sites.page'), images: localStorage.getItem('dash-sites.page-images') }));
   const model = JSON.parse(stored.model);
   const images = Object.entries(JSON.parse(stored.images)).map(([path, data]) => ({ path, type: 'image/webp', bytes: new Uint8Array(Buffer.from(data, 'base64')) }));
-  check(model.v === 1 && model.pages['/'].length === 5 && images.length === 1 && images[0].path === model.pages['/'][0].props.image, `the draft keeps the page model (${stored.model.length} bytes) and its image (${images[0]?.bytes.length} bytes, ${images[0]?.path})`);
+  check(model.v === 2 && model.pages[0].blocks.length === 5 && images.length === 1 && images[0].path === model.pages[0].blocks[0].props.image, `the draft keeps the page model (${stored.model.length} bytes) and its image (${images[0]?.bytes.length} bytes, ${images[0]?.path})`);
   const files = renderSite(model, 'yourname.dash', images);
   const html = Buffer.from(files.find((f) => f.path === '/index.html').bytes);
   const again = Buffer.from(renderSite(JSON.parse(stored.model), 'yourname.dash', images).find((f) => f.path === '/index.html').bytes);
   check(html.equals(again), 'the same model gives the same bytes');
-  const srcdoc = await page.getAttribute('#frame', 'srcdoc');
-  const asPublished = srcdoc.replace(/src="data:image\/webp;base64,([^"]+)"/g, (whole, data) => `src="${images.find((image) => Buffer.from(image.bytes).toString('base64') === data)?.path ?? whole}"`);
-  check(asPublished === html.toString(), 'the preview is the published page');
-  const shown = (await page.frameLocator('#frame').locator('main').innerText()).replace(/\s+/g, ' ').trim();
-  check(shown === canvas, 'the editor shows the same text as the published page');
-  check(!/<script|<link|@import|url\(/i.test(html.toString()) && html.toString().split('<style>').length === 2, 'the published page has one stylesheet, no script and no outside fonts');
+  const preview = page.frameLocator('#frame').locator('section.pv:visible main');
+  const publishedMain = await page.evaluate((html) => new DOMParser().parseFromString(html, 'text/html').querySelector('main').innerHTML, html.toString());
+  const previewMain = (await preview.innerHTML()).replace(/src="data:image\/webp;base64,([^"]+)"/g, (whole, data) => `src="${images.find((image) => Buffer.from(image.bytes).toString('base64') === data)?.path ?? whole}"`);
+  check(previewMain === publishedMain, 'the preview contains the published main content and its picture');
+  check((await preview.innerText()).replace(/\s+/g, ' ').trim() === canvas, 'the editor shows the same text as the published page');
+  check(!/<script|<link|@import|url\(/i.test(html.toString()) && html.toString().split('<style>').length === 2, 'the published page has one inline stylesheet, no script and no outside fonts');
   const size = { raw: html.length, gzip: gzip(html), brotli: brotli(html) };
-  const within = (key) => size[key] <= PROTOTYPE[key] * 1.2;
-  check(within('raw') && within('gzip') && within('brotli'), `the reference page is ${size.raw} bytes, ${size.gzip} gzip, ${size.brotli} brotli (prototype: ${PROTOTYPE.raw}, ${PROTOTYPE.gzip}, ${PROTOTYPE.brotli})`);
+  const within = (key) => size[key] <= BASELINE[key] * 1.15;
+  check(within('raw') && within('gzip') && within('brotli'), `the reference page is ${size.raw} bytes, ${size.gzip} gzip, ${size.brotli} brotli (15% margin over measured baseline: ${BASELINE.raw}, ${BASELINE.gzip}, ${BASELINE.brotli})`);
   const modelFile = Buffer.from(files.find((f) => f.path === '/dash-site.json').bytes);
-  console.log(`     page model /dash-site.json: ${modelFile.length} bytes, ${gzip(modelFile)} gzip; picture ${images[0].bytes.length} bytes`);
+  check(modelFile.length > 0, `page model /dash-site.json: ${modelFile.length} bytes, ${gzip(modelFile)} gzip; picture ${images[0].bytes.length} bytes`);
 
   const published = (theme) =>
     Buffer.from(renderSite({ ...model, theme }, 'alice.dash', images).find((f) => f.path === '/index.html').bytes)
       .toString()
       .replace(/src="(\/images\/[^"]+)"/g, (_, path) => `src="data:image/webp;base64,${Buffer.from(images.find((i) => i.path === path).bytes).toString('base64')}"`);
-  if (shots) {
-    for (const theme of ['paper', 'night', 'signal']) {
-      const view = await browser.newPage({ viewport: { width: 900, height: 1000 } });
-      await view.setContent(published(theme));
-      await view.screenshot({ path: join(shots, `page-${theme}.png`), fullPage: true });
-      await view.close();
-    }
-  }
   const grounds = [];
-  for (const colorScheme of ['light', 'dark']) {
-    const view = await browser.newPage({ viewport: { width: 900, height: 1000 }, colorScheme });
-    await view.setContent(published('auto'));
-    grounds.push(await view.evaluate(() => `${getComputedStyle(document.body).backgroundColor} ${getComputedStyle(document.body).color}`));
-    if (shots) await view.screenshot({ path: join(shots, `page-auto-${colorScheme}.png`), fullPage: true });
+  const looks = shots ? ['paper', 'night', 'signal'] : [];
+  for (const look of [...looks, 'auto-light', 'auto-dark']) {
+    const [theme, colorScheme = 'light'] = look.split('-');
+    const view = await browser.newPage({ viewport: { width: 900, height: 1000 }, colorScheme, offline: true });
+    view.on('request', (request) => {
+      if (/^https?:/.test(request.url())) outside.push(request.url());
+    });
+    await view.setContent(published(theme));
+    if (theme === 'auto') grounds.push(await view.evaluate(() => `${getComputedStyle(document.body).backgroundColor} ${getComputedStyle(document.body).color}`));
+    if (shots) await view.screenshot({ path: join(shots, `page-${look}.png`), fullPage: true });
     await view.close();
   }
   check(grounds[0] === 'rgb(246, 247, 249) rgb(20, 26, 34)' && grounds[1] === 'rgb(13, 20, 32) rgb(233, 238, 246)', `a page with the Auto look is light for a visitor on light and dark for one on dark: ${grounds.join(' | ')}`);
 
   await page.reload();
   await page.waitForSelector('#edit-page');
-  check((await page.textContent('#page-summary')).startsWith('5 blocks') && (await page.locator('#page-images li').count()) === 1, 'a reload keeps the draft and its image');
+  check((await page.textContent('#page-summary')).includes('5 blocks') && (await page.locator('#page-images li').count()) === 1, 'a reload keeps the draft and its image');
   await page.click('#tab-upload');
   const zip = join(work, 'site.zip');
   writeFileSync(zip, zipSync({ 'my-site/index.html': new TextEncoder().encode('<h1>Uploaded</h1>'), 'my-site/a.css': new TextEncoder().encode('h1{}') }));
   await page.setInputFiles('#pick-zip', zip);
   await page.waitForFunction(() => /^2 files/.test(document.getElementById('upload-status')?.textContent ?? ''));
-  await page.frameLocator('#frame').locator('h1:has-text("Uploaded")').waitFor({ timeout: 5000 }).catch(() => {});
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Uploaded' }).waitFor();
   check((await page.frameLocator('#frame').locator('h1').textContent()) === 'Uploaded', 'the upload tab still works');
   await page.click('#tab-write');
-  await page.frameLocator('#frame').locator('h1:has-text("Alice")').waitFor({ timeout: 5000 }).catch(() => {});
+  await page.frameLocator('#frame').getByRole('heading', { name: 'Alice Nakamoto' }).waitFor();
   check((await page.frameLocator('#frame').locator('h1').textContent()) === 'Alice Nakamoto', 'and switching back shows the built page');
   await page.context().close();
 
   const legacy = await open({ draft: { 'dash-sites.draft': JSON.stringify({ title: 'Old page', tagline: 'From the form', body: 'Some *text*.', links: [{ label: 'Code', url: 'github.com/x' }], theme: 'night' }) } });
-  check((await legacy.textContent('#page-summary')) === '3 blocks: Profile header, Text, Link list.', 'a draft of the old form opens as a header, a text block and a link list');
-  check((await legacy.getAttribute('#themes button[aria-checked=true]', 'textContent').catch(() => null)) !== undefined && (await legacy.textContent('#themes button[aria-checked=true]')) === 'Night', 'with its look');
+  await legacy.frameLocator('#frame').getByRole('heading', { name: 'Old page' }).waitFor();
+  check((await legacy.textContent('#page-summary')) === 'Your site: one page, 3 blocks.' && await legacy.frameLocator('#frame').locator('.tx em').innerText() === 'text' && await legacy.frameLocator('#frame').getByRole('link', { name: 'Code' }).isVisible(), 'a draft of the old form opens as a header, a text block and a link list');
+  check((await legacy.textContent('#themes button[aria-checked=true]')) === 'Night', 'with its look');
   await legacy.context().close();
 
   for (const dark of [false, true]) {
@@ -249,7 +249,11 @@ try {
     await phone.waitForTimeout(300);
     await phone.selectOption('.ed-add', 'button');
     await phone.waitForSelector('.dsp .btn');
-    check(await phone.isVisible('.ed-done'), `on a phone${dark ? ' in dark mode' : ''} the editor adds blocks and keeps Done and the cost in view`);
+    const inView = await phone.locator('.ed-done, .ed-cost b').evaluateAll((elements) => elements.length === 2 && elements.every((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return width > 0 && height > 0 && x >= 0 && x + width <= innerWidth && y >= 0 && y + height <= innerHeight;
+    }));
+    check(inView, `on a phone${dark ? ' in dark mode' : ''} the editor adds blocks and keeps Done and the cost in view`);
     if (shots) await phone.screenshot({ path: join(shots, `editor-phone-${dark ? 'dark' : 'light'}.png`) });
     await phone.context().close();
   }
@@ -259,12 +263,20 @@ try {
   await darkDesktop.click('.ed-image:visible button:has-text("Show smaller sizes")');
   await darkDesktop.waitForSelector('.ed-size:visible select', { timeout: 30000 });
   const kept = await darkDesktop.locator('.ed-size:visible option').allTextContents();
-  check(kept.length >= 1 && (await darkDesktop.inputValue('.ed-size:visible select')) === model.pages['/'][0].props.image, `an image reloaded from the draft can be made smaller: ${kept.join(' | ')}`);
+  check(kept.length >= 1 && (await darkDesktop.inputValue('.ed-size:visible select')) === model.pages[0].blocks[0].props.image, `an image reloaded from the draft can be made smaller: ${kept.join(' | ')}`);
   await darkDesktop.locator('.dsp .cards').click();
-  await darkDesktop.click('.ed-themes button:has-text("Night")');
-  await darkDesktop.waitForTimeout(500);
+  await chooseLook(darkDesktop, 'Night');
   if (shots) await darkDesktop.screenshot({ path: join(shots, 'editor-desktop-dark.png') });
   await darkDesktop.context().close();
+
+  const v1 = await open({ draft: { 'dash-sites.page': readFileSync(join(repo, 'packages/core/test/fixtures/formats/page-model-v1.json'), 'utf8') } });
+  await openEditor(v1);
+  check((await v1.locator('.dsp h1').innerText()) === 'Alice Nakamoto' && (await v1.locator('.dsp .tx').innerText()).includes('borrowed chisel'), 'the frozen version 1 draft opens in the editor');
+  await v1.context().close();
+  await testGallery({ open, check, shots, renderSite });
+  await testMedia({ open, check, renderSite, image: png(12, 8) });
+  await testChain({ open, check });
+  await testImports({ open, check, shots });
 
   // Large files kept outside Platform: every host is a stand-in, so nothing leaves this machine.
   let picture;
@@ -287,17 +299,18 @@ try {
     'unpkg.com': (route) => route.abort(),
   };
   const draft = { 'dash-sites.page': stored.model, 'dash-sites.page-images': stored.images };
-  const panel = await open({ draft, stubs });
-  // Expected here: requests the stand-ins refuse, and the test clock being kept out of the sandboxed preview.
-  const offline = [];
-  panel.on('console', (m) => m.type() === 'error' && /ERR_FAILED|Failed to load resource|frame is sandboxed/.test(m.text()) && offline.push(m.text()));
+  // The two npm mirrors are offline and Playwright's fake clock cannot run in sandboxed frames.
+  const panel = await open({ draft, stubs, expectedError: (message) =>
+    (/^https:\/\/(cdn\.jsdelivr\.net|unpkg\.com)\//.test(message.location().url) && message.text().includes('ERR_FAILED')) ||
+    message.text().startsWith("Blocked script execution in 'about:srcdoc' because the document's frame is sandboxed")
+  });
   await openEditor(panel);
   await panel.locator('.dsp .tx').click();
   await panel.selectOption('.ed-add', 'image');
   await panel.setInputFiles('.ed-image:visible input[type=file]', photo);
   await panel.waitForSelector('.dsp figure img[src^="data:image/"]', { timeout: 30000 });
   await closeEditor(panel);
-  const photoPath = await panel.evaluate(() => JSON.parse(localStorage.getItem('dash-sites.page')).pages['/'].find((block) => block.type === 'image').props.src);
+  const photoPath = await panel.evaluate(() => JSON.parse(localStorage.getItem('dash-sites.page')).pages[0].blocks.find((block) => block.type === 'image').props.src);
   picture = Buffer.from(await panel.evaluate((path) => JSON.parse(localStorage.getItem('dash-sites.page-images'))[path], photoPath), 'base64');
   draft['dash-sites.page'] = await panel.evaluate(() => localStorage.getItem('dash-sites.page'));
   draft['dash-sites.page-images'] = await panel.evaluate(() => localStorage.getItem('dash-sites.page-images'));
@@ -305,7 +318,7 @@ try {
   await panel.click('#outside summary');
   const row = panel.locator('.outside-files li');
   check((await row.count()) === 1 && /KB, about 0\.\d{5} DASH on Platform/.test(await row.textContent()), `the builder offers to move the one large file: ${(await row.textContent()).replace(/\s+/g, ' ')}`);
-  await panel.waitForFunction(() => /Estimated cost/.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 }).catch(() => {});
+  await panel.waitForFunction(() => /^About /.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 });
   const before = await panel.textContent('#page-cost');
   await row.locator('input').fill('https://media.example.com/other.webp');
   await row.locator('button:has-text("Check and keep outside")').click();
@@ -316,8 +329,8 @@ try {
   await row.locator('.outside-places').waitFor();
   check((await row.locator('.outside-places').textContent()) === 'Kept at media.example.com', 'an address that serves the file is kept as its place');
   const after = await panel.textContent('#page-cost');
-  const total = (text) => Number(/^Estimated cost to publish: about ([\d.]+) DASH/.exec(text)?.[1]);
-  check(/one image \([\d.]+ KB\) about 0\.\d{5} DASH\. One image is kept outside Platform/.test(after) && total(after) < total(before) / 2, `and the page costs less: ${after}`);
+  const total = (text) => Number(/^About ([\d.]+) DASH/.exec(text)?.[1]);
+  check(/one picture \([\d.]+ KB\) is about 0\.\d{5} DASH\. One picture is kept outside Platform/.test(after) && total(after) < total(before) / 2, `and the page costs less: ${after}`);
   check(/outside Platform$/.test(await listed.textContent()), 'the image is listed as kept outside');
   if (shots) await panel.locator('#step-content').screenshot({ path: join(shots, 'outside-address-light.png') });
 
@@ -363,7 +376,6 @@ try {
     if (shots && !phone) await again.screenshot({ path: join(shots, `builder-${where}.png`), fullPage: true });
     await again.context().close();
   }
-  violations.splice(0, violations.length, ...violations.filter((text) => !offline.includes(text)));
 
   check(violations.length === 0, `no policy violations or page errors${violations.length ? `: ${[...new Set(violations)].join(' | ')}` : ''}`);
   check(outside.length === 0, `no request to any other host${outside.length ? `: ${[...new Set(outside)].join(' ')}` : ''}`);
@@ -386,8 +398,8 @@ try {
   const entry = `c/${readdirSync(join(assets, 'c')).find((name) => name.startsWith('editor-'))}`;
   const editorFiles = [...reach(entry, true)].filter((file) => !sign.has(file) && !/\/(evo|connect)-/.test(file));
   const sum = (files, fn) => files.reduce((total, file) => total + fn(readFileSync(join(assets, file))), 0);
-  console.log(`     builder page script: ${sum([...sign], (b) => b.length)} bytes, ${sum([...sign], brotli)} brotli (${sign.size} files)`);
-  console.log(`     editor, loaded when opened: ${sum(editorFiles, (b) => b.length)} bytes, ${sum(editorFiles, brotli)} brotli (${editorFiles.length} files)`);
+  check(sign.size > 0, `builder page script: ${sum([...sign], (b) => b.length)} bytes, ${sum([...sign], brotli)} brotli (${sign.size} files)`);
+  check(editorFiles.length > 0, `editor, loaded when opened: ${sum(editorFiles, (b) => b.length)} bytes, ${sum(editorFiles, brotli)} brotli (${editorFiles.length} files)`);
 } finally {
   await browser.close();
   server.close();

@@ -1,9 +1,10 @@
 import { marked } from 'marked';
 import type { SiteAsset } from '../assets.js';
-import { safeUrl, THEMES, type Theme } from '../template.js';
+import { safeUrl } from '../template.js';
+import { isTheme } from './theme.js';
 import type { KeyValue } from '../wallet.js';
 import { cleanRichText } from './markup.js';
-import { emptyPageModel, IMAGE_PATH, imagePaths, newBlock, PAGE_MODEL_VERSION, readPageModel, serializePageModel, type Block, type PageModel } from './model.js';
+import { emptyPageModel, IMAGE_PATH, imagePaths, newBlock, newPage, PAGE_MODEL_VERSION, readPageModel, serializePageModel, type Block, type PageModel } from './model.js';
 
 export const PAGE_DRAFT_KEY = 'dash-sites.page';
 export const PAGE_IMAGES_KEY = 'dash-sites.page-images';
@@ -33,9 +34,8 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 export function modelFromLegacyDraft(value: unknown): PageModel | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const old = value as Record<string, unknown>;
-  const theme = typeof old.theme === 'string' && Object.hasOwn(THEMES, old.theme) ? (old.theme as Theme) : 'paper';
-  const model = emptyPageModel(theme);
-  const blocks: Block[] = model.pages['/'];
+  const model = emptyPageModel(typeof old.theme === 'string' && isTheme(old.theme) ? old.theme : 'paper');
+  const blocks: Block[] = [];
   const name = str(old.title).trim().slice(0, 120);
   const tagline = str(old.tagline).trim().slice(0, 300);
   if (name || tagline) blocks.push(newBlock('header', { name, tagline }));
@@ -46,7 +46,7 @@ export function modelFromLegacyDraft(value: unknown): PageModel | undefined {
     .filter((link) => link.url && safeUrl(link.url) && link.url.length <= 2048)
     .slice(0, 40);
   if (links.length > 0) blocks.push(newBlock('links', { items: links }));
-  return blocks.length > 0 ? model : undefined;
+  return blocks.length > 0 ? { ...model, pages: [newPage('/', '', blocks)] } : undefined;
 }
 
 export interface LoadedDraft {

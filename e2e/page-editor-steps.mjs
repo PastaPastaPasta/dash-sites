@@ -35,3 +35,26 @@ export async function closeEditor(page) {
   await page.click('.ed-done');
   await page.waitForSelector('.ed', { state: 'detached' });
 }
+
+export async function previewTemplate(page, name) {
+  await page.locator('#templates').getByRole('button', { name: `${name} template:`, exact: false }).click();
+  const preview = page.frameLocator('dialog.tpl-view iframe').locator('section.pv:visible');
+  await preview.waitFor();
+  return preview;
+}
+
+export async function useTemplate(page) {
+  await page.getByRole('button', { name: 'Use this template' }).click();
+  await page.locator('.ed .dsp').waitFor();
+}
+
+export async function chooseLook(page, name) {
+  await page.getByRole('button', { name: 'Design and site settings' }).click();
+  await page.locator('.ed-looks').getByRole('button', { name, exact: true }).click();
+  await page.keyboard.press('Escape');
+}
+
+export async function pagesMenu(page) {
+  await page.getByRole('button', { name: 'Pages and posts' }).click();
+  return page.locator('.ed-panel[aria-label="Pages and posts"]');
+}

@@ -102,9 +102,22 @@ DashPay**, then press **Open in DashPay** to open the wallet on the same phone
 or computer, or scan the code with DashPay on another phone (More, Tools,
 Connections, Scan QR), and approve. The wallet gives the page a key that can only write Dash Sites
 documents, with a spending limit and an end date you set on the approval
-screen. The wallet's own keys never leave it. Then pick a name you own, write
-a page or upload a folder or zip, and publish. You see the fee before anything
-is sent.
+screen. The wallet's own keys never leave it. Then pick a name you own and
+publish. You see the fee before anything is sent.
+
+The site itself is made before signing in, in one of three ways:
+
+- **Build it there.** Pick one of twelve templates (a profile, a blog, a
+  landing page, a portfolio, a shop, a handbook and more) and change anything
+  in it: drag blocks around, type straight into the page, add pages and blog
+  posts, pick a look. Blocks include pictures and video at an address (IPFS
+  works), embeds, a Dash payment request with its QR code, and live Dash
+  network numbers. [docs/VISUAL-BUILDER.md](docs/VISUAL-BUILDER.md) §10 lists
+  what it makes.
+- **Upload** a folder or a .zip of a static site.
+- **Fetch it from an address**: a GitHub repository, a link to a .zip, an
+  IPFS address, or a GitHub Pages site. Fetch again and publish to replace
+  the site with a newer copy.
 
 - Wallets: DashPay for Android 11.9.2 or later, Dash Wallet for iOS 9.1.4 or
   later, and the desktop Dash Wallet (DashPay Desktop) 1.0.0-rc.2 or later. The

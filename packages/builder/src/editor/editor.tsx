@@ -1,150 +1,158 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
 import puckCss from '@puckeditor/core/no-external.css';
 import { formatDash } from '@dash-sites/core';
-import { THEMES, type Theme } from '../template.js';
-import { BLOCKS } from '../page/blocks.js';
-import { BLOCK_TYPES, MAX_BLOCKS, newBlock, tidyPageModel, type Block, type BlockType, type PageModel } from '../page/model.js';
-import { pageStylesheet, renderSite, viewBlock } from '../page/render.js';
+import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
+import type { DashNetwork } from '../page/dash.js';
+import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
+import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
+import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock } from '../page/render.js';
+import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
-import { siteAssets } from '../assets.js';
 import { keepOutside } from '../outside.js';
 import { toReact } from './react-view.js';
+import { DEFAULTS, FIELDS, image } from './fields.js';
+import { BlockIcon, GLYPHS, Icon } from './icons.js';
 import { ImageField, imageUrl, useAssets } from './image-field.js';
 import { EDITOR_CSS, scopeCss } from './style.js';
+import { useLiveNumbers } from './live.js';
 
 export interface EditorOptions {
   model: PageModel;
+  network: DashNetwork;
+  /** The script published with a site that has a live Dash block, so the cost shown includes it. */
+  widgetScript?: string;
   siteName(): string;
   onChange(model: PageModel): void;
   onClose(): void;
+}
+
+type Width = 'desktop' | 'tablet' | 'phone';
+const WIDTHS: Record<Width, { label: string; max: string }> = { desktop: { label: 'Computer', max: 'none' }, tablet: { label: 'Tablet', max: '820px' }, phone: { label: 'Phone', max: '390px' } };
+
+interface Site {
+  model: PageModel;
+  at: At;
+  siteName: string;
+  network: DashNetwork;
+  width: Width;
 }
 
 const CANVAS = 'dsp';
 const ZONE = 'root:default-zone';
 const ROOM = { insert: true, duplicate: true };
 const FULL = { insert: false, duplicate: false };
-const ThemeContext = createContext<Theme>('paper');
+const SiteContext = createContext<Site | undefined>(undefined);
 const usePuck = createUsePuck();
 
-const text = (label: string, inline = true) => ({ type: 'text', label, contentEditable: inline }) as const;
-const area = (label: string, inline = true) => ({ type: 'textarea', label, contentEditable: inline }) as const;
-const image = (label: string, kind: 'picture' | 'image') => ({
-  type: 'custom',
-  label,
-  render: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => <ImageField value={value ?? ''} onChange={onChange} kind={kind} label={label} />,
-}) as const;
+function useSite(): Site {
+  const site = useContext(SiteContext);
+  if (!site) throw new Error('the editor is not open');
+  return site;
+}
 
-const FIELDS: { [T in BlockType]: Fields } = {
-  header: { name: text('Name'), tagline: area('Tagline'), image: image('Picture', 'picture') },
-  text: {
-    body: {
-      type: 'richtext',
-      label: 'Text',
-      contentEditable: true,
-      options: { heading: { levels: [2, 3] }, textAlign: false, codeBlock: false, code: false, horizontalRule: false },
-    },
-  },
-  links: {
-    items: {
-      type: 'array',
-      label: 'Links',
-      max: 40,
-      arrayFields: { label: text('Label', false), url: text('Address', false) },
-      defaultItemProps: { label: 'A link', url: 'https://' },
-      getItemSummary: (item: { label?: string }) => item.label || 'Link',
-    },
-  },
-  image: { src: image('Image', 'image'), caption: text('Caption'), alt: text('Description for screen readers', false) },
-  cards: {
-    items: {
-      type: 'array',
-      label: 'Cards',
-      max: 12,
-      arrayFields: { title: text('Title', false), text: area('Text', false), url: text('Link (optional)', false) },
-      defaultItemProps: { title: 'A card', text: 'A sentence or two about it.', url: '' },
-      getItemSummary: (item: { title?: string }) => item.title || 'Card',
-    },
-  },
-  button: { label: text('Label'), url: text('Address', false) },
-  divider: {},
-  footer: { text: text('Text') },
-};
+function viewContext(site: Site): ViewContext {
+  return { src: imageUrl, site: siteView(site.model), at: { path: entryPath(site.model, site.at), kind: site.at.kind, postsPage: 1 }, network: site.network, editing: true, still: true };
+}
 
-const DEFAULTS: { [T in BlockType]: Block<T>['props'] } = {
-  header: newBlock('header', { name: 'Your name', tagline: 'One line about you or your project.' }).props,
-  text: newBlock('text', { body: '<p>Say what this page is about. Select text to make it bold, add a link or a heading.</p>' }).props,
-  links: newBlock('links', { items: [{ label: 'Write to me', url: 'mailto:you@example.com' }] }).props,
-  image: newBlock('image').props,
-  cards: newBlock('cards', { items: [1, 2, 3].map((n) => ({ title: `Card ${n}`, text: 'A sentence or two about it.', url: '' })) }).props,
-  button: newBlock('button', { label: 'Get in touch', url: 'mailto:you@example.com' }).props,
-  divider: {},
-  footer: newBlock('footer', { text: 'Published on Dash Platform.' }).props,
-};
-
-/** What a new, empty page starts as. */
-export function starterPage(theme: Theme): PageModel {
-  return { v: 1, theme, pages: { '/': (['header', 'text', 'links', 'footer'] as const).map((type) => ({ type, props: structuredClone(DEFAULTS[type]) }) as Block) } };
+function entryPath(model: PageModel, at: At): string {
+  const entry = entryAt(model, at);
+  return at.kind === 'post' ? `/blog/${(entry as Post | undefined)?.slug ?? ''}` : ((entry as Page | undefined)?.path ?? '/');
 }
 
 function BlockView({ type, props }: { type: BlockType; props: Record<string, unknown> }) {
   useAssets();
-  return <>{toReact(viewBlock({ type, props } as Block, { src: imageUrl }))}</>;
+  return <>{toReact(viewBlock({ type, props } as Block, viewContext(useSite())))}</>;
 }
 
+/** The page as it will look: the site's own header and footer, and a post's heading, around the blocks. */
 function Canvas({ children }: { children?: ReactNode }) {
-  const theme = useContext(ThemeContext);
-  const css = useMemo(() => scopeCss(pageStylesheet(theme, BLOCK_TYPES), `.${CANVAS}`), [theme]);
+  const site = useSite();
+  useAssets();
+  const { model, at, siteName, width } = site;
+  const css = useMemo(() => scopeCss(pageStylesheet({ theme: model.theme, accent: model.site.accent, font: model.site.font }, BLOCK_TYPES), `.${CANVAS}`), [model.theme, model.site.accent, model.site.font]);
+  const chrome = pageChrome(model, siteName, viewContext(site), at.kind === 'post' ? (entryAt(model, at) as Post | undefined) : undefined);
+  const canvas = useLiveNumbers(site.network);
   return (
-    <div className={CANVAS}>
+    <div ref={canvas} className={`${CANVAS} ${CANVAS}-${width}`} style={{ maxWidth: WIDTHS[width].max }}>
       <style>{css}</style>
-      <main>{children}</main>
+      <div className="dsp-chrome">{toReact(chrome.top)}</div>
+      <main>
+        {chrome.head ? <div className="dsp-chrome">{toReact(chrome.head)}</div> : null}
+        {children}
+        {chrome.foot.length > 0 ? <div className="dsp-chrome">{toReact(chrome.foot)}</div> : null}
+      </main>
+      <div className="dsp-chrome">{toReact(chrome.bottom)}</div>
     </div>
   );
 }
 
-const config: Config = {
-  categories: {
-    page: { title: 'Blocks', components: ['header', 'text', 'links', 'image', 'cards', 'button', 'divider', 'footer'] },
-  },
-  components: Object.fromEntries(
-    BLOCK_TYPES.map((type) => [
-      type,
-      {
-        label: BLOCKS[type].label,
-        fields: FIELDS[type],
-        defaultProps: DEFAULTS[type],
-        render: (props: Record<string, unknown>) => <BlockView type={type} props={props} />,
-      },
-    ]),
+const field = (label: string, multiline = false) => ({ type: multiline ? 'textarea' : 'text', label }) as const;
+const dateField = {
+  type: 'custom',
+  label: 'Date',
+  render: ({ value, onChange, id }: { value: string; onChange: (value: string) => void; id: string }) => (
+    <label className="ed-image ed-size">
+      <span className="ed-label">Date</span>
+      <input id={id} type="date" value={value ?? ''} onChange={(event) => onChange(event.target.value)} />
+    </label>
   ),
-  root: { fields: {}, render: Canvas },
+} as const;
+
+const ROOT_FIELDS: Record<'home' | 'page' | 'post', Fields> = {
+  home: { title: field('Page title, for the browser tab and search results'), description: field('What the page is about, for search results', true) },
+  page: {
+    title: field('Page title'),
+    path: field('Address, such as /about'),
+    menu: { type: 'radio', label: 'In the menu', options: [{ label: 'Shown', value: 'show' }, { label: 'Hidden', value: 'hide' }] },
+    description: field('What the page is about, for search results', true),
+  },
+  post: { title: field('Title'), date: dateField, summary: field('Summary, shown in lists', true), cover: image('Cover picture (optional)'), tags: field('Tags, separated by commas'), author: field('Author (optional)'), slug: field('Short name in the address') },
 };
 
-const toPuck = (model: PageModel): Data => ({
-  root: { props: {} },
-  content: model.pages['/'].map((block, index) => ({ type: block.type, props: { id: `${block.type}-${index}`, ...structuredClone(block.props) } })),
-});
+const components = Object.fromEntries(
+  BLOCK_TYPES.map((type) => [
+    type,
+    {
+      label: BLOCKS[type].label,
+      fields: FIELDS[type],
+      defaultProps: DEFAULTS[type],
+      render: (props: Record<string, unknown>) => <BlockView type={type} props={props} />,
+    },
+  ]),
+);
 
-const fromPuck = (data: Data, theme: Theme): PageModel => tidyPageModel({ theme, pages: { '/': (data.content ?? []).map((item) => ({ type: item.type, props: item.props })) } });
+const categories = Object.fromEntries((Object.keys(CATEGORIES) as Category[]).map((category) => [category, { title: CATEGORIES[category], components: BLOCK_TYPES.filter((type) => BLOCKS[type].category === category) }]));
 
-function Meter({ model, siteName }: { model: PageModel; siteName: string }) {
-  useAssets();
-  useSyncExternalStore(onFeesChange, feesVersion);
-  const split = costSplit(keepOutside(renderSite(model, siteName, siteAssets())));
-  if (!split) return <span className="ed-cost">{currentFees() ? 'Empty page' : pendingCostText()}</span>;
+const configFor = (kind: 'home' | 'page' | 'post'): Config => ({ categories, components, root: { fields: ROOT_FIELDS[kind], render: Canvas } });
+const CONFIGS = { home: configFor('home'), page: configFor('page'), post: configFor('post') };
+
+const rootKind = (at: At): 'home' | 'page' | 'post' => (at.kind === 'post' ? 'post' : at.index === 0 ? 'home' : 'page');
+
+function toPuck(entry: Page | Post | undefined): Data {
+  const { blocks = [], ...props } = entry ?? { blocks: [] };
+  return { root: { props }, content: blocks.map((block, index) => ({ type: block.type, props: { id: `${block.type}-${index}`, ...structuredClone(block.props) } })) };
+}
+
+const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ ...(data.root.props as Partial<Page & Post>), blocks: (data.content ?? []).map((item) => ({ type: item.type, props: item.props }) as Block) });
+
+function Meter({ model, siteName, network, widgetScript }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string }) {
+  const assets = useAssets();
+  const fees = useSyncExternalStore(onFeesChange, feesVersion);
+  const settled = useDeferredValue(model);
+  const split = useMemo(() => costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript }))), [settled, siteName, assets, network, widgetScript, fees]);
+  if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
-    <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this page from scratch">
+    <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
       <b>{formatDash(split.total)}</b>
-      <span className="ed-split">
-        text {formatDash(split.text)}, {split.imageCount === 0 ? 'no images' : `${split.imageCount === 1 ? 'one image' : `${split.imageCount} images`} ${formatDash(split.images)}`}
-      </span>
+      <span className="ed-split">{split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
     </span>
   );
 }
 
-/** Adds a block after the selected one, or before the footer: a way to add blocks without dragging. */
+/** Adds a block after the selected one, or at the end: a way to add blocks without dragging. */
 function AddBlock({ full }: { full: boolean }) {
   const getPuck = useGetPuck();
   const add = (type: string): void => {
@@ -168,39 +176,352 @@ function AddBlock({ full }: { full: boolean }) {
         event.target.value = '';
       }}
     >
-      <option value="">{full ? `${MAX_BLOCKS} blocks is the most` : 'Add a block…'}</option>
-      {BLOCK_TYPES.map((type) => (
-        <option key={type} value={type}>
-          {BLOCKS[type].label}
-        </option>
+      <option value="">{full ? `${MAX_BLOCKS} blocks is the most` : '+ Add a block'}</option>
+      {(Object.keys(CATEGORIES) as Category[]).map((category) => (
+        <optgroup key={category} label={CATEGORIES[category]}>
+          {BLOCK_TYPES.filter((type) => BLOCKS[type].category === category).map((type) => (
+            <option key={type} value={type}>
+              {BLOCKS[type].label}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
   );
 }
 
-function Bar({ theme, chooseTheme, model, siteName, done }: { theme: Theme; chooseTheme: (theme: Theme) => void; model: PageModel; siteName: string; done: () => void }) {
+/**
+ * A panel that drops from a button in the bar and closes on a click outside it or on Escape. It is
+ * drawn at the top of the editor, not inside the bar, which clips what hangs out of it.
+ */
+function Popover({ label, glyph, text, children, wide }: { label: string; glyph: string; text?: string; children: (close: () => void) => ReactNode; wide?: boolean }) {
+  const [place, setPlace] = useState<{ top: number; left?: number; right?: number } | undefined>(undefined);
+  const button = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const open = place !== undefined;
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (event: PointerEvent): void => {
+      const target = event.target as Node;
+      if (!panel.current?.contains(target) && !button.current?.contains(target)) setPlace(undefined);
+    };
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setPlace(undefined);
+    };
+    const resized = (): void => setPlace(undefined);
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
+    window.addEventListener('resize', resized);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
+      window.removeEventListener('resize', resized);
+    };
+  }, [open]);
+  const toggle = (): void => {
+    const rect = button.current?.getBoundingClientRect();
+    if (open || !rect) return setPlace(undefined);
+    const fromRight = rect.left > window.innerWidth / 2;
+    setPlace(fromRight ? { top: rect.bottom + 8, right: Math.max(8, window.innerWidth - rect.right) } : { top: rect.bottom + 8, left: Math.max(8, rect.left) });
+  };
+  return (
+    <>
+      <button ref={button} type="button" className="ed-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label} onClick={toggle}>
+        <Icon d={glyph} size={18} />
+        {text ? <span className="ed-btn-text">{text}</span> : null}
+      </button>
+      {open && host
+        ? createPortal(
+            <div ref={panel} className={wide ? 'ed-panel ed-panel-wide' : 'ed-panel'} role="dialog" aria-label={label} style={place}>
+              {children(() => setPlace(undefined))}
+            </div>,
+            host,
+          )
+        : null}
+    </>
+  );
+}
+
+interface Actions {
+  go(at: At): void;
+  /** Says something in passing, at the bottom of the editor. */
+  say(text: string): void;
+  /** Replaces the model, or makes the next one from the model as it is now. With `remount`, the page being edited is read again from it. */
+  change(model: PageModel | ((now: PageModel) => PageModel), options?: { at?: At; remount?: boolean }): void;
+}
+
+function PagesMenu({ site, actions, close }: { site: Site; actions: Actions; close: () => void }) {
+  const { model, at } = site;
+  const is = (kind: At['kind'], index: number): boolean => at.kind === kind && at.index === index;
+  const open = (next: At): void => {
+    actions.go(next);
+    close();
+  };
+  const remove = (target: At, name: string): void => {
+    if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
+    const stays = at.kind !== target.kind ? at : at.index === target.index ? { kind: 'page' as const, index: 0 } : { kind: at.kind, index: at.index > target.index ? at.index - 1 : at.index };
+    actions.change(removeEntry(model, target), { at: stays, remount: true });
+  };
+  const move = (index: number, by: -1 | 1): void => {
+    const follows = at.kind === 'page' && at.index === index ? index + by : at.kind === 'page' && at.index === index + by ? index : at.index;
+    actions.change(movePage(model, index, by), { at: { kind: at.kind, index: follows }, remount: true });
+  };
+  return (
+    <>
+      <p className="ed-head">Pages</p>
+      <ul className="ed-list">
+        {model.pages.map((page, index) => (
+          <li key={page.path} className={is('page', index) ? 'on' : undefined}>
+            <button type="button" className="ed-row-main" aria-current={is('page', index) ? 'page' : undefined} onClick={() => open({ kind: 'page', index })}>
+              <Icon d={index === 0 ? GLYPHS.home : GLYPHS.pages} size={16} />
+              <span>{page.title || (index === 0 ? 'Home' : page.path)}</span>
+              <small>{page.path}</small>
+            </button>
+            {index > 0 ? (
+              <span className="ed-row-tools">
+                <button type="button" aria-label={`Move ${page.title} up`} title="Move up" disabled={index === 1} onClick={() => move(index, -1)}>
+                  <Icon d={GLYPHS.up} size={15} />
+                </button>
+                <button type="button" aria-label={`Move ${page.title} down`} title="Move down" disabled={index === model.pages.length - 1} onClick={() => move(index, 1)}>
+                  <Icon d={GLYPHS.down} size={15} />
+                </button>
+                <button type="button" aria-label={`Delete ${page.title}`} title="Delete" onClick={() => remove({ kind: 'page', index }, page.title || page.path)}>
+                  <Icon d={GLYPHS.trash} size={15} />
+                </button>
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="ed-new"
+        disabled={model.pages.length >= MAX_PAGES}
+        onClick={() => {
+          const added = addPage(model);
+          if (added) actions.change(added.model, { at: added.at, remount: true });
+          close();
+        }}
+      >
+        <Icon d={GLYPHS.plus} size={15} /> Add a page
+      </button>
+      <p className="ed-head">Blog posts</p>
+      {model.posts.length === 0 ? <p className="ed-note">No posts yet. Posts get a page each, and a list with pages of its own.</p> : null}
+      <ul className="ed-list">
+        {model.posts.map((post, index) => (
+          <li key={post.slug} className={is('post', index) ? 'on' : undefined}>
+            <button type="button" className="ed-row-main" aria-current={is('post', index) ? 'page' : undefined} onClick={() => open({ kind: 'post', index })}>
+              <Icon d={GLYPHS.post} size={16} />
+              <span>{post.title || 'Untitled'}</span>
+              <small>{post.date}</small>
+            </button>
+            <span className="ed-row-tools">
+              <button type="button" aria-label={`Delete ${post.title}`} title="Delete" onClick={() => remove({ kind: 'post', index }, post.title || 'this post')}>
+                <Icon d={GLYPHS.trash} size={15} />
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="ed-new"
+        disabled={model.posts.length >= MAX_POSTS}
+        onClick={() => {
+          const added = addPost(model, new Date().toISOString().slice(0, 10));
+          if (!added) return;
+          actions.change(added.model, { at: added.at, remount: true });
+          if (added.addedBlog) actions.say('A Blog page was added to your menu. It lists your posts.');
+          close();
+        }}
+      >
+        <Icon d={GLYPHS.plus} size={15} /> Write a post
+      </button>
+    </>
+  );
+}
+
+/**
+ * A text field of the design panel. It shows what was typed, not what the model made of it, while
+ * the cursor is in it: the model trims text, which would eat a space before the next word is typed.
+ */
+function Typed({ value, onChange, multiline, ...rest }: { value: string; onChange: (value: string) => void; multiline?: boolean; placeholder?: string; maxLength?: number; 'aria-label'?: string }) {
+  const [typed, setTyped] = useState(value);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) setTyped(value);
+  }, [value, focused]);
+  const props = {
+    ...rest,
+    value: typed,
+    onFocus: () => setFocused(true),
+    onBlur: () => setFocused(false),
+    onChange: (event: { target: { value: string } }) => {
+      setTyped(event.target.value);
+      onChange(event.target.value);
+    },
+  };
+  return multiline ? <textarea rows={2} {...props} /> : <input type="text" {...props} />;
+}
+
+function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
+  const { model } = site;
+  const set = (patch: Partial<PageModel['site']>): void => actions.change((now) => ({ ...now, site: { ...now.site, ...patch } }));
+  const links = model.site.links;
+  return (
+    <>
+      <p className="ed-head">Look</p>
+      <div className="ed-looks" role="group" aria-label="Look">
+        {(Object.keys(THEMES) as Theme[]).map((name) => (
+          <button key={name} type="button" aria-pressed={model.theme === name} title={THEMES[name].hint} onClick={() => actions.change((now) => ({ ...now, theme: name }))}>
+            <span className="ed-swatch" aria-hidden="true">
+              {swatch(name).map((colors, index) => (
+                <span key={index} style={{ background: colors.bg, color: colors.fg }}>
+                  A<i style={{ background: colors.accent }} />
+                </span>
+              ))}
+            </span>
+            {THEMES[name].label}
+          </button>
+        ))}
+      </div>
+      <div className="ed-two">
+        <label className="ed-size">
+          <span>Accent colour</span>
+          <span className="ed-color">
+            <input type="color" value={model.site.accent || '#0b5cad'} aria-label="Accent colour" onChange={(event) => set({ accent: event.target.value })} />
+            <button type="button" className="ed-link" disabled={!model.site.accent} onClick={() => set({ accent: '' })}>
+              Reset
+            </button>
+          </span>
+        </label>
+        <label className="ed-size">
+          <span>Type</span>
+          <select value={model.site.font} onChange={(event) => set({ font: event.target.value as Font })}>
+            {(Object.keys(FONT_LABELS) as Font[]).map((font) => (
+              <option key={font} value={font}>
+                {FONT_LABELS[font]}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="ed-head">Site</p>
+      <label className="ed-size">
+        <span>Site name, shown in the menu and the browser tab</span>
+        <Typed value={model.site.title} maxLength={80} placeholder={site.siteName} onChange={(title) => set({ title })} />
+      </label>
+      <ImageField value={model.site.logo} onChange={(logo) => set({ logo })} kind="picture" label="Logo, shown small beside the name (optional)" />
+      <label className="ed-check">
+        <input type="checkbox" checked={model.site.nav === 'auto'} onChange={(event) => set({ nav: event.target.checked ? 'auto' : 'none' })} />
+        <span>Show a menu at the top of every page</span>
+      </label>
+      <p className="ed-note">The menu lists your pages. Add links to other places here.</p>
+      {links.map((link, index) => (
+        <div className="ed-linkrow" key={index}>
+          <Typed aria-label="Label" placeholder="Label" value={link.label} onChange={(label) => set({ links: links.map((old, at) => (at === index ? { ...old, label } : old)) })} />
+          <Typed aria-label="Address" placeholder="https://…" value={link.url} onChange={(url) => set({ links: links.map((old, at) => (at === index ? { ...old, url } : old)) })} />
+          <button type="button" aria-label="Remove this link" title="Remove" onClick={() => set({ links: links.filter((_, at) => at !== index) })}>
+            <Icon d={GLYPHS.close} size={14} />
+          </button>
+        </div>
+      ))}
+      <button type="button" className="ed-new" disabled={links.length >= 8} onClick={() => set({ links: [...links, { label: '', url: '' }] })}>
+        <Icon d={GLYPHS.plus} size={15} /> Add a menu link
+      </button>
+      <label className="ed-size">
+        <span>Footer, shown at the bottom of every page</span>
+        <Typed multiline value={model.site.footer} maxLength={400} onChange={(footer) => set({ footer })} />
+      </label>
+    </>
+  );
+}
+
+function WidthPicker({ width, choose }: { width: Width; choose: (width: Width) => void }) {
+  return (
+    <div className="ed-seg" role="group" aria-label="Screen size">
+      {(Object.keys(WIDTHS) as Width[]).map((name) => (
+        <button key={name} type="button" aria-pressed={width === name} aria-label={WIDTHS[name].label} title={WIDTHS[name].label} onClick={() => choose(name)}>
+          <Icon d={GLYPHS[name]} size={18} />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The site as visitors will get it, in a frame where scripts do not run: every page, with working links between them. */
+function Preview({ site, close }: { site: Site; close: () => void }) {
+  useAssets();
+  const [width, setWidth] = useState<Width>(site.width);
+  const start = entryPath(site.model, site.at);
+  const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start), [site.model, site.siteName, start]);
+  useEffect(() => {
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [close]);
+  return (
+    <div className="ed-preview" role="dialog" aria-modal="true" aria-label="Preview of your site">
+      <div className="ed-bar">
+        <b className="ed-title">Preview</b>
+        <WidthPicker width={width} choose={setWidth} />
+        <button type="button" className="ed-done" onClick={close}>
+          Back to editing
+        </button>
+      </div>
+      <div className="ed-preview-stage">
+        <iframe title="Preview of your site" sandbox="" srcDoc={html} style={{ maxWidth: WIDTHS[width].max }} />
+      </div>
+      <p className="ed-note ed-preview-note">Links between your pages work here. Videos, embeds and live Dash blocks show on the published site.</p>
+    </div>
+  );
+}
+
+/** What the bar does besides showing the site, kept apart from it so that the bar is one component for as long as the editor is open. */
+interface Controls {
+  actions: Actions;
+  setWidth(width: Width): void;
+  preview(): void;
+  done(): void;
+  widgetScript?: string;
+}
+
+const ControlsContext = createContext<Controls | undefined>(undefined);
+
+function Bar() {
+  const site = useSite();
+  const controls = useContext(ControlsContext);
+  if (!controls) throw new Error('the editor is not open');
+  const { actions, setWidth, preview, done, widgetScript } = controls;
   const history = usePuck((state) => state.history);
+  const entry = entryAt(site.model, site.at);
+  const name = site.at.kind === 'post' ? (entry as Post | undefined)?.title || 'Untitled post' : (entry as Page | undefined)?.title || (site.at.index === 0 ? 'Home' : 'Page');
   return (
     <div className="ed-bar">
       <div className="ed-group">
-        <b className="ed-title">Your page</b>
+        <Popover label="Pages and posts" glyph={GLYPHS.pages} text={name} wide>
+          {(close) => <PagesMenu site={site} actions={actions} close={close} />}
+        </Popover>
         <button type="button" className="ed-icon" onClick={history.back} disabled={!history.hasPast} aria-label="Undo" title="Undo">
-          ↶
+          <Icon d={GLYPHS.undo} size={18} />
         </button>
         <button type="button" className="ed-icon" onClick={history.forward} disabled={!history.hasFuture} aria-label="Redo" title="Redo">
-          ↷
+          <Icon d={GLYPHS.redo} size={18} />
         </button>
-        <AddBlock full={model.pages['/'].length >= MAX_BLOCKS} />
+        <AddBlock full={(entry?.blocks.length ?? 0) >= MAX_BLOCKS} />
       </div>
+      <WidthPicker width={site.width} choose={setWidth} />
       <div className="ed-group">
-        <div className="chips ed-themes" role="radiogroup" aria-label="Look">
-          {(Object.keys(THEMES) as Theme[]).map((name) => (
-            <button key={name} type="button" role="radio" aria-checked={theme === name} onClick={() => chooseTheme(name)}>
-              {THEMES[name].label}
-            </button>
-          ))}
-        </div>
-        <Meter model={model} siteName={siteName} />
+        <Popover label="Design and site settings" glyph={GLYPHS.design} text="Design" wide>
+          {() => <DesignPanel site={site} actions={actions} />}
+        </Popover>
+        <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} />
+        <button type="button" className="ed-btn" aria-label="Preview" title="Preview your site" onClick={preview}>
+          <Icon d={GLYPHS.eye} size={18} />
+          <span className="ed-btn-text">Preview</span>
+        </button>
         <button type="button" className="ed-done" onClick={done}>
           Done
         </button>
@@ -209,16 +530,47 @@ function Bar({ theme, chooseTheme, model, siteName, done }: { theme: Theme; choo
   );
 }
 
-function Editor({ options, close }: { options: EditorOptions; close: () => void }) {
-  const [theme, setTheme] = useState<Theme>(options.model.theme);
-  const [model, setModel] = useState(options.model);
-  const initial = useMemo(() => toPuck(options.model), [options.model]);
-  const latest = useRef<Data>(initial);
-  const themeNow = useRef(theme);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+function Tile({ name }: { name: string }) {
+  const type = name as BlockType;
+  if (!BLOCKS[type]) return <div className="ed-tile">{name}</div>;
+  return (
+    <div className="ed-tile" title={BLOCKS[type].hint}>
+      <span className="ed-tile-icon">
+        <BlockIcon type={type} />
+      </span>
+      <span className="ed-tile-text">
+        <b>{BLOCKS[type].label}</b>
+        <small>{BLOCKS[type].hint}</small>
+      </span>
+    </div>
+  );
+}
 
+/** Fixed for the life of the page: Puck draws a new bar, losing what is typed in its panels, whenever an override changes identity. */
+const OVERRIDES = { header: Bar, drawerItem: Tile };
+
+function Editor({ options, close }: { options: EditorOptions; close: () => void }) {
+  const [model, setModel] = useState(options.model);
+  const [at, setAt] = useState<At>({ kind: 'page', index: 0 });
+  const [mount, setMount] = useState(0);
+  const [width, setWidth] = useState<Width>('desktop');
+  const [previewing, setPreviewing] = useState(false);
+  const latest = useRef(model);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // The page being edited is handed to Puck once per visit to it; Puck keeps its own state from there.
+  const initial = useMemo(() => toPuck(entryAt(latest.current, at)), [at, mount]);
+
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const report = useCallback(
     (next: PageModel, now = false) => {
+      if (!live.current) return;
+      latest.current = next;
       setModel(next);
       clearTimeout(timer.current);
       if (now) options.onChange(next);
@@ -227,35 +579,58 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
     [options],
   );
 
+  const [toast, setToast] = useState('');
+  useEffect(() => {
+    if (!toast) return undefined;
+    const hide = setTimeout(() => setToast(''), 6000);
+    return () => clearTimeout(hide);
+  }, [toast]);
+
+  const actions = useMemo<Actions>(
+    () => ({
+      go: (next) => setAt(next),
+      say: setToast,
+      change: (next, how = {}) => {
+        report(tidyPageModel(typeof next === 'function' ? next(latest.current) : next), Boolean(how.at ?? how.remount));
+        if (how.at) setAt(how.at);
+        if (how.remount) setMount((count) => count + 1);
+      },
+    }),
+    [report],
+  );
+
   const done = (): void => {
     clearTimeout(timer.current);
-    options.onChange(fromPuck(latest.current, themeNow.current));
+    options.onChange(latest.current);
+    live.current = false;
     close();
   };
 
-  const chooseTheme = (next: Theme): void => {
-    themeNow.current = next;
-    setTheme(next);
-    report(fromPuck(latest.current, next), true);
-  };
+  const site: Site = { model, at, siteName: options.siteName(), network: options.network, width };
+  const blocks = entryAt(model, at)?.blocks.length ?? 0;
+  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript };
 
   return (
-    <ThemeContext.Provider value={theme}>
+    <SiteContext.Provider value={site}>
+      <ControlsContext.Provider value={controls}>
       <Puck
-        config={config}
+        key={`${at.kind}-${at.index}-${mount}`}
+        config={CONFIGS[rootKind(at)]}
         data={initial}
         iframe={{ enabled: false }}
-        permissions={model.pages['/'].length >= MAX_BLOCKS ? FULL : ROOM}
+        permissions={blocks >= MAX_BLOCKS ? FULL : ROOM}
         height="100%"
-        onChange={(data) => {
-          latest.current = data;
-          report(fromPuck(data, themeNow.current));
-        }}
-        overrides={{
-          header: () => <Bar theme={theme} chooseTheme={chooseTheme} model={model} siteName={options.siteName()} done={done} />,
-        }}
+        onChange={(data) => report(withEntry(latest.current, at, fromPuck(data)))}
+        overrides={OVERRIDES}
       />
-    </ThemeContext.Provider>
+      {previewing ? <Preview site={site} close={() => setPreviewing(false)} /> : null}
+      {toast ? (
+        <div className="ed-toast" role="status">
+          {toast}
+        </div>
+      ) : null}
+      </ControlsContext.Provider>
+    </SiteContext.Provider>
   );
 }
 
@@ -276,7 +651,7 @@ export function openEditor(options: EditorOptions): void {
   element.className = 'ed';
   element.setAttribute('role', 'dialog');
   element.setAttribute('aria-modal', 'true');
-  element.setAttribute('aria-label', 'Page editor');
+  element.setAttribute('aria-label', 'Site editor');
   document.body.append(element);
   document.documentElement.classList.add('editing');
   host = element;
@@ -291,4 +666,3 @@ export function openEditor(options: EditorOptions): void {
   };
   root.render(<Editor options={options} close={close} />);
 }
-

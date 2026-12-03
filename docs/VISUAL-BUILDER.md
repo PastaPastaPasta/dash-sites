@@ -1,9 +1,14 @@
 # Visual site builder and Dash widgets
 
-Status, 2026-11-25: milestone 1 (the block editor, §5.1) and files kept
-outside Platform ([BULK-STORAGE.md](BULK-STORAGE.md)) are built in this PR.
-Widgets (§5.2, §5.3, §5.5 and milestones 2 to 4) are still a proposal, with
-nothing built. The open calls are listed in [§8](#8-decisions-wanted).
+Status, 2026-12-02: the builder makes whole sites ([§10](#10-what-the-builder-makes-now)):
+templates, several pages, a blog that pages itself, 27 blocks, pictures and
+video at an address, embeds, and fetching a site from an address. Two Dash
+blocks need no contract and are live: a payment request, and network numbers
+read from Platform nodes. Milestone 1 (the block editor, §5.1) and files kept
+outside Platform ([BULK-STORAGE.md](BULK-STORAGE.md)) were built before.
+Comments, polls and signing in (§5.2, §5.3, §5.5, milestones 2 to 4) need the
+social contract and are not in the builder yet. The open calls are listed in
+[§8](#8-decisions-wanted).
 
 Decided in review (Pasta, 2026-11-25): the shell that loads sites stays
 simple and unchanging, so that others can run it. It serves no widget code.
@@ -170,8 +175,9 @@ bundling its icons, and turning its telemetry off. §5.2 to §5.5 do not change.
 - **Light and dark**: everything on dash.site follows the system setting. The
   builder and the editor do (Puck's colours are mapped onto the builder's
   own), and so does a page unless its author picked a look.
-- **Page model**: `{ v, theme, pages: { "/": [ { type, props } … ] } }`.
-  Drafts are saved in the browser. On publish the model is stored once as
+- **Page model**: version 1 was `{ v, theme, pages: { "/": [ { type, props } … ] } }`;
+  version 2 ([§10](#10-what-the-builder-makes-now)) holds several pages, posts
+  and the site's own settings. Drafts are saved in the browser. On publish the model is stored once as
   `/dash-site.json`, so the owner can reopen and edit the site from any
   device. On the reference page that file is 693 bytes compressed, about
   0.0002 DASH.
@@ -199,11 +205,11 @@ is, so that a later builder can change the format without guessing.
 
 | What | Where its version is | Rule |
 | --- | --- | --- |
-| Page model | `v` in `/dash-site.json` (1 today) | Any change to the model's shape raises `v`. A builder opens every version up to its own and saves in its own. A page from a newer builder is refused with a message to reload, never half-read. A draft from a newer builder is left in the browser as it is, and nothing is saved over it |
+| Page model | `v` in `/dash-site.json` (2 today) | Any change to the model's shape raises `v`. A builder opens every version up to its own and saves in its own. A page from a newer builder is refused with a message to reload, never half-read. A draft from a newer builder is left in the browser as it is, and nothing is saved over it |
 | Draft images and remembered places | None: `dash-sites.page-images` and `dash-sites.outside` in the browser | Both are caches of what the page and the published site already say. An entry a builder cannot read is skipped, and nothing is lost that publishing or reopening does not bring back |
 | Published HTML | None of its own | It is an output of the model. Republishing from a newer builder rewrites it; until then it stays exactly as published |
 | Manifest | `v` (1; 2 with brotli or npm files; 3 when a file is kept outside Platform) | A writer uses the lowest version that holds the site. Version 3 readers ignore what they do not know ([BULK-STORAGE.md](BULK-STORAGE.md)). Only a change older readers must not ignore raises it |
-| Widgets (proposed, §5.2) | A `v` attribute on each tag, and the version in the write page's address and messages | A site keeps the widget script it was published with. The write site answers every version it ever shipped |
+| Widgets (§5.2; `<dash-chain v="1">` is written today, §10) | A `v` attribute on each tag, and the version in the write page's address and messages | A site keeps the widget script it was published with. The script leaves alone a tag whose version it does not know. The write site answers every version it ever shipped |
 | Records on Platform | The data contract | Read through `@dash-sites/core`'s resolver only, so the builder follows a contract change without changes of its own |
 
 ### 5.2 Widgets
@@ -402,7 +408,8 @@ Each milestone ends on testnet and is usable on its own.
 | **M2: Comments** | The social contract on testnet (all four types, rehearsed). The script that shows comments, and the write site under a testnet name: signing in, posting, deleting, and hiding by the owner. A Comments block | A comment posted from DashPay on one testnet site appears there, cannot be posted under a name the author does not own, and can be hidden by the owner. The shell has no widget code in it. Measured costs per comment and per site are in the docs |
 | **M3: Polls** | Opening a poll from the builder, voting, proved tallies, closing. A Poll block | A second vote from the same identity is refused by Platform, and a vote after closing is refused |
 | **M4: Mainnet** | The builder at `dash.site/new`, the write site under its mainnet name, the social contract on mainnet | After PR #14's contract is on mainnet and Pasta approves the registration, with its cost quoted from testnet |
-| Later | Several pages and a blog list, a template gallery, web fonts, more widgets (guestbook, reactions, a "pay alice.dash" button), a Publii guide, posting inside the page | |
+| **Sites** (built, §10) | Several pages, a blog list that pages itself, a template gallery, 19 more blocks, pictures and video at an address, embeds, a payment block, live network numbers, fetching a site from an address | On `dash.site/new`; needs no contract |
+| Later | Web fonts, more widgets (guestbook, reactions), a Publii guide, posting inside the page | |
 
 **M1 as built.** The reference page was built in the editor and published on
 testnet (`page-demo-2511.dash`), then opened for editing in a second browser
@@ -443,6 +450,13 @@ they like without writing code.
    Recommended: not yet.
 7. **Move the editor into a sandboxed frame before the builder with the
    editor goes to `dash.site/new`?** Recommended: yes (§5.1).
+8. **The builder's policy now lets it show pictures and play media from any
+   https address** (`img-src https:`, `media-src https:`), so that a picture
+   or a video kept elsewhere is seen while editing. Frames from other sites
+   are still not loaded in the builder: an embed shows as a note there and as
+   a frame only on the published site. The cost: opening a published site for
+   editing loads the pictures it names, which tells their hosts the editor's
+   address. Scripts, styles, fonts and frames are as strict as before.
 
 ## 9. Not in this proposal
 
@@ -450,3 +464,100 @@ Free-form layout in our own editor, a server of any kind, comments on
 websites that are not Dash Sites, private or paid content, token-gated
 pages, weighting votes by masternode or balance, and anything on mainnet
 before M4.
+
+## 10. What the builder makes now
+
+Built on 2026-12-02, on top of milestone 1. Nothing here needs a contract, a
+name of ours or a change to the shell.
+
+**The model is version 2.** `/dash-site.json` holds:
+
+```json
+{ "v": 2, "theme": "paper",
+  "site": { "title": "…", "logo": "…", "nav": "auto", "links": [], "footer": "…", "accent": "#0b5cad", "font": "serif" },
+  "pages": [ { "path": "/", "title": "…", "description": "…", "menu": "show", "blocks": [ { "type": "hero", "props": {} } ] } ],
+  "posts": [ { "slug": "…", "title": "…", "date": "2026-12-02", "summary": "…", "cover": "…", "tags": "a, b", "author": "…", "blocks": [] } ] }
+```
+
+- Empty fields and defaults are left out, so the same site always gives the
+  same bytes. A version 1 model opens as a site of one page.
+- The first page is the home page. A page's address is up to three short
+  lowercase segments. `/images`, `/page`, `/blog/…` and `…/page/N` are kept
+  for the site itself. Posts live at `/blog/<slug>/`.
+- Limits: 40 pages, 200 posts, 100 blocks in each.
+
+**What is published.** A page for every address (`/about/index.html`), a
+post for every post, and `…/page/N/index.html` for the further pages of a
+post list. A site of one page carries its styles inside the page, as before;
+a larger one shares `/style-<hash>.css`. Each stylesheet holds only the rules
+its pages use. Layout responds to the width of the page with container
+queries, so the editor's canvas and the published page share one stylesheet.
+The site's menu, its footer, a post's heading and the links between posts are
+drawn on every page that has them. There is still no script, except on a page
+with a live Dash block.
+
+**Blocks** (27): profile, hero, heading, text, links (list, buttons or a
+row), image, gallery, picture and text, cards, numbers, quote, questions,
+price list, timeline, button, video, embed, blog posts, page menu, previous
+and next, note, code, divider, space, small print, Pay with Dash, and Dash
+network numbers.
+
+- **A picture** is one the site stores (resized to WebP, priced as before) or
+  one at an `https://` or `ipfs://` address, which costs nothing to store and
+  shows for as long as that address serves it. An `ipfs://` address is shown
+  through one public gateway (`ipfs.filebase.io` today: `ipfs.io` and
+  `dweb.link` stopped serving files to pages in 2026). A page without scripts
+  can name only one gateway. A picture that must not depend on one belongs in
+  the files kept outside Platform, which the shell checks by hash.
+- **Video** takes the address of a file (`<video>` or `<audio>`), an
+  `ipfs://` address, or a YouTube, Vimeo, Odysee or Spotify page, which
+  becomes that service's player in a frame (YouTube without cookies).
+- **Embed** frames any https address, or the address inside embed code pasted
+  into it, in a sandbox that cannot move the page around it.
+- **Blog posts** lists posts newest first: the latest few, or all of them a
+  page at a time with links to the pages. **Previous and next** links a page
+  to its neighbours in the menu, or a post to the posts around it.
+- **Pay with Dash** makes a `dash:` payment request from an address (its
+  checksum is checked), an amount and a label, with the QR code drawn into
+  the page as SVG. It has no script and reads nothing.
+- **Dash network numbers** shows the latest Platform block, the latest
+  chain-locked Core block, the epoch and the age of the last block. The page
+  publishes the labels and `<dash-chain v="1" net="mainnet">`; `/dash-widgets.js`
+  (5.5 KB, stored in the site only when a page has the block) asks three
+  Platform nodes for their status and shows the furthest along, then again
+  every 20 seconds while the page is in view. It is the showing half of §5.2
+  for a widget that needs no contract: it holds no key and writes nothing.
+  These numbers are not proved. The script carries the node list of the day
+  the site was published; publishing again refreshes it.
+
+**Looks.** Nine: Auto, Dash and Ink follow the visitor's light or dark
+setting; Paper, Night, Forest, Signal, Terminal and Blossom stay as picked. A
+test holds every look to 7:1 for text, and 4.5:1 for soft text, links and
+text on buttons. A site may set its own accent colour and one of five type
+stacks. Fonts are still system stacks.
+
+**Templates.** Twelve, each a complete site with real sentences in it:
+Profile, Journal (a blog), Launch, Portfolio, Small shop, Community,
+Handbook, Event, Cafe, Channel, Resume and Coming soon. The gallery draws
+each from its model, and a template can be opened full size, with its pages
+working, before it is chosen. A template with no picture stores none, so the
+cheapest costs what a page of text costs.
+
+**The editor** edits every page and post. Pages are added, reordered and
+removed from one menu; the first post adds a Blog page to list it. Screen
+sizes narrow the canvas to a tablet and a phone. The preview shows the whole
+site in one document that needs no scripts: every page is a section, and a
+link to a page shows that section.
+
+**Fetching a site from an address** fills the upload tab from a GitHub
+repository (any branch and folder; the folder with the `index.html` is found
+among `docs`, `dist`, `build`, `public`, `_site` and `out`), a link to a
+`.zip` or a `.tar`, an IPFS address, or a live website that lets other pages
+read it (GitHub Pages does; most hosts do not, and the builder says so in
+plain words). Fetching again and publishing replaces the site: only what
+changed is paid for. There is no proxy: the browser fetches, so a host that
+refuses other pages cannot be copied from here.
+
+What is not built: comments, polls and signing in with Dash (§5.2, §5.3,
+§5.5), a sandboxed frame for the editor (§5.1), web fonts, and a feed for
+blogs.

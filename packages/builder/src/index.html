@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: https:; media-src https:; font-src 'self'; connect-src https:; frame-src 'self' about: data:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Publish a website under your Dash Platform name.">
 <title>Dash Sites: publish a website under your Dash name</title>
@@ -23,11 +23,77 @@
 <main class="bench">
 <div class="work">
   <h1 class="address" aria-live="polite"><span id="addr-label" class="blank">yourname</span><span class="tld">.dash</span></h1>
-  <p class="lede">Publish a website under your Dash Platform name. Its files are stored on Dash Platform, and anyone can open it at <b id="addr-url"></b>.</p>
+  <p class="lede">Build a website and publish it under your Dash name. It is stored on Dash Platform and paid for once, with no hosting bill, and anyone can open it at <b id="addr-url"></b>.</p>
   <p class="hint" id="net-note"></p>
 
+  <section class="step" id="step-content">
+    <h2><span class="n">1</span>Make your site</h2>
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tab-write" aria-selected="true" aria-controls="panel-write">Build it here</button>
+      <button type="button" role="tab" id="tab-upload" aria-selected="false" aria-controls="panel-upload">Upload or import</button>
+    </div>
+    <div id="panel-write" role="tabpanel" aria-labelledby="tab-write">
+      <div id="start">
+        <p class="hint">Pick a starting point. Everything in it can be changed: drag blocks around, type straight into the page, add pages and posts.</p>
+        <div id="templates" class="templates"></div>
+        <div class="actions">
+          <button type="button" class="second" id="blank-page">Start with a blank page</button>
+        </div>
+      </div>
+      <div id="site-card" class="card" hidden>
+        <p class="status" id="page-summary"></p>
+        <div class="actions">
+          <button type="button" id="edit-page">Open the editor</button>
+          <button type="button" class="quiet" id="clear-page">Start over</button>
+        </div>
+        <label id="themes-label">Look</label>
+        <div id="themes" class="chips" role="radiogroup" aria-labelledby="themes-label"></div>
+        <ul id="page-images" class="files" aria-label="Pictures and what storing each costs"></ul>
+        <p class="status" id="page-cost"></p>
+        <p class="hint" id="page-draft"></p>
+      </div>
+      <p class="error" id="page-error" role="alert"></p>
+      <details id="reopen">
+        <summary>Edit a site you built here before</summary>
+        <form id="reopen-form" class="inline">
+          <input id="reopen-name" type="text" placeholder="name.dash" spellcheck="false" autocapitalize="none" aria-label="Name of the site">
+          <button class="second">Open</button>
+        </form>
+        <p class="hint">Opens the site as it was published, with its pictures, from any device. Nothing is changed until you publish.</p>
+        <p class="status" id="reopen-status" aria-live="polite"></p>
+      </details>
+    </div>
+    <div id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+      <div id="drop" class="drop">
+        <p><b>Drop a folder or a .zip here</b></p>
+        <p class="hint">A static site: an index.html and whatever it needs. The output of any site generator works.</p>
+        <div class="actions">
+          <label class="filepick">Choose a folder<input id="pick-folder" type="file" webkitdirectory multiple></label>
+          <label class="filepick">Choose a .zip<input id="pick-zip" type="file" accept=".zip,application/zip"></label>
+        </div>
+      </div>
+      <label for="import-url">Or fetch it from an address</label>
+      <form id="import-form" class="inline">
+        <input id="import-url" type="text" inputmode="url" placeholder="github.com/you/site, a .zip link or ipfs://…" spellcheck="false" autocapitalize="none">
+        <button class="second" id="import-button">Fetch</button>
+      </form>
+      <p class="hint">A GitHub repository, a GitHub Pages site, a link to a .zip, or an IPFS address. To replace a published site with a newer copy, fetch it again and publish.</p>
+      <p class="status" id="import-status" aria-live="polite"></p>
+      <ul class="warnings" id="import-notes"></ul>
+      <p class="status" id="upload-status"></p>
+      <ul id="upload-files" class="files"></ul>
+      <p class="status" id="upload-cost" aria-live="polite"></p>
+    </div>
+    <p class="error" id="content-error" role="alert"></p>
+    <ul class="warnings" id="link-warnings" aria-live="polite"></ul>
+    <details id="outside">
+      <summary>Keep large files outside Dash Platform</summary>
+      <div id="outside-panel"></div>
+    </details>
+  </section>
+
   <section class="step" id="step-signin">
-    <h2><span class="n">1</span>Sign in with your Dash identity</h2>
+    <h2><span class="n">2</span>Sign in with your Dash identity</h2>
     <div id="signin-ways">
       <div id="wallet-start">
         <p>Approve Dash Sites in DashPay, on your phone or your computer. Your keys stay in the wallet: this page gets a key that can only publish sites, with a spending limit and an end date you set.</p>
@@ -87,7 +153,7 @@
   </section>
 
   <section class="step" id="step-name" inert>
-    <h2><span class="n">2</span>Choose the name</h2>
+    <h2><span class="n">3</span>Choose the name</h2>
     <div id="names" class="chips" role="radiogroup" aria-label="Your names"></div>
     <p class="hint" id="names-empty" hidden>This identity has no names yet. Register one below.</p>
     <form id="register" class="inline">
@@ -107,56 +173,6 @@
     </details>
     <p class="error" id="name-error" role="alert"></p>
     <p class="status" id="site-status"></p>
-  </section>
-
-  <section class="step" id="step-content">
-    <h2><span class="n">3</span>Make the site</h2>
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" id="tab-write" aria-selected="true" aria-controls="panel-write">Build a page</button>
-      <button type="button" role="tab" id="tab-upload" aria-selected="false" aria-controls="panel-upload">Upload a site</button>
-    </div>
-    <div id="panel-write" role="tabpanel" aria-labelledby="tab-write">
-      <p class="hint">Stack blocks such as a header, text, links and pictures, and type straight into the page. What you publish is plain HTML with no scripts.</p>
-      <div class="actions">
-        <button type="button" id="edit-page">Start a page</button>
-        <button type="button" class="quiet" id="clear-page" hidden>Start over</button>
-      </div>
-      <p class="status" id="page-summary"></p>
-      <label>Look</label>
-      <div id="themes" class="chips" role="radiogroup" aria-label="Look"></div>
-      <ul id="page-images" class="files" aria-label="Images and what storing each costs"></ul>
-      <p class="status" id="page-cost"></p>
-      <p class="hint" id="page-draft"></p>
-      <p class="error" id="page-error" role="alert"></p>
-      <details id="reopen">
-        <summary>Edit a site you built here before</summary>
-        <form id="reopen-form" class="inline">
-          <input id="reopen-name" type="text" placeholder="name.dash" spellcheck="false" autocapitalize="none" aria-label="Name of the site">
-          <button class="second">Open</button>
-        </form>
-        <p class="hint">Opens the page as it was published, with its images, from any device. Nothing is changed until you publish.</p>
-        <p class="status" id="reopen-status" aria-live="polite"></p>
-      </details>
-    </div>
-    <div id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
-      <div id="drop" class="drop">
-        <p><b>Drop a folder or a .zip here</b></p>
-        <p class="hint">A static site: an index.html and whatever it needs. The output of any site generator works.</p>
-        <div class="actions">
-          <label class="filepick">Choose a folder<input id="pick-folder" type="file" webkitdirectory multiple></label>
-          <label class="filepick">Choose a .zip<input id="pick-zip" type="file" accept=".zip,application/zip"></label>
-        </div>
-      </div>
-      <p class="status" id="upload-status"></p>
-      <ul id="upload-files" class="files"></ul>
-      <p class="status" id="upload-cost" aria-live="polite"></p>
-    </div>
-    <p class="error" id="content-error" role="alert"></p>
-    <ul class="warnings" id="link-warnings" aria-live="polite"></ul>
-    <details id="outside">
-      <summary>Keep large files outside Dash Platform</summary>
-      <div id="outside-panel"></div>
-    </details>
   </section>
 
   <section class="step" id="step-publish" inert>
@@ -187,7 +203,7 @@
     <div class="bar"><span class="lock" aria-hidden="true"></span><span id="preview-url"></span></div>
     <iframe id="frame" sandbox="" title="Preview of your site"></iframe>
   </div>
-  <p class="hint" id="preview-note">This is the home page as it will look. Scripts do not run in the preview.</p>
+  <p class="hint" id="preview-note">Your site as it will look. Links between its pages work here; scripts do not run in the preview.</p>
 </aside>
 </main>
 

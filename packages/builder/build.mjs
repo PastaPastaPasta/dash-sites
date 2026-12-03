@@ -15,6 +15,10 @@ const app = site ? join(out, 'new') : out;
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(app, 'assets'), { recursive: true });
 
+// The script published with a site that has a live Dash block. It is carried in the builder as text.
+const widgets = await build({ entryPoints: [join(root, 'src', 'widgets', 'index.ts')], bundle: true, format: 'iife', target: 'es2020', minify: true, legalComments: 'none', write: false, logLevel: 'warning' });
+const widgetScript = widgets.outputFiles[0].text;
+
 const result = await build({
   entryPoints: { app: join(root, 'src', 'main.ts') },
   entryNames: '[name]-[hash]',
@@ -36,6 +40,7 @@ const result = await build({
     __NETWORK__: JSON.stringify(network),
     __ONLY_NETWORK__: JSON.stringify(network),
     __REMEMBER_WALLET__: JSON.stringify(!site),
+    __WIDGETS_JS__: JSON.stringify(widgetScript),
   },
   logLevel: 'warning',
 });
@@ -74,7 +79,8 @@ if (site) {
     "script-src 'self' 'wasm-unsafe-eval'",
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline' data:",
-    "img-src 'self' data:",
+    "img-src 'self' data: https:",
+    'media-src https:',
     "font-src 'self'",
     'connect-src https:',
     "frame-src 'self' about: data:",
