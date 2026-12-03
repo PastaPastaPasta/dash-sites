@@ -452,6 +452,30 @@ function bytewise(bytes: Uint8Array): string {
 }
 const fromBytewise = (body: string): Uint8Array => Uint8Array.from(body, (character) => character.charCodeAt(0));
 
+/** The encoding a fetched text is in: its byte order mark, else what its server says, else what its own first lines say. */
+function encodingOf(type: string, bytes: Uint8Array, kind: 'html' | 'css' | undefined): string {
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  const named = /charset\s*=\s*"?([\w.:-]+)/.exec(type)?.[1];
+  if (named) return named;
+  const head = bytewise(bytes.subarray(0, 1024));
+  const own = kind === 'html' ? /<meta[^>]{0,200}?charset\s*=\s*["']?\s*([\w.:-]+)/i.exec(head) : kind === 'css' ? /^@charset "([\w.:-]+)"/.exec(head) : null;
+  return own?.[1] ?? 'utf-8';
+}
+
+/** A text as UTF-8, which is how a Dash Site serves every page, stylesheet and script; as fetched when it already is, or names an encoding nobody knows. */
+function asUtf8(bytes: Uint8Array, encoding: string): Uint8Array {
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(encoding);
+  } catch {
+    return bytes;
+  }
+  return decoder.encoding === 'utf-8' ? bytes : new TextEncoder().encode(decoder.decode(bytes));
+}
+
+const TEXTUAL = /^\s*(text\/|application\/(javascript|json|xml|xhtml|[\w.+-]*\+(xml|json)))/;
+
 /**
  * A page or stylesheet taken from a folder of a website, with every reference that names that
  * folder (`/blog/site.css`, `https://host/blog/about`) written for the root it is published at.
@@ -533,7 +557,8 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     }
     const type = (response.headers.get('content-type') ?? '').toLowerCase();
     const html = /\b(text\/html|application\/xhtml)/.test(type);
-    const bytes = await bytesOf(run, response, held);
+    const fetched = await bytesOf(run, response, held);
+    const bytes = TEXTUAL.test(type) ? asUtf8(fetched, encodingOf(type, fetched, html ? 'html' : /\btext\/css/.test(type) ? 'css' : undefined)) : fetched;
     if (home && !html) {
       const packed = bytes[0] === 0x50 && bytes[1] === 0x4b ? 'zip' : bytes[0] === 0x1f && bytes[1] === 0x8b ? 'tar' : undefined;
       if (packed) throw new Packed(packed, bytes);
