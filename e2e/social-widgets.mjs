@@ -145,7 +145,7 @@ async function openSite(page) {
 }
 
 /** Clicks `selector` on `page`, which opens the write site, and goes through it as `identityFile`. */
-async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusal } = {}) {
+async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusal, hurried } = {}) {
   const [tab] = await Promise.all([page.waitForEvent('popup', { timeout: 30000 }), page.click(selector)]);
   await tab.setViewportSize(SIZES.desktop);
   const at = async (wanted) =>
@@ -171,6 +171,14 @@ async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusa
     await tab.click('#review-no');
     await tab.waitForEvent('close', { timeout: 30000 }).catch(() => undefined);
     return { review, refused };
+  }
+  if (hurried) {
+    const box = await tab.locator('#review-yes').boundingBox();
+    for (let n = 0; n < 12; n++) {
+      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await tab.waitForTimeout(200);
+    }
+    check(!tab.isClosed() && (await tab.isVisible('#s-review')) && (await tab.isDisabled('#review-yes')), 'clicking on and on where the confirm button is, for 2.4 s, confirms nothing');
   }
   await tab.waitForSelector('#review-yes:not([disabled])');
   await tab.click('#review-yes');
@@ -247,7 +255,7 @@ try {
 
   const text = `A comment from the end-to-end run of ${stamp}. ¿Qué tal? مرحبا`;
   await page.fill('dash-comments textarea', text);
-  const posted = await cost('post a comment', visitor, () => inWriteSite(page, 'dash-comments button[type=submit]', visitorFile, { shotsAs: 'comment' }));
+  const posted = await cost('post a comment', visitor, () => inWriteSite(page, 'dash-comments button[type=submit]', visitorFile, { shotsAs: 'comment', hurried: true }));
   check(posted.review.includes(text) && posted.review.includes(`${label}.dash`), 'the write site showed the text, the site and the name before writing');
   await shownOn(page, 'the comment', (wanted) => [...document.querySelectorAll('dash-comments .dw-t')].some((p) => p.textContent === wanted), text);
   const mine = page.locator('dash-comments li.dw-cm', { hasText: text }).first();
@@ -277,6 +285,7 @@ try {
       const request = { type: 'dash-widgets:request', v: 1, nonce: 'second-vote-attempt-0001', action: { kind: 'vote', site: at, slug: poll, choice: 0 } };
       window.addEventListener('message', (event) => {
         if (event.source === tab && event.data?.type === 'dash-widgets:ready') tab.postMessage(request, origin);
+        if (event.source === tab && event.data?.type === 'dash-widgets:result') window.secondAnswer = event.data;
       });
       return tab !== null;
     }, [`http://${writeSite}.localhost:${shellPort}`, slug, label]),
@@ -287,6 +296,8 @@ try {
   check(again && /already voted/.test(refused) && !(await secondTab.isVisible('#review-yes')), `a second vote from the same name is refused before anything is paid: "${refused}"`);
   await shoot(secondTab, 'write-review-refused');
   await secondTab.click('#review-no');
+  const told = await page.waitForFunction(() => window.secondAnswer, undefined, { timeout: 30000 }).then((handle) => handle.jsonValue());
+  check(told.ok === false && told.error === 'Nothing was written.' && told.signedIn === undefined, `the page that asked is told only "${told.error}", not why`);
 
   step('the owner hides the comment, and a visitor no longer sees it');
   const ownerPage = await ownerContext.newPage();
@@ -295,7 +306,7 @@ try {
   await loaded(ownerPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, 120000);
   await cost('hide a comment', owner, () => inWriteSite(ownerPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, ownerFile, { shotsAs: 'hide' }));
   await shownOn(ownerPage, 'the hide', (id) => document.querySelector(`dash-comments li.dw-hid[data-id="${id}"]`) !== null, commentId);
-  check(true, 'the owner sees the comment marked as hidden, with "Show again"');
+  check((await ownerPage.locator(`dash-comments li.dw-hid[data-id="${commentId}"] [data-act=unhide]`).count()) === 1, 'the owner sees the comment marked as hidden, with "Show again"');
   await shoot(ownerPage, 'site-owner', true);
   const fresh = await (await context(undefined)).newPage();
   await openSite(fresh);
