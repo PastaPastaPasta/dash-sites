@@ -387,8 +387,8 @@ function Typed({ value, onChange, multiline, ...rest }: { value: string; onChang
 }
 
 const MODES: Array<{ value: PageModel['site']['comments']; label: string; note: string }> = [
-  { value: 'open', label: 'Anyone with a Dash name', note: 'Comments show at once. You and your moderators can hide a comment or mute an author.' },
-  { value: 'approve', label: 'Anyone, once approved', note: 'A comment shows to others once you or a moderator approves it. Its author sees it marked as waiting.' },
+  { value: 'open', label: 'Anyone with a Dash name', note: 'This site shows comments at once. You and your moderators can hide a comment here or mute an author.' },
+  { value: 'approve', label: 'Anyone, once approved', note: 'This site shows a comment to others once you or a moderator approves it; until then its author sees it marked as waiting. The comment is public on Dash Platform from the start.' },
   { value: 'invited', label: 'Only people you invite', note: 'Dash Platform takes comments only from you, your moderators and the people you invite.' },
 ];
 
@@ -456,7 +456,7 @@ function CommentSettings({ model, set }: { model: PageModel; set: (patch: Partia
   return (
     <>
       <p className="ed-head">Comments</p>
-      <p className="ed-note">Who may comment on this site's Comments blocks. Publishing writes it to Dash Platform with your key, and every visitor's page reads it from there.</p>
+      <p className="ed-note">Who may comment on this site's Comments blocks, and what it shows. Publishing writes it to Dash Platform with your key, and every visitor's page reads it from there. A comment is public on Dash Platform as soon as it is written: approving, hiding and muting decide only what this site shows.</p>
       <div className="ed-modes" role="radiogroup" aria-label="Who may comment">
         {MODES.map((mode) => (
           <label key={mode.value} className="ed-mode">
@@ -468,7 +468,7 @@ function CommentSettings({ model, set }: { model: PageModel; set: (patch: Partia
           </label>
         ))}
       </div>
-      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided." names={model.site.moderators} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
+      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided, and listing them again does not bring it back." names={model.site.moderators} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
       <NamesField
         label="Invited commenters"
         note={model.site.comments === 'invited' ? 'Only they, your moderators and you can comment.' : 'Their comments show without waiting for approval. They are the ones invited if you choose "Only people you invite".'}

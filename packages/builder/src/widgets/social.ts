@@ -2,7 +2,7 @@
 // draws the widgets and the dialog, reads through `/dash-social-read.js` (loaded with the SDK when a
 // widget comes into view) and signs through `/dash-social-write.js` (loaded when the visitor acts).
 import { SOCIAL_DEPLOYMENTS, type Network } from '@dash-sites/core';
-import { explainWriteError, isCommentText, siteOfHost, threadKey, WIDGET_PATHS, WIDGET_VERSION } from '@dash-sites/core/widgets';
+import { explainWriteError, isCommentText, siteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_VERSION } from '@dash-sites/core/widgets';
 import type { WriteAction } from './flow.js';
 import { keyStorageName, viewerOf, type Viewer } from './session.js';
 import { DIALOG_CSS, WIDGET_CSS } from './style.js';
@@ -242,7 +242,7 @@ function signOut(): string {
   }
   setViewer(undefined);
   const site = pageSite();
-  const label = site ? `"Comments on ${site}.dash"` : 'this site\'s key';
+  const label = site ? `"${walletLabel(site)}"` : 'the key this site kept';
   return `Signed out: the key was deleted from this browser. Your wallet still lists ${label}${until ? ` until ${new Date(until).toLocaleDateString()}` : ''}; you can remove it there.`;
 }
 

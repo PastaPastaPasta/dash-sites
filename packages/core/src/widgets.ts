@@ -17,8 +17,8 @@ export const KEY_LIFETIME_MS = 30 * 86_400_000;
 
 /** What the visitor's wallet lists the key as: the site it was given to, when that fits App Connect's 64 bytes. */
 export function walletLabel(siteLabel: string): string {
-  const label = `Comments on ${siteLabel.toLowerCase()}.dash`;
-  return utf8.encode(label).length <= 64 ? label : 'Comments on a Dash Site';
+  const label = `Comments and votes, kept by ${siteLabel.toLowerCase()}.dash`;
+  return utf8.encode(label).length <= 64 ? label : 'Comments and votes, kept by a Dash Site';
 }
 
 /**

@@ -63,9 +63,9 @@ describe('the key a page asks a visitor\'s wallet for', () => {
     expect(KEY_BUDGET_CREDITS).toBe(1_000_000_000n);
     expect(Number(KEY_BUDGET_CREDITS) / 1e11).toBe(0.01);
     expect(KEY_LIFETIME_MS).toBe(30 * 86_400_000);
-    expect(walletLabel('Alice')).toBe('Comments on alice.dash');
+    expect(walletLabel('Alice')).toBe('Comments and votes, kept by alice.dash');
     const long = 'a'.repeat(63);
-    expect(walletLabel(long)).toBe('Comments on a Dash Site');
+    expect(walletLabel(long)).toBe('Comments and votes, kept by a Dash Site');
     expect(new TextEncoder().encode(walletLabel('a'.repeat(47))).length).toBeLessThanOrEqual(64);
   });
 });
