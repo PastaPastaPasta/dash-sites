@@ -438,7 +438,7 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
     label: 'Dash network, live',
     hint: 'The latest block and epoch, read from Dash Platform as the page opens',
     category: 'dash',
-    css: `.chain{display:block;margin-block:2em}.chain h3{margin:0 0 .2em}.chain .stats{margin-block:1em}.chain .inline{display:flex;flex-wrap:wrap;gap:4px 28px;text-align:left}.inline div{display:flex;gap:8px;align-items:baseline}.inline dd{font-size:1.1rem;order:2}.inline dt{order:1}${STATS}`,
+    css: `.chain{display:block;margin-block:2em}.chain h3{margin:0 0 .2em}${STATS}.chain .stats{grid-template-columns:repeat(2,1fr);margin-block:1em}.chain .stats dd{font-size:clamp(1.5rem,4.2cqi,2.1rem);white-space:nowrap}@container (min-width:36rem){.chain .stats{grid-template-columns:repeat(4,1fr)}}.chain .inline{display:flex;flex-wrap:wrap;gap:4px 28px;text-align:left}.inline div{display:flex;gap:8px;align-items:baseline}.chain .inline dd{font-size:1.1rem;order:2}.inline dt{order:1}`,
     view: ({ title, look }, context) =>
       h(
         'dash-chain',
