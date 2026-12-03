@@ -375,8 +375,8 @@ async function handle(request: WidgetRequest, origin: string): Promise<void> {
     }
     writer.forget();
     renderAccount();
-    const name = label ? `${label}.dash` : `${key.identityId.slice(0, 8)}…`;
-    answer(request, origin, { ok: true, signedIn: { name: label ? name : (names[0] ? `${names[0].label}.dash` : name), identityId: key.identityId } });
+    const spelled = label || names[0]?.label;
+    answer(request, origin, { ok: true, ...(spelled ? { signedIn: { name: `${spelled}.dash`, identityId: key.identityId } } : {}) });
     return finish('Done', 'Written to Dash Platform. The page reads it back now.');
   }
 }

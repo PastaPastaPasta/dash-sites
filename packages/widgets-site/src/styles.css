@@ -12,6 +12,7 @@
   :root { --accent: #6cc2ff; --on: #04121f; --bad: #ff8a80; --good: #7ad59b; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; background: Canvas; color: CanvasText; }
 body { font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-wrap: anywhere; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; max-width: 44rem; margin: 0 auto; padding: 16px; border-bottom: 1px solid var(--line); }
