@@ -345,7 +345,7 @@ describe('a live website', () => {
       'https://alice.example/blog/': { body: latin('<a href="/blog/x.html">caf\u00e9</a><a href="/blog/wide.html">w</a><link rel="stylesheet" href="s.css"><script src="a.js"></script><img src="i.png">'), type: 'text/html; charset=ISO-8859-1' },
       'https://alice.example/blog/x.html': { body: latin('<meta charset="windows-1252"><p>\u00e0 la carte \u0080</p>'), type: 'text/html' },
       'https://alice.example/blog/wide.html': { body: wide('<a href="/blog/found.html">na\u00efve</a>'), type: 'text/html' },
-      'https://alice.example/blog/found.html': html('found'),
+      'https://alice.example/blog/found.html': { body: new Uint8Array([0xef, 0xbb, 0xbf, ...utf8.encode('caf\u00e9 found')]), type: 'text/html; charset=iso-8859-1' },
       'https://alice.example/blog/s.css': { body: latin('@charset "iso-8859-1";p::after{content:"\u00e9"}'), type: 'text/css' },
       'https://alice.example/blog/a.js': { body: latin('x="\u00e9"'), type: 'text/javascript; charset=latin1' },
       'https://alice.example/blog/i.png': { body: new Uint8Array([0xff, 0xfe, 0xe9, 0x00]), type: 'image/png' },
@@ -355,7 +355,7 @@ describe('a live website', () => {
     expect(read(stored('index.html'))).toContain('<a href="/x.html">caf\u00e9</a><a href="/wide.html">w</a>');
     expect(read(stored('x.html'))).toBe('<meta charset="windows-1252"><p>\u00e0 la carte \u20ac</p>');
     expect(read(stored('wide.html'))).toBe('<a href="/found.html">na\u00efve</a>');
-    expect(read(stored('found.html'))).toBe('found');
+    expect(read(stored('found.html'))).toBe('caf\u00e9 found');
     expect(read(stored('s.css'))).toBe('@charset "iso-8859-1";p::after{content:"\u00e9"}');
     expect(read(stored('a.js'))).toBe('x="\u00e9"');
     expect([...stored('i.png')]).toEqual([0xff, 0xfe, 0xe9, 0x00]);
