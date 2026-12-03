@@ -43,12 +43,13 @@ change. It also lists every format version that has been written.
 | Chunk | `v` in the `chunk` document | 1 | The bytes are `d0` then `d1` then `d2`; `hash` is their SHA-256 | `FORMATS.chunk` |
 | Content URI | `dash-manifest:vN:` | 1 | A gzip-compressed manifest split over the listed chunks of the same site record. (`ipfs://<cid>` is a pointer form with no version.) | `FORMATS.contentUri` |
 | Manifest | `v` in the manifest | 1, 2, 3 | 1: files stored in chunks, plain or gzip. 2: adds `enc: "br"` (brotli) and `ext` (a file of a published npm package that the site does not store), from #25. 3: adds `src` (a file kept at places outside Platform, as `https://` and `ipfs://` URIs), from #16, and is [open](#manifest-version-3-is-open) | `FORMATS.manifest` |
-| Page model | `v` in `/dash-site.json` | 1, 2 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §10) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
+| Page model | `v` in `/dash-site.json` | 1, 2 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 30 kinds of block, the last three (`comments`, `poll`, `signin`) added before version 2 first shipped ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §10, [below](#page-model-version-2-and-the-widget-blocks)) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
 | Comment | `v` in the `comment` document of `dash-sites-social` ([SOCIAL.md](SOCIAL.md)) | 1 | A comment on a site record's thread under the author's DPNS name, plain text, with an optional `replyTo` | `SOCIAL_FORMATS.comment` in `packages/core/src/social.ts` |
 | Hide | `v` in the `hide` document | 1 | The site's owner hides one comment (`comment`) or every comment of an author (`author`) | `SOCIAL_FORMATS.hide` |
 | Poll | `v` in the `poll` document | 1 | A question with 2 to 8 options on a site, under a slug, with an optional `closesAt` | `SOCIAL_FORMATS.poll` |
 | Vote | `v` in the `vote` document | 1 | One identity's choice in a poll, by option index, under its DPNS name | `SOCIAL_FORMATS.vote` |
-| Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1, on `<dash-chain>` only | 1: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net` | the script a site was published with; it leaves a tag with another `v` as published |
+| Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1 | `<dash-chain>`: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net`. `<dash-comments>`, `<dash-poll>`, `<dash-login>`: the network in `net`, and `order`, `size`, `thread`, `slug`, `name`, `writer` as in [SOCIAL.md](SOCIAL.md) §9; their content is the loading state, which the script replaces | the script a site was published with; it leaves a tag with another `v` as published |
+| Widget messages | `v` in each message between a page and the write site ([SOCIAL.md](SOCIAL.md) §9.3) | 1 | `dash-widgets:ready`, `dash-widgets:request` with one of seven actions, `dash-widgets:result` | `WIDGET_VERSION` in `packages/core/src/widgets.ts`; the write site answers every version it ever shipped |
 
 Taken and not yet written: none.
 
@@ -238,6 +239,25 @@ show "needs a newer version" until the next deploy. `shell.json` lists the
 build's files and the format versions it reads (`formats`). Compare that with
 the live `https://dash.site/shell.json` before a rollback.
 
+## Page model version 2 and the widget blocks
+
+The `comments`, `poll` and `signin` blocks were added to page model version
+2, not as version 3. Version 2 was defined in PR #59, which had not merged
+or been deployed to a builder anyone uses when they were added, so no
+builder that reads version 2 without them ever shipped: rule 6 applies to a
+format once written by a released writer, and rule 2 lets the PR that takes
+a number keep shaping it until then. What was done to keep the fixture
+rules: `page-model-v2.json` was not edited or regenerated; a second fixture,
+`page-model-v2-dash.json`, was generated once by the serializer and is
+checked byte for byte; the registry row says what version 2 holds. Once
+version 2 reaches a released builder, a new block type is a new version.
+
+A builder for a network without the social contract (mainnet today) still
+reads, opens and republishes a model with these blocks: it does not offer
+them, draws a quiet note in their place in the editor, and leaves them out
+of the published pages, so they come back as they were when that network
+has the contract.
+
 ## What the builder saves
 
 The builder stores what it needs to open a page again in the site
@@ -273,8 +293,11 @@ format version, with the chunk bytes as they were written:
   from Platform. `packages/core/test/social.test.ts` decodes each.
 
 - `page-model-v1.json` and `page-model-v2.json` are page models as each
-  version of the builder wrote them. The second uses every kind of block,
-  three pages and two posts.
+  version of the builder wrote them. The second uses every kind of block the
+  builder had when it was written, three pages and two posts.
+- `page-model-v2-dash.json` is a version 2 model with the three widget
+  blocks (comments, two polls, sign-in) on a page and a post. Together the
+  two version 2 fixtures use every kind of block.
 
 The fixture tests:
 

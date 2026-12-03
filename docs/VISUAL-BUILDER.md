@@ -1,14 +1,16 @@
 # Visual site builder and Dash widgets
 
 Status, 2026-12-02: the builder makes whole sites ([§10](#10-what-the-builder-makes-now)):
-templates, several pages, a blog that pages itself, 27 blocks, pictures and
+templates, several pages, a blog that pages itself, 30 blocks, pictures and
 video at an address, embeds, and fetching a site from an address. Two Dash
 blocks need no contract and are live: a payment request, and network numbers
 read from Platform nodes. Milestone 1 (the block editor, §5.1) and files kept
 outside Platform ([BULK-STORAGE.md](BULK-STORAGE.md)) were built before.
-Comments, polls and signing in (§5.2, §5.3, §5.5, milestones 2 to 4) need the
-social contract and are not in the builder yet. The open calls are listed in
-[§8](#8-decisions-wanted).
+Comments, polls and signing in (§5.2 to §5.5, milestones 2 and 3) are built
+and run end to end **on testnet**: three blocks, the script that shows them,
+and the write site `widgets-test-2612.dash` ([SOCIAL.md](SOCIAL.md) §9).
+Mainnet (milestone 4) waits for the decisions in SOCIAL.md §8. The open calls
+are listed in [§8](#8-decisions-wanted).
 
 Decided in review (Pasta, 2026-11-25): the shell that loads sites stays
 simple and unchanging, so that others can run it. It serves no widget code.
@@ -372,10 +374,11 @@ stay on system stacks until it is made.
 | Its page model, for later editing | owner, once | under 0.0002 DASH |
 | A 60 KB photo | owner, once | 0.020 DASH |
 | A 200 KB photo | owner, once | 0.064 DASH |
-| Widgets on a site | owner, once per site | the script that shows them, to be measured; at 10 KB stored, 0.003 DASH |
-| A comment or a vote | the commenter or voter | to be measured; a 100-byte document costs 0.000265 DASH today, and these carry more indexes. Deleting refunds most of the storage part |
-| Registering the social contract | Pasta, once per network | to be measured on testnet; PR #14's two-type contract cost 0.18 DASH there, and this one has four types |
-| Publishing the write site | Pasta, per release | to be measured; at 50 KB stored, 0.015 DASH, with the previous release's storage mostly refunded |
+| Widgets on a site | owner, once per site | measured on testnet: the Community template with a comments block publishes for about 0.012 DASH, of which about 0.008 is the three widget scripts (68 KB, 25 KB compressed); the SDK is named by hash and stores nothing. Republishing it costs about 0.0065 |
+| A comment or a vote | the commenter or voter | measured through the widgets: a comment 0.00060 to 0.00077 DASH, a reply 0.00059, a vote 0.00050; deleting a comment refunds 0.00029 ([SOCIAL.md](SOCIAL.md) §4) |
+| Registering the social contract | Pasta, once per network | 0.264128 DASH on testnet |
+| Publishing the write site | Pasta, per release | on testnet: its name 0.00043 DASH, the first release (44.5 KB stored) 0.01532, later releases 0.0016 to 0.0049 |
+| Opening a poll | owner, once per poll | about 0.00024 DASH, at publish |
 | The SDK | nobody | named by hash, fetched from npm mirrors |
 | The editor | nobody | static files of the builder, not on Platform |
 
@@ -432,6 +435,33 @@ makes no request to another host. Three things fall short of the row above:
 Added since the row was written: the Auto look, and the panel that moves
 large files off Platform.
 
+**M2 and M3 as built** (testnet, 2026-12-03). The Comments, Poll and Sign
+in with Dash blocks, the script that shows them, and the write site
+`widgets-test-2612.dash`, as [SOCIAL.md](SOCIAL.md) §9 describes them.
+`e2e/social-widgets.mjs` runs the whole of it on testnet through a local copy
+of the shell: the builder makes a site from the Community template with a
+Comments block, the owner signs in with the scripted wallet, which grants two
+keys in one approval, and publishing opens the poll. A second identity signs
+in on the site, comments, replies, deletes the reply and votes; a second vote
+is refused; the owner hides the comment and a fresh visitor no longer sees
+it. The demo stays published as `social-demo-2612.dash`. What falls short of
+the rows above:
+
+- No real wallet was used: the scripted wallet (`e2e/wallet-responder.mjs`)
+  answered every sign-in. DashPay's handling of a two-key request, and of the
+  label "Dash Sites comments", is untested.
+- Platform's own refusals (a name the author does not own, a second vote, a
+  vote after closing) were proved by the rehearsal of the contract (SOCIAL.md
+  §5). Through the widgets, the write site refuses a second vote and a closed
+  poll before paying, so Platform is not asked.
+- The shell has no widget code in it, and `packages/shell` was not changed.
+- Testnet was slow at times: in two of the last five full runs a read from
+  a page stalled for minutes (a first visit that took 246 s, and a write tab
+  that did not see the wallet's answer within four minutes), while the same
+  steps took 3 to 5 s in the others. The cause was not found: the seed nodes
+  and the quorum service answered within half a second when checked. A page
+  now reads a write back for a minute and then says to reload.
+
 M1 is deliberately the part with no permanent consequences: no contract, no
 visitor keys, no new name, no change to the shell. It answers whether people can build a site
 they like without writing code.
@@ -449,7 +479,9 @@ they like without writing code.
 5. **The widget name, and the identity that owns it.** A name of fewer than
    20 characters with no digit from 2 to 9, such as `widgets`, goes to a
    masternode vote; a longer one, or one with such a digit, registers at
-   once.
+   once. Testnet uses `widgets-test-2612.dash`, owned by the identity that
+   owns the testnet contracts (`WIDGET_SITES` in
+   `packages/core/src/widgets.ts`); mainnet has none yet.
 6. **May builder-made sites load fonts from npm mirrors** as well?
    Recommended: not yet.
 7. **Move the editor into a sandboxed frame before the builder with the
@@ -500,11 +532,12 @@ The site's menu, its footer, a post's heading and the links between posts are
 drawn on every page that has them. There is still no script, except on a page
 with a live Dash block.
 
-**Blocks** (27): profile, hero, heading, text, links (list, buttons or a
+**Blocks** (30): profile, hero, heading, text, links (list, buttons or a
 row), image, gallery, picture and text, cards, numbers, quote, questions,
 price list, timeline, button, video, embed, blog posts, page menu, previous
-and next, note, code, divider, space, small print, Pay with Dash, and Dash
-network numbers.
+and next, note, code, divider, space, small print, Pay with Dash, Dash
+network numbers, and, on a network with the social contract (testnet today),
+Comments, Poll and Sign in with Dash.
 
 - **A picture** is one the site stores (resized to WebP, priced as before) or
   one at an `https://` or `ipfs://` address, which costs nothing to store and
@@ -533,6 +566,34 @@ network numbers.
   for a widget that needs no contract: it holds no key and writes nothing.
   These numbers are not proved. The script carries the node list of the day
   the site was published; publishing again refreshes it.
+- **Comments** shows a page's thread, newest or oldest first, a few at a time
+  with "Show more", replies under the comment they answer, the count and
+  relative dates, and a box to write in. Options: heading, order, how many at
+  a time, and a thread name shared by several pages (advanced). Visitors
+  write in the page and confirm in the write site's tab, under their Dash
+  name; they can delete their own comments. The site's owner, signed in on
+  the page, sees hidden comments marked and can hide a comment, mute an
+  author, and show either again.
+- **Poll** asks a question with 2 to 8 options and an optional last day to
+  vote, and shows the proved tally with bars, how long it stays open, and the
+  visitor's own vote. A poll on Platform never changes, so its slug comes
+  from its question, options and closing time: editing any of them makes a
+  new poll, which the editor says beside the fields. Publishing opens the
+  polls the site does not have yet; the meter counts about 0.00025 DASH for
+  each. That needs a key for `dash-sites-social`, so when the site has a poll
+  the wallet sign-in asks for both keys in one approval. A sign-in that
+  cannot write polls (a wallet that granted only the publishing key) gets the
+  site published and a sentence saying how to open the poll.
+- **Sign in with Dash** is a button; once signed in it shows the name and
+  "Sign out", shared by every widget on the page, and the page's own script
+  hears `dash:signin` and `dash:signout`.
+- These three read with proofs from inside the page, with the SDK the site
+  names by hash, and send every write to the write site in a tab of its own
+  ([SOCIAL.md](SOCIAL.md) §9 has the files, sizes, protocol and threat
+  model). In the editor and the preview they show invented comments and
+  votes. A builder for a network without the contract (mainnet today) does
+  not offer them; a model that holds them still opens, shows a note in their
+  place and publishes without them.
 
 **Looks.** Nine: Auto, Dash and Ink follow the visitor's light or dark
 setting; Paper, Night, Forest, Signal, Terminal and Blossom stay as picked. A
@@ -540,7 +601,9 @@ test holds every look to 7:1 for text, and 4.5:1 for soft text, links and
 text on buttons. A site may set its own accent colour and one of five type
 stacks. Fonts are still system stacks.
 
-**Templates.** Twelve, each a complete site with real sentences in it:
+**Templates.** Twelve, each a complete site with real sentences in it (on
+testnet the Journal's posts carry Comments, and the Community home page a
+Sign-in button and a Poll):
 Profile, Journal (a blog), Launch, Portfolio, Small shop, Community,
 Handbook, Event, Cafe, Channel, Resume and Coming soon. The gallery draws
 each from its model, and a template can be opened full size, with its pages
@@ -562,6 +625,6 @@ plain words). Fetching again and publishing replaces the site: only what
 changed is paid for. There is no proxy: the browser fetches, so a host that
 refuses other pages cannot be copied from here.
 
-What is not built: comments, polls and signing in with Dash (§5.2, §5.3,
-§5.5), a sandboxed frame for the editor (§5.1), web fonts, and a feed for
-blogs.
+What is not built: comments, polls and signing in on mainnet (milestone 4),
+posting inside the page without a tab (§5.2), a sandboxed frame for the
+editor (§5.1), web fonts, and a feed for blogs.

@@ -3,7 +3,10 @@
 Status, 2026-12-02: registered and rehearsed on **testnet only**. Testnet
 contract: `DR13HPdR18mUjgy4JsMsCuYEZXkvrtcoNd5PVUhzp8Bo`, owned by
 `AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm`, the owner of the testnet
-`dash-sites` contract. Registering it cost 0.264128 tDASH. Nothing is on
+`dash-sites` contract. Registering it cost 0.264128 tDASH. The widgets on
+top of it are built and run end to end on testnet ([§9](#9-the-widgets)):
+the Comments, Poll and Sign-in blocks of the builder, the script that shows
+them in a page, and the write site `widgets-test-2612.dash`. Nothing is on
 mainnet; [§8](#8-before-a-mainnet-registration) lists what has to be decided
 first.
 
@@ -21,8 +24,7 @@ It has three parts:
 - the rehearsal, `scripts/social-rehearsal.mjs`, which writes every rule on
   testnet, accepted and refused, and prints what each write cost.
 
-The widget UI, the script that shows comments in a page and the write site are
-not built yet.
+The widgets that use it are described in [§9](#9-the-widgets).
 
 ## 1. The contract
 
@@ -272,6 +274,20 @@ Deleting refunds most of what the storage cost.
 | The first vote in a poll (it creates the poll's tally entries) | the voter | 0.000503 to 0.000509 |
 | A later vote in the same poll | the voter | 0.000393 |
 
+Through the widgets (`e2e/social-widgets.mjs`, testnet, 2026-12-03), read
+from the identity's balance before and after each step:
+
+| What | Who pays | DASH |
+| --- | --- | --- |
+| Signing in with a wallet: the key it adds and its answer document (here the scripted wallet's; the site writes nothing) | the visitor | 0.00047 |
+| A comment | the visitor | 0.00060; 0.00077 for the first in a thread |
+| A reply | the visitor | 0.00059 |
+| Deleting one's reply | refunded | -0.00029 |
+| A vote, the first in its poll | the visitor | 0.00050 |
+| Hiding a comment | the site's owner | 0.00031 |
+| Publishing the demo site from the builder, poll opened, first time | the owner | 0.01215 |
+| Publishing it again with a new poll | the owner | 0.0065 to 0.0067 |
+
 The sketch in VISUAL-BUILDER §5.6 guessed 0.000265 DASH for a 100-byte
 document; a comment costs about two and a half times that, for its three
 indexes and its name check. Votes and polls are never deleted, so nothing is
@@ -375,7 +391,8 @@ Registration is permanent on mainnet, and these have to be decided first:
    for mainnet to reach 15.
 2. **The thread key.** How a page path becomes a `thread` (case, trailing
    slash, query strings, paths over 63 characters or not ASCII) is fixed by
-   the first comments written and has to be the widget's rule forever.
+   the first comments written and has to be the widget's rule forever. The
+   rule proposed, and used on testnet, is in [§9.2](#92-the-thread-key).
 3. **Limits.** 2,000 characters and 5,120 bytes per comment, 300 characters
    per question, 100 per option, 2 to 8 options. They can be raised later
    (the byte cap only up to Platform's 5,120) but never lowered.
@@ -398,3 +415,159 @@ Registration is permanent on mainnet, and these have to be decided first:
 To register, once decided: `node scripts/social-rehearsal.mjs register`
 works on testnet only; a mainnet registration is a deliberate change to that
 script, then the printed id goes into `SOCIAL_DEPLOYMENTS.mainnet`.
+
+## 9. The widgets
+
+Built on testnet (2026-12-02), on the architecture of VISUAL-BUILDER §5.2 to
+§5.5. Three blocks in the builder's Dash group, each a tag with `v="1"`:
+
+```html
+<dash-comments v="1" net="testnet" order="newest" size="10">…</dash-comments>
+<dash-poll v="1" net="testnet" slug="p-3f0a9c1e2b4d">…</dash-poll>
+<dash-login v="1" net="testnet">…</dash-login>
+<script src="/dash-widgets.js" defer></script>
+```
+
+The builder publishes each tag with its loading state already drawn (the
+same view code the script uses), so nothing moves when the content arrives.
+Optional attributes: `thread` (a thread key of the page's own choosing),
+`name` (show the threads of another name's site record) and `writer` (the
+name of another copy of the write site).
+
+### 9.1 What a page loads
+
+| File | Kept | When it loads |
+| --- | --- | --- |
+| `/dash-widgets.js` | in the site, 5.9 KB (5.5 KB before; the 0.3 KB added only looks for the new tags) | every page with a Dash block |
+| `/dash-social.js`: draws the widgets, holds the sign-in state, talks to the write site | in the site, 32.8 KB, 12 KB gzip | a page with one of the three tags |
+| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver) | in the site, 29.6 KB | when a comments or poll widget comes within 300 px of view |
+| `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size, SHA-256 and SHA-384 (`ext`), stored nowhere | with the reader |
+
+A page with only the Dash network numbers loads `/dash-widgets.js` and
+nothing else; a site with no social block stores none of the other files.
+
+**The SDK form.** The single file was chosen over the split form (the
+WebAssembly file and its JavaScript glue):
+
+| | Single file | Split |
+| --- | --- | --- |
+| Over the wire from jsDelivr (brotli) | 10.80 MB | 8.90 + 0.13 = 9.03 MB |
+| From unpkg (gzip) | 10.91 MB | 10.90 + 0.15 = 11.05 MB |
+| Counted against the 50 MB a site may hold (`ext` files count) | 15.0 MB | 33.2 MB |
+| Code of ours to store, to wire `@dashevo/evo-sdk` to the split files | none | the SDK's wrapper, bundled into the site |
+
+The split form saves 1.8 MB from jsDelivr and nothing from unpkg, and would
+leave a site with widgets only 16.8 MB for its own files. The file is named
+with `ext`, the npm mechanism of manifest version 2, not with `src` places
+(version 3): `ext` is the one way a site takes a file from npm
+(BULK-STORAGE.md), it is the lower version (VERSIONING rule 4), and the
+testnet server behind `id.dashhq.org` serves `ext` files to clients without
+service workers but not `src` ones. The shell keeps the checked file for each
+site, so a returning visitor does not fetch it again; a visitor of several
+sites fetches it once per site.
+
+### 9.2 The thread key
+
+Proposed as the permanent rule, and used on testnet (`threadKey` in
+`@dash-sites/core/widgets`, unit-tested):
+
+1. The `thread` attribute, if the page's author set one and it is not empty.
+2. Otherwise the page's path as the browser has it (`location.pathname`,
+   percent-encoded), with no query and no fragment; a trailing `index.html`
+   removed; and a trailing `/` added unless the last segment has a file
+   extension (`.` then 1 to 8 letters or digits). `/blog/post`,
+   `/blog/post/` and `/blog/post/index.html` are one thread; `/notes.html`
+   is its own.
+3. If the result is 1 to 63 printable ASCII characters it is the key as it
+   is. Otherwise the key is `~` followed by the first 40 hex digits of the
+   SHA-256 of its UTF-8 bytes.
+
+Case is kept. The site's name is not part of the key: a thread belongs to a
+site record already.
+
+### 9.3 Signing in and writing
+
+Writing happens in the write site, a Dash Site of its own
+(`packages/widgets-site`), published on testnet as `widgets-test-2612.dash`
+by the identity that owns the `dash-sites` contracts. A widget opens it at
+`<widget name>.<the domain the page is on>` with `window.open`, from the
+click itself:
+
+1. The tab sends `{ type: "dash-widgets:ready", v: 1 }` to its opener until
+   it gets a request. The page answers only a ready message whose source is
+   the tab it opened and whose origin is the write site's exact origin, and
+   sends the request to that origin only:
+   `{ type: "dash-widgets:request", v: 1, nonce, action }`. The actions are
+   `signin`, `comment`, `delete`, `vote`, `hide`, `mute` and `unhide`
+   (`readRequest`); anything else, an extra key, a wrong length or shape, is
+   dropped.
+2. The tab takes the first valid request from `window.opener` and no other,
+   and takes the page's origin from the browser (`event.origin`), never from
+   the request.
+3. With no key kept, it signs in with the wallet: one AUTHENTICATION key of
+   level HIGH bound to `dash-sites-social`, proposed limit 0.05 DASH and 90
+   days, labelled "Dash Sites comments". After the wallet answers it shows
+   "Your wallet answered as alice.dash" and continues only on a click. The
+   key is kept in the write site's own `localStorage`, for every site, until
+   it expires or "Sign out" deletes it. There is no way to paste a key.
+4. It reads, with proofs, the site record of the name the request names (the
+   owner's record, as every page does), and whatever the action touches: the
+   comment replied to, deleted or hidden, the hide undone, the poll and
+   whether this identity has voted. It refuses before paying when the write
+   could not succeed (`refusal` in `packages/widgets-site/src/flow.ts`): not
+   the owner, not the author, already voted, poll closed, no name.
+5. It shows what will be written, on which site and thread, under which name
+   (a choice when the identity has several), what it costs roughly and the
+   identity's credit, and enables the confirm button only after it has been
+   in view for 1.2 s. It writes, sends
+   `{ type: "dash-widgets:result", v: 1, nonce, ok, signedIn?, error? }` to
+   the opener's origin, and closes. A refusal from Platform is said in plain
+   words, with the code after it (`explainWriteError`).
+6. The page reads again until Platform shows the change.
+
+Signing in on a page (`<dash-login>`) is the same exchange with nothing
+written: the tab asks before it tells the page the visitor's name. The page
+keeps the name in its own storage and dispatches `dash:signin` (with
+`{ name, identityId }`) or `dash:signout` on `document`. "Sign out" on a
+page forgets the name on that site only; "Sign out" in the write site
+deletes the key from the browser, for every site. **That name is what
+the visitor's own write site said in this browser. It is not a proof to
+anyone else**, and a site's script must not treat it as one.
+
+### 9.4 Threat model
+
+Assets: the visitor's key (it can comment, vote and hide as them, up to its
+limit, until it expires); the site owner's poll and hide keys in the builder;
+the integrity of what is shown.
+
+- **A hostile page opens the write site.** It can choose the request, never
+  where it came from: the tab shows the page's real origin and the proved
+  site record of the name it writes to. It cannot change the request after it
+  is shown (only the first is taken; a new address reloads the tab and starts
+  again), cannot click for the visitor (the confirm waits until the tab has
+  been in view for 1.2 s; a frame gets nothing, see below), and gets an
+  answer only through `postMessage` to its exact origin. It learns the
+  visitor's name only after the visitor confirms "Tell the page".
+- **A hostile page reads the key.** It cannot: the key is in the write site's
+  origin. Each name is its own origin under the shell, and the write site
+  loads only its own files, which the shell checks against the record of its
+  name.
+- **Framing.** A site served by the shell cannot send `frame-ancestors`, so
+  the write site refuses to work when `window.top !== window`.
+- **Content from Platform attacks the page or the tab.** Comment text, names,
+  questions and options are only ever text nodes, each in an isolated run
+  (`dir="auto"`, `unicode-bidi: isolate`); request fields are checked against
+  the contract's limits before they are shown.
+- **Strict policy.** The write site's page carries
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src https:; base-uri 'none'; form-action 'none'`
+  (the SDK starts a worker from a `blob:` URL; Platform nodes are bare https
+  addresses).
+- **Residual risks.** Whoever controls the write site's name controls what
+  every site's visitors sign (VISUAL-BUILDER §6); a site may point its
+  widgets at another copy with `writer`. A page can imitate the write site's
+  look in its own tab; the address bar and the wallet's approval sheet are
+  the visitor's check, as for the builder's sign-in. The page's reads trust
+  the quorum keys of Dash's quorum service, as `p2p.dash` does, while the
+  shell's worker proves the chain itself. A page's widgets show what that
+  site's own script draws: a site can always lie about its own comments, but
+  not write under anyone's name.
