@@ -155,13 +155,30 @@ export function inkOn(hex: string): string {
   return (light + 0.05) / 0.05 > 1.05 / (light + 0.05) ? '#000000' : '#ffffff';
 }
 
-/** `hex` brought 45% of the way to white, for an accent that has to show on a dark background. */
-function lightened(hex: string): string {
+/** `hex` brought `share` of the way to `toward`. */
+function mixed(hex: string, toward: string, share: number): string {
   const channel = (at: number): string =>
-    Math.round(parseInt(hex.slice(at, at + 2), 16) * 0.55 + 255 * 0.45)
+    Math.round(parseInt(hex.slice(at, at + 2), 16) * (1 - share) + parseInt(toward.slice(at, at + 2), 16) * share)
       .toString(16)
       .padStart(2, '0');
   return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
+/** `hex` brought 45% of the way to white, for an accent that has to show on a dark background. */
+const lightened = (hex: string): string => mixed(hex, '#ffffff', 0.45);
+
+function contrast(a: string, b: string): number {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y) as [number, number];
+  return (high + 0.05) / (low + 0.05);
+}
+
+/** `accent` as text on `bg`: itself where it reads at 4.5:1, or else brought toward `fg` until it does. */
+function readable(accent: string, bg: string, fg: string): string {
+  for (let step = 0; step < 20; step++) {
+    const shade = mixed(accent, fg, step / 20);
+    if (contrast(shade, bg) >= 4.5) return shade;
+  }
+  return fg;
 }
 
 export interface StyleOptions {
@@ -181,7 +198,12 @@ export function themeCss(theme: Theme, options: StyleOptions = {}): string {
     const dark = lightened(options.accent);
     colors.accent = look.both ? [options.accent, dark] : options.accent;
     colors.on = look.both ? [inkOn(options.accent), inkOn(dark)] : inkOn(options.accent);
+    const side = (value: string | [string, string], at: 0 | 1): string => (typeof value === 'string' ? value : value[at]);
+    const light = readable(options.accent, side(look.colors.bg, 0), side(look.colors.fg, 0));
+    const night = readable(dark, side(look.colors.bg, 1), side(look.colors.fg, 1));
+    if (light !== options.accent || (look.both && night !== dark)) colors.link = look.both ? [light, night] : light;
   }
+  colors.link ??= 'var(--accent)';
   const fonts = options.font && options.font !== 'theme' ? FONTS[options.font] : look;
   const vars = Object.entries(colors)
     .map(([name, value]) => `--${name}:${typeof value === 'string' ? value : `light-dark(${value[0]},${value[1]})`}`)

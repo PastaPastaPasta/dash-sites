@@ -546,6 +546,9 @@ describe('published site', () => {
     expect(html).toContain('.pv:target,.pv:has(:target){display:block}body:not(:has(.pv:target,.pv :target)) #p-about{display:block}');
     expect(html).toContain('src="data:image/webp;base64,AAAA"');
     expect(renderPreview(emptyPageModel(), 'a.dash', () => undefined)).toBe('');
+    const homeless = renderPreview({ ...emptyPageModel(), posts: [newPost('first', 'First', [newBlock('divider')])] }, 'a.dash', () => undefined);
+    expect(homeless).toContain('body:not(:has(.pv:target,.pv :target)) #p-blog-first{display:block}');
+    expect(homeless).toContain('<section class="pv" id="p-blog-first">');
     const alike = renderPreview(tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [newBlock('menu')]), newPage('/a-b', 'Dash', [newBlock('divider')]), newPage('/a/b', 'Slash', [newBlock('divider')])] }), 'a.dash', () => undefined);
     expect(alike.match(/ id="p-a-b(-2)?"/g)).toEqual([' id="p-a-b"', ' id="p-a-b-2"']);
     expect(alike).toContain('href="about:srcdoc#p-a-b">Dash</a><a target="_self" href="about:srcdoc#p-a-b-2">Slash</a>');
@@ -645,8 +648,20 @@ describe('looks', () => {
       expect(contrast(onLight ?? '', light ?? ''), `${accent} in light`).toBeGreaterThanOrEqual(4.5);
       expect(contrast(onDark ?? '', dark ?? ''), `${accent} in dark`).toBeGreaterThanOrEqual(4.5);
     }
+    expect(themeCss('auto')).toContain('--link:var(--accent)');
+    expect(themeCss('auto', { accent: '#7c3aed' })).toContain('--link:var(--accent)');
+    for (const accent of ['#f6f7f9', '#0d1420', '#ffe45c', '#888888', '#ff0000']) {
+      const css = themeCss('auto', { accent });
+      const [, light, dark] = /--link:light-dark\((#\w+),(#\w+)\)/.exec(css) ?? /--accent:light-dark\((#\w+),(#\w+)\)/.exec(css) ?? [];
+      expect(contrast(light ?? '', '#f6f7f9'), `${accent} as a link in light`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(dark ?? '', '#0d1420'), `${accent} as a link in dark`).toBeGreaterThanOrEqual(4.5);
+      expect(css).toContain(`--accent:light-dark(${accent},`);
+    }
+    expect(themeCss('auto', { accent: '#f6f7f9' })).toMatch(/--link:light-dark\(#[0-9a-f]{6},#[0-9a-f]{6}\)/);
+    expect(themeCss('paper', { accent: '#ffe45c' })).toMatch(/--accent:#ffe45c;--on:#000000;.*--link:#[0-9a-f]{6}/);
     const html = renderHomePage(tidyPageModel({ ...reference, site: { accent: '#7c3aed', font: 'mono' } }), 'alice.dash');
     expect(html).toContain('--accent:#7c3aed');
+    expect(html).toContain('a{color:var(--link)}');
     expect(html).toContain('body{font-family:ui-monospace');
   });
 });
