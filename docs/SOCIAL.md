@@ -439,7 +439,7 @@ name of another copy of the write site).
 | File | Kept | When it loads |
 | --- | --- | --- |
 | `/dash-widgets.js` | in the site, 5.9 KB (5.5 KB before; the 0.3 KB added only looks for the new tags) | every page with a Dash block |
-| `/dash-social.js`: draws the widgets, holds the sign-in state, talks to the write site | in the site, 32.8 KB, 12 KB gzip | a page with one of the three tags |
+| `/dash-social.js`: draws the widgets, holds the sign-in state, talks to the write site | in the site, 33.0 KB, 12 KB gzip | a page with one of the three tags |
 | `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver) | in the site, 29.6 KB | when a comments or poll widget comes within 300 px of view |
 | `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size, SHA-256 and SHA-384 (`ext`), stored nowhere | with the reader |
 
