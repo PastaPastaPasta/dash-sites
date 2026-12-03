@@ -235,7 +235,7 @@ try {
   await openDesign(make);
   await make.locator('.ed-mode', { hasText: 'Anyone, once approved' }).click();
   await make.getByLabel('Add to moderators').fill(`${moderatorName}.dash`);
-  await make.locator('.ed-names', { hasText: 'Moderators' }).locator('.ed-addname').click();
+  await make.locator('.ed-names').filter({ has: make.locator('.ed-sub', { hasText: /^Moderators$/ }) }).locator('.ed-addname').click();
   await make.locator('.ed-chips li', { hasText: `${moderatorName}.dash` }).waitFor();
   check(true, `the Design panel sets "Anyone, once approved" and lists ${moderatorName}.dash as a moderator`);
   await shoot(make, 'builder-comment-settings');
@@ -262,7 +262,9 @@ try {
     await make.waitForSelector('#result:not([hidden]), #publish-error:not(:empty)', { timeout: 600000 });
   });
   const published = await make.textContent('#publish-status');
-  check(!(await make.textContent('#publish-error')) && /Opened its poll/.test(published) && /Wrote who may comment/.test(published), `published: ${published}`);
+  const failed = await make.textContent('#publish-error');
+  check(!failed && /Opened its poll/.test(published) && /Wrote who may comment|already as set/.test(published), `published: ${published}${failed ? ` (error: ${failed})` : ''}`);
+  if (failed) throw new Error(`publishing failed: ${failed}`);
 
   step('a visitor signs in on the page and comments: the comment waits for approval');
   const visitorContext = await context(visitor);
@@ -331,7 +333,7 @@ try {
   await openSite(stale);
   await loaded(stale, 'dash-poll .dw-opt[data-act=vote]');
   await cost('vote', visitor, () => confirmWrite(page, 'dash-poll .dw-opt[data-id="1"]', { shotsAs: 'vote' }));
-  await shownOn(page, 'the vote', () => document.querySelector('dash-poll .dw-mine') !== null);
+  await shownOn(page, 'the vote', () => document.querySelector('dash-poll .dw-mine') !== null && /^1 vote/.test(document.querySelector('dash-poll .dw-meta')?.textContent ?? ''));
   check((await page.textContent('dash-poll .dw-meta')).startsWith('1 vote'), `the tally shows the vote, marked as the visitor's: ${await page.textContent('dash-poll .dw-mine')}`);
   const again = await confirmWrite(stale, 'dash-poll .dw-opt[data-id="0"]', { shotsAs: 'vote-refused', expectRefusal: true });
   check(/already voted/.test(again.refused) && again.confirmable === 0, `a second vote, from a tab opened before the first, is refused before anything is paid: "${again.refused}"`);
@@ -348,6 +350,7 @@ try {
   step('another browser opens the site for editing and reads who may comment back; the owner invites only some');
   const fresh = await (await context(undefined)).newPage();
   await fresh.goto(builderUrl);
+  await fresh.click('#reopen summary');
   await fresh.fill('#reopen-name', `${label}.dash`);
   await fresh.locator('#reopen-form button').click();
   await fresh.waitForFunction(() => /^Opened the site published at|cannot|not/.test(document.querySelector('#reopen-status')?.textContent ?? ''), undefined, { timeout: 240000 });
@@ -356,7 +359,7 @@ try {
   await fresh.waitForSelector('.ed .dsp', { timeout: 60000 });
   await openDesign(fresh);
   const checked = await fresh.locator('.ed-mode:has(input:checked)').innerText();
-  const listed = await fresh.locator('.ed-names', { hasText: 'Moderators' }).locator('.ed-chips').innerText();
+  const listed = await fresh.locator('.ed-names').filter({ has: fresh.locator('.ed-sub', { hasText: /^Moderators$/ }) }).locator('.ed-chips').innerText();
   check(/once approved/.test(checked) && listed.includes(`${moderatorName}.dash`), `the reopened site has "${checked.split('\n')[0]}" and moderators ${listed.replace(/\s+/g, ' ')}`);
   await shoot(fresh, 'builder-reopened-settings');
 

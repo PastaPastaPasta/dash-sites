@@ -34,6 +34,7 @@ const { values, positionals } = parseArgs({
     site: { type: 'string', default: 'dem02026' },
     'second-site': { type: 'string', default: 'p2p' },
     'close-wait': { type: 'string', default: '240' },
+    part: { type: 'string', default: 'all' },
   },
 });
 
@@ -272,6 +273,41 @@ async function run() {
     return { moderation, comments, decisions };
   }
 
+  function finish() {
+    for (const writer of [owner, other, stranger]) writer.forget();
+    for (const { privateKey } of Object.values(rawKeys)) privateKey.free();
+    console.log('\n| # | Write | Expected | Platform | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
+    rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
+    const failed = rows.filter((row) => !row.ok);
+    console.log(failed.length === 0 ? '\nEvery rule held.' : `\n${failed.length} rule(s) did not hold.`);
+    process.exit(failed.length === 0 ? 0 : 1);
+  }
+
+  if (values.part === 'rest') {
+    // The rows a first, full run on an updatable copy of the same schema could not settle, and a
+    // poll, a vote and a refused second vote for the costs: on the read-only contract.
+    const c1 = await step('comment by a stranger', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' }));
+    await step('settings by the site owner: approve before showing', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
+    const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
+    await step('a replace that changes whom a member names', 40128, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+    const d1 = await step('the moderator hides the stranger\'s comment', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'hide'));
+    await step('the moderator changes the hide to an approval', 'accepted', other, () => other.decide(siteId, { commentId: c1, thread }, 'show'));
+    await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', (await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId)));
+    await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 1 }));
+    await step('the owner removes the member', 'accepted', owner, async () => owner.removeMember((await owner.listMembers(siteId)).value.find((m) => m.identityId === other.identityId).id));
+    await step('a removed moderator changes their decision', 40120, other, () => replace(other, 'decision', d1, { state: 1 }));
+    await step('a removed moderator deletes their own decision', 'accepted', other, () => other.withdraw(d1));
+    await step('the owner opens comments again', 'accepted', owner, () => owner.setMode(siteId, 'open'));
+    const slug = `rehearsal-${run}`;
+    await step('poll by the site owner', 'accepted', owner, () => owner.createPoll({ siteId, slug, question: 'Does the rehearsal pass?', options: ['yes', 'no'] }));
+    const poll = (await owner.getPoll(siteId, slug)).value;
+    await step('vote', 'accepted', stranger, () => stranger.vote(poll, 1, strangerLabel));
+    await step('second vote by the same identity', 40105, stranger, () => raw(stranger, 'vote', { poll: bytes(poll.id), choice: 0, ...name(strangerLabel), v: 1 }));
+    await step('delete someone else\'s comment', 40102, owner, () => remove(owner, 'comment', c1));
+    await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
+    return finish();
+  }
+
   // Comments, with no settings: the site is open.
   const c1 = await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' }));
   await step('comment on a made-up site id', 40120, stranger, () => comment(stranger, strangerLabel, { site: bytes(made) }));
@@ -403,13 +439,7 @@ async function run() {
   await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
   console.log(`  count after the delete: ${(await owner.countComments(siteId, thread)).value}`);
 
-  for (const writer of [owner, other, stranger]) writer.forget();
-  for (const { privateKey } of Object.values(rawKeys)) privateKey.free();
-  console.log('\n| # | Write | Expected | Platform | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
-  rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
-  const failed = rows.filter((row) => !row.ok);
-  console.log(failed.length === 0 ? '\nEvery rule held.' : `\n${failed.length} rule(s) did not hold.`);
-  process.exit(failed.length === 0 ? 0 : 1);
+  finish();
 }
 
 const command = positionals[0];

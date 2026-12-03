@@ -98,7 +98,7 @@ function costText(split: CostSplit | undefined): string {
   const settings =
     !changes || changes.writes === 0
       ? ''
-      : ` Writing who may comment takes ${changes.writes === 1 ? 'one record' : `${changes.writes} records`}${changes.credits > 0n ? `, about ${formatDash(changes.credits)}` : ''}${changes.removals > 0 ? `; taking ${changes.removals === 1 ? 'a name' : `${changes.removals} names`} off the list refunds a little` : ''}.`;
+      : ` Writing who may comment takes up to ${changes.writes === 1 ? 'one record' : `${changes.writes} records`}${changes.credits > 0n ? `, about ${formatDash(changes.credits)}` : ''}${changes.removals > 0 ? `; taking ${changes.removals === 1 ? 'a name' : `${changes.removals} names`} off the list refunds a little` : ''}.`;
   return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${opened}${settings}`;
 }
 

@@ -91,9 +91,9 @@ async function respond(sdk, record, request, secrets) {
 }
 
 /** Disables keys this wallet added, so a test leaves nothing live behind. */
-export async function revoke({ identityFile, keyIds }) {
+export async function revoke({ identityFile, keyIds, network = 'testnet' }) {
   const record = JSON.parse(readFileSync(identityFile, 'utf8'));
-  const sdk = await connectSdk({ network: record.network, contractId: '' });
+  const sdk = await connectSdk({ network: NETWORKS[record.network] ?? network, contractId: '' });
   const identity = await sdk.identities.fetch(record.identityId);
   const live = identity.publicKeys.filter((key) => keyIds.includes(key.keyId) && key.disabledAt === undefined).map((key) => key.keyId);
   if (live.length === 0) return [];

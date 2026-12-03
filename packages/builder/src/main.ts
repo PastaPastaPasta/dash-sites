@@ -732,7 +732,8 @@ async function applyModeration(siteId: string, members: Awaited<ReturnType<typeo
     done++;
   }
   setPublishedModeration({ mode: spec.mode, members: new Map(members.map((member) => [normalizeLabel(member.name), member.role])) });
-  return done === 0 ? '' : ` Wrote who may comment (${done === 1 ? 'one record' : `${done} records`}).`;
+  if (done > 0) return ` Wrote who may comment (${done === 1 ? 'one record' : `${done} records`}).`;
+  return spec.mode !== 'open' || members.length > 0 ? ' Who may comment was already as set on Dash Platform.' : '';
 }
 
 /** Who may comment on a site record as Platform holds it, each member under a name it owns, preferring `preferred`. */
