@@ -109,11 +109,11 @@ export function postPages(blocks: ReadonlyArray<{ type: string; props: unknown }
   return pages;
 }
 
-const BTN = '.btn{display:inline-block;padding:.65em 1.4em;border-radius:var(--r);background:var(--accent);color:var(--on);font-weight:650;text-decoration:none;border:1.5px solid transparent}.ghost{background:none;color:var(--accent);border-color:currentColor}';
+const BTN = '.btn{display:inline-block;padding:.65em 1.4em;border-radius:var(--r);background:var(--accent);color:var(--on);font-weight:650;text-decoration:none;border:1.5px solid transparent}.ghost{background:none;color:var(--link);border-color:currentColor}';
 const LEAD = '.lead{font-size:1.25rem;line-height:1.5;color:var(--muted);margin:0 0 1.4em}';
 const FIG = '.fig{margin-block:2em}.fig img{display:block;width:100%;height:auto;border-radius:var(--r)}figcaption{font-size:.85rem;color:var(--muted);margin-top:.6em}';
 const CARDS = '.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:24px;margin-block:2em}.card h3{font-size:1.1rem;margin:0 0 6px}.card p{margin:0;font-size:.95rem;color:var(--muted)}.card img{display:block;width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:var(--r);margin-bottom:14px}.card a{color:inherit;text-decoration:none}.card a:hover{text-decoration:underline}.boxed .card{padding:20px;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}';
-const STATS = '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:24px;margin-block:2.5em;text-align:center}.stats dd{margin:0;font-family:var(--head);font-size:clamp(1.8rem,6cqi,2.8rem);font-weight:700;line-height:1.1;color:var(--accent)}.stats dt{color:var(--muted);font-size:.9rem}';
+const STATS = '.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(5.5rem,1fr));gap:24px;margin-block:2.5em;text-align:center}.stats dd{margin:0;font-family:var(--head);font-size:clamp(1.8rem,6cqi,2.8rem);font-weight:700;line-height:1.1;color:var(--link)}.stats dt{color:var(--muted);font-size:.9rem}';
 const PG = '.pg{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-block:2em;font-size:.95rem}.pg a{text-decoration:none;padding:.4em .9em;border:1px solid var(--line);border-radius:var(--r)}.pg span{color:var(--muted)}.nums{display:flex;gap:6px;align-items:center}.nums b{padding:.4em .9em}';
 const META = '.meta{font-size:.85rem;color:var(--muted);margin:0 0 6px}';
 
@@ -121,7 +121,7 @@ const META = '.meta{font-size:.85rem;color:var(--muted);margin:0 0 6px}';
 export const BASE_CSS =
   '*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;background:var(--bg)}body{margin:0;background:var(--bg);color:var(--fg);font-size:18px;line-height:1.65;overflow-wrap:anywhere;container-type:inline-size}' +
   'main{padding:clamp(28px,7cqi,72px) 20px 72px}.b{max-width:42rem;margin-left:auto;margin-right:auto}.wide{max-width:66rem}.c{text-align:center}' +
-  'a{color:var(--accent)}h1{font-size:clamp(2.2rem,8cqi,3.6rem);line-height:1.05;margin:0 0 .4em}h2{font-size:clamp(1.5rem,4.5cqi,2rem);line-height:1.15;margin:2em 0 .5em}h3{font-size:1.15rem;line-height:1.3;margin:1.6em 0 .4em}p{margin:0 0 1em}';
+  'a{color:var(--link)}h1{font-size:clamp(2.2rem,8cqi,3.6rem);line-height:1.05;margin:0 0 .4em}h2{font-size:clamp(1.5rem,4.5cqi,2rem);line-height:1.15;margin:2em 0 .5em}h3{font-size:1.15rem;line-height:1.3;margin:1.6em 0 .4em}p{margin:0 0 1em}';
 
 /** The site's own header, footer and the head of a post: not blocks, but drawn on every page that has them. */
 export const CHROME_CSS =
@@ -145,7 +145,7 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
     css:
       `.hero{padding-top:clamp(24px,7cqi,72px);padding-bottom:clamp(24px,7cqi,72px)}.hero h1{max-width:18ch}.hero .lead{max-width:36rem}.hero.c h1,.hero.c .lead{margin-left:auto;margin-right:auto}` +
       `.tint,.acc{padding-left:clamp(20px,5cqi,56px);padding-right:clamp(20px,5cqi,56px);border-radius:calc(var(--r)*2);margin-block:1em}.tint{background:var(--card);border:1px solid var(--line)}.acc{background:var(--accent);color:var(--on)}.acc .lead,.acc .eye{color:inherit;opacity:.85}.acc .btn{background:var(--on);color:var(--accent)}.acc .ghost{background:none;color:var(--on)}` +
-      `.eye{font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 1em}.acts{display:flex;flex-wrap:wrap;gap:12px;margin:1.6em 0 0}.c .acts{justify-content:center}.shot{display:block;width:100%;height:auto;border-radius:var(--r);margin-top:clamp(24px,5cqi,48px)}${LEAD}${BTN}`,
+      `.eye{font-size:.8rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--link);margin:0 0 1em}.acts{display:flex;flex-wrap:wrap;gap:12px;margin:1.6em 0 0}.c .acts{justify-content:center}.shot{display:block;width:100%;height:auto;border-radius:var(--r);margin-top:clamp(24px,5cqi,48px)}${LEAD}${BTN}`,
     view: ({ eyebrow, title, text, cta, ctaUrl, more, moreUrl, image, look, align }, context) => {
       const first = present(cta) ? button(cta, ctaUrl, context) : null;
       const second = present(more) ? button(more, moreUrl, context, true) : null;

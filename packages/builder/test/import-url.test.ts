@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gzipSync, zipSync } from 'fflate';
-import { describeSource, ImportError, importSite, references, untar, type ImportProgress } from '../src/import-url.js';
+import { describeSource, ImportError, importSite, rebased, references, untar, type ImportProgress } from '../src/import-url.js';
 
 const utf8 = new TextEncoder();
 const read = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
@@ -320,10 +320,36 @@ describe('a live website', () => {
     const site = await importSite('https://alice.example/blog/', { fetch });
     expect(site).toMatchObject({ kind: 'website', source: 'the website at alice.example/blog/' });
     expect(paths(site)).toEqual(['about.html', 'css/more.css', 'css/site.css', 'feed.xml', 'hidden.html', 'img/a.png', 'img/b.png', 'img/bg.jpg', 'img/poster.jpg', 'img/tile.png', 'index.html', 'logo.png', 'posts/index.html', 'posts/one.html', 'sitemap.xml']);
-    expect(read(site.files.find((file) => file.path === 'css/site.css')!.bytes)).toContain('@import');
+    expect(read(site.files.find((file) => file.path === 'css/site.css')!.bytes)).toBe('@import "more.css";body{background:url(../img/tile.png)}@font-face{src:url("/fonts/a.woff2")}');
+    expect(read(site.files.find((file) => file.path === 'about.html')!.bytes)).toBe('<a href="/">Home</a><a href="/css/site.css?v=4">again</a>');
+    expect(read(site.files.find((file) => file.path === 'index.html')!.bytes)).toContain('<a href="/about">About</a><a href="posts/">Posts</a><a href="https://other.example/x">Away</a>');
     expect(site.notes).toEqual(['/blog/missing.html is linked to but does not exist.', 'css/site.css is linked to with different endings after "?"; the first copy was kept.']);
     expect(asked.some((url) => /other\.example|\/outside|\/fonts\/|elsewhere|mailto/.test(url))).toBe(false);
     expect(new Set(asked).size).toBe(asked.length);
+  });
+
+  it('writes what names the folder a site was taken from for the root it is published at', () => {
+    const page = `<base href="/blog/"><link href='/blog/site.css?v=1&amp;x=2'><a href=/blog>Home</a><a href="/blogroll">Roll</a><a href="//alice.example/blog/about#team">About</a>
+<img src="https://ALICE.example/blog/a.png" srcset="/blog/a.png 1x, https://alice.example/blog/b.png 2x, /other/c.png 3x"><a href="https://alice.example.evil.example/blog/x">Not us</a>
+<meta http-equiv="refresh" content="0; url=/blog/new/"><div style="background:url('/blog/bg.jpg')"></div><a href="/blog?page=2">Next</a><a href="notes/">Notes</a>`;
+    expect(rebased(page, 'html', 'https://alice.example', '/blog/')).toBe(`<base href="/"><link href='/site.css?v=1&amp;x=2'><a href=/>Home</a><a href="/blogroll">Roll</a><a href="/about#team">About</a>
+<img src="/a.png" srcset="/a.png 1x, /b.png 2x, /other/c.png 3x"><a href="https://alice.example.evil.example/blog/x">Not us</a>
+<meta http-equiv="refresh" content="0; url=/new/"><div style="background:url('/bg.jpg')"></div><a href="/?page=2">Next</a><a href="notes/">Notes</a>`);
+    expect(rebased('@import "/blog/a.css";p{background:url(/blog/i/t.png)}q{background:url("/fonts/a.woff2")}', 'css', 'https://alice.example', '/blog/')).toBe('@import "/a.css";p{background:url(/i/t.png)}q{background:url("/fonts/a.woff2")}');
+  });
+
+  it('keeps a page that is not UTF-8 as it was fetched', async () => {
+    const latin = new Uint8Array([...new TextEncoder().encode('<a href="/blog/x.html">caf'), 0xe9, ...new TextEncoder().encode('</a>')]);
+    const { fetch } = web({ 'https://alice.example/blog/': { body: latin, type: 'text/html; charset=iso-8859-1' }, 'https://alice.example/blog/x.html': html('x') });
+    const site = await importSite('https://alice.example/blog/', { fetch });
+    expect([...site.files.find((file) => file.path === 'index.html')!.bytes]).toEqual([...latin]);
+  });
+
+  it('leaves a site taken from the root of its host as it was written', async () => {
+    const home = '<a href="/about">About</a><a href="https://alice.example/about">Again</a>';
+    const { fetch } = web({ 'https://alice.example/': html(home), 'https://alice.example/about': html('about') });
+    const site = await importSite('https://alice.example/', { fetch });
+    expect(read(site.files.find((file) => file.path === 'index.html')!.bytes)).toBe(home);
   });
 
   it('starts from a page that is not the folder itself, and honours a base address', async () => {
@@ -343,6 +369,8 @@ describe('a live website', () => {
     const many = Object.fromEntries([['https://alice.example/', html(Array.from({ length: 30 }, (_, n) => `<a href="p${n}.html">${n}</a>`).join(''))], ...Array.from({ length: 30 }, (_, n) => [`https://alice.example/p${n}.html`, html('x'.repeat(100))])]) as Record<string, Answer>;
     await expectFailure(importSite('https://alice.example/', { fetch: web(many).fetch, maxFiles: 10 }), 'too-large', /10 files at most/);
     await expectFailure(importSite('https://alice.example/', { fetch: web(many).fetch, maxBytes: 2500 }), 'too-large');
+    const pair = { 'https://alice.example/': html('<img src="a.bin"><img src="b.bin">'), 'https://alice.example/a.bin': { body: 'a'.repeat(600) }, 'https://alice.example/b.bin': { body: 'b'.repeat(600) } };
+    await expectFailure(importSite('https://alice.example/', { fetch: web(pair).fetch, maxBytes: 1000, concurrency: 2 }), 'too-large');
     const abort = new AbortController();
     const slow = web(many);
     const stopping = importSite('https://alice.example/', { fetch: slow.fetch, signal: abort.signal, concurrency: 1, onProgress: (step) => step.done === 3 && abort.abort() });

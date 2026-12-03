@@ -392,6 +392,7 @@ async function importGithub(run: Run, source: Extract<Source, { kind: 'github' }
     if (!response?.ok) return note(run, `${entry.path} could not be fetched and was left out.`);
     const bytes = await bytesOf(run, response, held);
     if (bytes.length < 200 && text.decode(bytes).startsWith('version https://git-lfs.github.com/spec/')) return note(run, `${entry.path} is kept in Git LFS, which this cannot read, and was left out.`);
+    if (held + bytes.length > run.maxBytes) throw tooLarge(run);
     held += bytes.length;
     files.push({ path: folder ? entry.path.slice(folder.length + 1) : entry.path, bytes });
     run.progress({ phase: 'fetching', done: ++done, total: blobs.length });
@@ -443,6 +444,40 @@ export function references(body: string, kind: 'html' | 'css' | 'sitemap' | 'man
   return [...[...body.matchAll(ATTRIBUTE)].map(first), ...sets, ...[...body.matchAll(REFRESH)].map((match) => match[1] as string), ...css].map(entities).filter(Boolean);
 }
 
+const strict = new TextDecoder('utf-8', { fatal: true });
+const encoder = new TextEncoder();
+
+/**
+ * A page or stylesheet taken from a folder of a website, with every reference that names that
+ * folder (`/blog/site.css`, `https://host/blog/about`) written for the root it is published at.
+ * Relative references already hold, since the files keep their places under the folder.
+ */
+export function rebased(body: string, kind: 'html' | 'css', origin: string, scope: string): string {
+  const folder = scope.slice(0, -1);
+  const host = origin.slice(origin.indexOf('//'));
+  const moved = (reference: string): string => {
+    const lower = reference.toLowerCase();
+    const site = lower.startsWith(origin) ? origin.length : lower.startsWith(host) ? host.length : 0;
+    const path = reference.slice(site);
+    if (path.startsWith(scope)) return `/${path.slice(scope.length)}`;
+    return path === folder || (path.startsWith(folder) && /^[?#]/.test(path.slice(folder.length))) ? `/${path.slice(folder.length)}` : reference;
+  };
+  const swap = (match: string, value: string | undefined, to: (value: string) => string): string => {
+    if (!value) return match;
+    const at = match.lastIndexOf(value);
+    return `${match.slice(0, at)}${to(value)}${match.slice(at + value.length)}`;
+  };
+  const one = (match: string, ...found: unknown[]): string => swap(match, found.slice(0, 3).find((group): group is string => typeof group === 'string' && group !== ''), moved);
+  const styled = (source: string): string => source.replace(CSS_URL, one).replace(CSS_IMPORT, one);
+  if (kind === 'css') return styled(body);
+  const candidates = (set: string): string => set.split(',').map((candidate) => candidate.replace(/\S+/, moved)).join(',');
+  return styled(body)
+    .replace(ATTRIBUTE, one)
+    .replace(SRCSET, (match, double?: string, single?: string) => swap(match, double ?? single, candidates))
+    .replace(REFRESH, one)
+    .replace(BASE, one);
+}
+
 /** The address turned out to be an archive, not a page. */
 class Packed extends Error {
   constructor(
@@ -464,6 +499,16 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
   let scripted = false;
   let refused = 0;
   let wave: Array<{ url: URL; optional?: boolean }> = [{ url: start }, { url: new URL(`${scope}sitemap.xml`, start), optional: true }];
+  const atRoot = (body: string, bytes: Uint8Array, kind: 'html' | 'css'): Uint8Array => {
+    const moved = rebased(body, kind, start.origin, scope);
+    if (moved === body) return bytes;
+    try {
+      strict.decode(bytes);
+    } catch {
+      return bytes;
+    }
+    return encoder.encode(moved);
+  };
 
   const visit = async ({ url, optional }: { url: URL; optional?: boolean }, next: Array<{ url: URL }>): Promise<void> => {
     const home = url === start;
@@ -497,19 +542,19 @@ async function importWebsite(run: Run, start: URL): Promise<ImportedSite> {
     let path = unescaped(inside) ?? inside;
     if (path === '' || path.endsWith('/')) path += 'index.html';
     else if (html && !hasExtension(path)) path += '.html';
-    const kept = files.get(path);
-    if (kept) {
-      if (kept.query !== landed.search) note(run, `${path} is linked to with different endings after "?"; the first copy was kept.`);
+    const had = files.get(path);
+    if (had) {
+      if (had.query !== landed.search) note(run, `${path} is linked to with different endings after "?"; the first copy was kept.`);
       return;
     }
-    if (files.size >= run.maxFiles) throw tooLarge(run);
-    held += bytes.length;
-    files.set(path, { bytes, query: landed.search });
-    run.progress({ phase: 'fetching', done: files.size });
-
+    if (files.size >= run.maxFiles || held + bytes.length > run.maxBytes) throw tooLarge(run);
     const kind = html ? 'html' : /\btext\/css/.test(type) ? 'css' : /\bxml/.test(type) && path.endsWith('sitemap.xml') ? 'sitemap' : /\bjson/.test(type) && /manifest/.test(path) ? 'manifest' : undefined;
+    const body = kind ? text.decode(bytes) : '';
+    const stored = (kind === 'html' || kind === 'css') && scope !== '/' ? atRoot(body, bytes, kind) : bytes;
+    held += stored.length;
+    files.set(path, { bytes: stored, query: landed.search });
+    run.progress({ phase: 'fetching', done: files.size });
     if (!kind) return;
-    const body = text.decode(bytes);
     if (html && (/<script[^>]{1,2000}?type\s*=\s*["']?module/i.test(body) || /<(div|main)\s[^>]{0,2000}?id\s*=\s*["']?(root|app|__next|__nuxt)["']?[^>]{0,2000}>\s*<\/\1>/i.test(body))) scripted = true;
     const declared = html ? BASE.exec(body) : null;
     let base = landed;
