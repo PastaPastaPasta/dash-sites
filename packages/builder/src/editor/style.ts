@@ -22,6 +22,7 @@ export function scopeCss(css: string, scope: string): string {
 
 export const EDITOR_CSS = `
 html.editing,html.editing body{overflow:hidden}
+.ed [class*="_PuckCanvas_"]{clip-path:inset(0)}
 .ed{position:fixed;inset:0;z-index:50;background:var(--bg);color:var(--ink);
   --puck-font-family:var(--display);
   --puck-color-surface:var(--surface);--puck-color-surface-muted:var(--bg);--puck-color-surface-subtle:color-mix(in srgb,var(--surface) 55%,var(--bg));--puck-color-surface-inverse:var(--ink);

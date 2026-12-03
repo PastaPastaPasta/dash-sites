@@ -188,6 +188,13 @@ export async function testChain({ open, check }) {
   await page.selectOption('.ed-add', 'chain');
   await page.locator('.dsp dash-chain').getByText('42', { exact: true }).waitFor();
   check(calls > 0, 'a live Dash block shows the height returned by stubbed Platform nodes');
+  const whole = await page.locator('.dsp dash-chain').evaluate((chain) => [...chain.querySelectorAll('dd')].every((number) => {
+    number.textContent = '12,582,296';
+    const range = document.createRange();
+    range.selectNodeContents(number);
+    return range.getClientRects().length === 1 && number.scrollWidth <= number.clientWidth;
+  }));
+  check(whole, 'and a height of eight digits stays on one line inside its column');
   await page.context().close();
 }
 
