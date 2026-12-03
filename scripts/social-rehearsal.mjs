@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BatchedTransition, BatchTransition, DataContract, Document, DocumentCreateTransition, DocumentDeleteTransition, DocumentReplaceTransition, PrivateKey } from '@dashevo/evo-sdk';
+import { BatchedTransition, BatchTransition, DataContract, DataContractUpdateTransition, Document, DocumentCreateTransition, DocumentDeleteTransition, DocumentReplaceTransition, PrivateKey } from '@dashevo/evo-sdk';
 import { base58 } from '@scure/base';
 import { DEPLOYMENTS, normalizeLabel } from '@dash-sites/core';
 import { connectSdk, EvoReader, registerContract, signingKey } from '@dash-sites/core/evo';
@@ -89,7 +89,11 @@ function reason(error) {
   return code && !text.startsWith(String(code)) ? `${code}: ${text}` : text;
 }
 
-/** Tries to update the contract with one more optional property, which an updatable contract would take. */
+/**
+ * Tries to update the contract with one more optional property, which an updatable contract would
+ * take. The update is built, signed and sent to one node as is, so that Platform, not the SDK's own
+ * checks, judges it.
+ */
 async function update() {
   if (!values.contract) throw new Error('pass --contract');
   const owner = credentials(values.owner, 'CRITICAL');
@@ -100,18 +104,28 @@ async function update() {
   const next = structuredClone(json);
   next.version = Number(json.version) + 1;
   next.documentSchemas.comment.properties.note = { type: 'string', maxLength: 10, position: Object.keys(json.documentSchemas.comment.properties).length };
-  const key = await signingKey(sdk, { network: NETWORK, contractId: '' }, owner, ['CRITICAL']);
-  console.log(`contract ${values.contract}, version ${json.version}, readonly ${json.config?.readonly}; updating it to version ${next.version} with one optional property`);
+  const { identityKey, signer } = await signingKey(sdk, { network: NETWORK, contractId: '' }, owner, ['CRITICAL']);
+  signer.free();
+  const privateKey = PrivateKey.fromWIF(owner.privateKeyWif);
+  const protocol = (await sdk.protocol.versionUpgradeStateWithProof()).metadata.protocolVersion;
+  const reader = await EvoReader.connect({ network: NETWORK, contractId: sitesContractId });
+  const before = await reader.identityBalance(owner.identityId);
+  console.log(`contract ${values.contract}, version ${json.version}, readonly ${json.config?.readonly}; sending an update to version ${next.version} with one optional property, at protocol ${protocol}`);
   try {
-    await sdk.contracts.update({ dataContract: DataContract.fromJSON(next, true, 14), ...key });
+    const nonce = (((await sdk.identities.contractNonce(owner.identityId, values.contract)) ?? 0n) & 0xffffffffffn) + 1n;
+    const transition = new DataContractUpdateTransition(DataContract.fromJSON(next, true, protocol), nonce, protocol).toStateTransition();
+    transition.sign(privateKey, identityKey);
+    await sdk.stateTransitions.broadcastStateTransition(transition, { retries: 0 });
+    await sdk.stateTransitions.waitForResponse(transition);
     console.log('accepted: the contract was updated');
   } catch (error) {
     console.log(`refused, ${reason(error)}`);
   } finally {
-    key.signer.free();
+    privateKey.free();
   }
-  const after = await sdk.contracts.fetch(values.contract);
-  console.log(`version now ${after.toJSON().version}`);
+  const after = await settledBalance(reader, owner.identityId, before);
+  const now = await sdk.contracts.fetch(values.contract);
+  console.log(`version now ${now.toJSON().version}; the attempt cost ${dash(before - after)} DASH`);
 }
 
 async function run() {

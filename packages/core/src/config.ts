@@ -22,13 +22,13 @@ export const DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
 };
 
 /**
- * Where the `dash-sites-social` contract (comments, hides, polls and votes) is registered. Its owner
- * is the owner of the network's dash-sites contract. Not on mainnet: registering it there is permanent
- * and waits for the decisions in docs/SOCIAL.md.
+ * Where the `dash-sites-social` contract (comments, per-site settings, members, decisions, polls and
+ * votes) is registered, read-only. Its owner is the owner of the network's dash-sites contract. Not
+ * on mainnet: registering it there is permanent and waits for the decisions in docs/SOCIAL.md §8.
  */
 export const SOCIAL_DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
   ...((typeof __ONLY_NETWORK__ === 'undefined' || __ONLY_NETWORK__ === 'testnet') && {
-    testnet: { network: 'testnet', contractId: 'DR13HPdR18mUjgy4JsMsCuYEZXkvrtcoNd5PVUhzp8Bo' },
+    testnet: { network: 'testnet', contractId: '7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y' },
   }),
 };
 

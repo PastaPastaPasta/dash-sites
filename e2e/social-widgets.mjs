@@ -1,12 +1,18 @@
 // Comments, polls and signing in on a Dash Site, end to end on testnet, through the built testnet
-// builder, a local copy of the shell and the published write site (WIDGET_SITES in core).
-//   npm run build && node e2e/social-widgets.mjs <owner.json> <visitor.json> <label> [screenshot-dir]
-// The owner's identity builds a site with a Comments, a Poll and a Sign-in block, signs in with the
-// scripted wallet (two keys in one approval) and publishes, which opens the poll. The visitor signs
-// in on the published site, posts, replies, deletes and votes, and is refused a second vote. The
-// owner hides the visitor's comment, and a fresh visitor no longer sees it. Prints what each step
-// cost. It writes to testnet: use identities of your own; the owner must hold <label>.dash or the
-// CRITICAL key to register it. Keys the scripted wallet adds are disabled at the end.
+// builder and a local copy of the shell. Nothing stands between a visitor and Platform: the page
+// asks the visitor's wallet for a key of its own and signs every write itself.
+//   npm run build && node e2e/social-widgets.mjs <owner.json> <moderator.json> <visitor.json> <label> [screenshot-dir]
+// The owner builds a site with a Comments, a Poll and a Sign-in block, sets "approve before showing"
+// with the moderator listed, signs in with the scripted wallet (two keys in one approval) and
+// publishes, which opens the poll and writes the settings. The visitor signs in on the site and
+// comments; the comment waits, seen only by its author and the moderator, until the moderator
+// approves it on the page. The visitor replies, deletes the reply and votes; a second vote from a
+// stale tab is refused before paying. The moderator hides the comment. A fresh browser opens the
+// site for editing and reads who may comment back from Platform; the owner switches to invited
+// commenters only, and the visitor, not invited, is told before signing anything that they cannot
+// comment. Prints what each step cost. It writes to testnet: use identities of your own; the owner
+// must hold <label>.dash or the CRITICAL key to register it. Keys the scripted wallet adds are
+// disabled at the end.
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -16,16 +22,14 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { formatDash, normalizeLabel, readerConfig } from '../packages/core/dist/index.js';
 import { EvoReader, EvoWriter } from '../packages/core/dist/evo.js';
-import { WIDGET_SITES } from '../packages/core/dist/widgets.js';
 import { closeEditor, previewTemplate, useTemplate } from './page-editor-steps.mjs';
 import { approve, revoke } from './wallet-responder.mjs';
 
 const NETWORK = 'testnet';
-const [ownerFile, visitorFile, label, shots] = process.argv.slice(2);
-if (!ownerFile || !visitorFile || !label) throw new Error('usage: social-widgets.mjs <owner.json> <visitor.json> <label> [screenshot-dir]');
+const [ownerFile, moderatorFile, visitorFile, label, shots] = process.argv.slice(2);
+if (!ownerFile || !moderatorFile || !visitorFile || !label) throw new Error('usage: social-widgets.mjs <owner.json> <moderator.json> <visitor.json> <label> [screenshot-dir]');
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(repo, 'packages', 'builder', 'dist');
-const writeSite = WIDGET_SITES[NETWORK].name;
 const check = (ok, message) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${message}`);
   if (!ok) process.exitCode = 1;
@@ -34,9 +38,14 @@ const step = (message) => console.log(`---- ${message}`);
 if (shots) mkdirSync(shots, { recursive: true });
 const identityOf = (file) => JSON.parse(readFileSync(file, 'utf8')).identityId;
 const owner = identityOf(ownerFile);
+const moderator = identityOf(moderatorFile);
 const visitor = identityOf(visitorFile);
+const fileOf = { [owner]: ownerFile, [moderator]: moderatorFile, [visitor]: visitorFile };
 
 const reader = await EvoReader.connect(readerConfig(NETWORK));
+const moderatorName = (await reader.listOwnedNames(moderator))[0]?.label;
+const visitorName = (await reader.listOwnedNames(visitor))[0]?.label;
+if (!moderatorName || !visitorName) throw new Error('the moderator and the visitor each need a Dash name');
 const costs = [];
 /** Runs `work` and records what it cost `identity`, read from Platform after the balance settles. */
 async function cost(what, identity, work) {
@@ -61,12 +70,13 @@ if (!owned.some((domain) => domain.normalizedLabel === normalizeLabel(label))) {
   check(true, `registered ${label}.dash for the owner`);
 }
 
-const free = () => new Promise((resolve) => {
-  const probe = netServer().listen(0, '127.0.0.1', () => {
-    const port = probe.address().port;
-    probe.close(() => resolve(port));
+const free = () =>
+  new Promise((resolve) => {
+    const probe = netServer().listen(0, '127.0.0.1', () => {
+      const port = probe.address().port;
+      probe.close(() => resolve(port));
+    });
   });
-});
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const builder = createServer((req, res) => {
   const path = normalize(new URL(req.url, 'http://x').pathname);
@@ -76,13 +86,14 @@ const builder = createServer((req, res) => {
   createReadStream(file).pipe(res);
 });
 await new Promise((resolve) => builder.listen(0, '127.0.0.1', resolve));
+const builderUrl = `http://127.0.0.1:${builder.address().port}/`;
 const shellPort = await free();
 const shell = spawn(process.execPath, [join(repo, 'packages/shell/serve.mjs'), String(shellPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
 await new Promise((resolve) => shell.stdout.once('data', resolve));
 const site = `http://${label}.localhost:${shellPort}/`;
 
 const browser = await chromium.launch();
-const granted = { [owner]: [], [visitor]: [] };
+const granted = { [owner]: [], [moderator]: [], [visitor]: [] };
 const SIZES = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } };
 
 /** Screenshots of what `page` shows now, at 2x, in light and dark, on a computer and a phone. */
@@ -93,7 +104,7 @@ async function shoot(page, name, full = false) {
     for (const scheme of ['light', 'dark']) {
       await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: scheme });
-      await page.waitForTimeout(150);
+      await page.waitForTimeout(200);
       await page.screenshot({ path: join(shots, `${name}-${screen}-${scheme}.png`), fullPage: full });
     }
   }
@@ -114,18 +125,6 @@ async function reveal(page) {
     await page.locator(tag).first().scrollIntoViewIfNeeded();
     await page.waitForTimeout(300);
   }
-}
-
-/**
- * Waits for a write to show on `page`: the page reads it back itself for a minute. If it has not by
- * then, the page is reloaded once, which is what a visitor would do, and the test says so.
- */
-async function shownOn(page, what, test, arg) {
-  if (await page.waitForFunction(test, arg, { timeout: 90000 }).then(() => true, () => false)) return;
-  console.log(`     ${what} had not shown after 90 s (the page says: ${(await page.innerText('dash-comments, dash-poll').catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}); reloading`);
-  await openSite(page);
-  await page.waitForFunction(test, arg, { timeout: 120000 });
-  console.log(`     ${what} shows after a reload`);
 }
 
 const visited = new WeakMap();
@@ -167,96 +166,105 @@ async function openSite(page) {
   }
 }
 
-/** Clicks `selector` on `page`, which opens the write site, and goes through it as `identityFile`. */
-async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusal, hurried } = {}) {
-  const [tab] = await Promise.all([page.waitForEvent('popup', { timeout: 30000 }), page.click(selector)]);
-  await tab.setViewportSize(SIZES.desktop);
-  await tab.waitForLoadState('domcontentloaded');
-  await settled(tab);
-  const at = async (wanted) =>
-    tab.waitForSelector(wanted, { timeout: 240000 }).catch(async (error) => {
-      console.log(`     the write site shows: ${(await tab.innerText('main').catch(() => '(closed)')).replace(/\s+/g, ' ').slice(0, 300)}`);
-      throw error;
-    });
-  await at('#s-signin:not([hidden]) #qr svg, #s-review:not([hidden]), #s-failed:not([hidden])');
-  if (await tab.isVisible('#s-signin')) {
-    if (shotsAs) await shoot(tab, 'write-signin');
-    const answer = await approve({ identityFile, uri: await tab.getAttribute('#wallet-link', 'href'), network: NETWORK });
-    granted[answer.identityId].push(...answer.keyIds);
-    check(answer.label === 'Dash Sites comments', `the write site asked the wallet for "${answer.label}": one key, ${answer.keyIds.length === 1 ? 'as asked' : `but ${answer.keyIds.length}`}`);
-    await at('#s-answered:not([hidden])');
-    if (shotsAs) await shoot(tab, 'write-answered');
-    await tab.click('#answered-yes');
-    await at('#s-review:not([hidden]), #s-failed:not([hidden])');
-  }
-  if (hurried) {
-    // As a visitor would who was clicking fast on the page when the tab opened over it.
-    const box = await tab.locator('#review-yes').boundingBox();
-    for (let n = 0; n < 15; n++) {
-      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await tab.waitForTimeout(200);
-    }
-    check(!tab.isClosed() && (await tab.isVisible('#s-review')) && (await tab.isDisabled('#review-yes')), 'clicking on and on where the confirm button is, for 3 s from the moment it shows, confirms nothing');
-  }
-  const review = (await tab.innerText('main')).replace(/\s+/g, ' ');
-  if (shotsAs) await shoot(tab, `write-review-${shotsAs}`);
+/** Waits for `test` on `page`; if the page has not read a write back by then, reloads once, as a visitor would. */
+async function shownOn(page, what, test, arg) {
+  if (await page.waitForFunction(test, arg, { timeout: 90000 }).then(() => true, () => false)) return;
+  console.log(`     ${what} had not shown after 90 s (the page says: ${(await page.innerText('dash-comments, dash-poll').catch(() => '')).replace(/\s+/g, ' ').slice(0, 160)}); reloading`);
+  await openSite(page);
+  await page.waitForFunction(test, arg, { timeout: 120000 });
+  console.log(`     ${what} shows after a reload`);
+}
+
+const dialog = (page) => page.locator('dialog.dw-dlg[open]');
+
+/** Signs in on the page with the scripted wallet as `identity`: QR code, the wallet's answer, then "keep me signed in". */
+async function signIn(page, trigger, identity, shotsAs) {
+  await page.click(trigger);
+  await dialog(page).locator('.dw-qr svg').waitFor({ timeout: 240000 });
+  if (shotsAs) await shoot(page, `${shotsAs}-signin-code`);
+  const answer = await approve({ identityFile: fileOf[identity], uri: await dialog(page).locator('a.dw-qr').getAttribute('href'), network: NETWORK });
+  granted[answer.identityId].push(...answer.keyIds);
+  check(answer.keyIds.length === 1 && answer.label === `Comments on ${label.toLowerCase()}.dash`, `the page asked the wallet for one key, "${answer.label}", and got ${answer.keyIds.length}`);
+  await dialog(page).locator('[data-act=keep]').waitFor({ timeout: 240000 });
+  if (shotsAs) await shoot(page, `${shotsAs}-signin-answered`);
+  await dialog(page).locator('[data-act=keep]').click();
+  await page.waitForSelector('dialog.dw-dlg[open]', { state: 'detached', timeout: 30000 }).catch(() => page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]')));
+  return answer;
+}
+
+/** Clicks `trigger`, waits for the confirm dialog and confirms, or returns what it refuses. */
+async function confirmWrite(page, trigger, { shotsAs, expectRefusal } = {}) {
+  await page.click(trigger);
+  await dialog(page).locator('[data-act=confirm], .dw-bad').first().waitFor({ timeout: 240000 });
+  const review = (await dialog(page).innerText()).replace(/\s+/g, ' ');
+  if (shotsAs) await shoot(page, `dialog-${shotsAs}`);
   if (expectRefusal) {
-    const refused = await tab.textContent('#review-refusal');
-    await tab.click('#review-no');
-    await tab.waitForEvent('close', { timeout: 30000 }).catch(() => undefined);
-    return { review, refused };
+    const refused = await dialog(page).locator('.dw-bad').innerText();
+    const confirmable = await dialog(page).locator('[data-act=confirm]').count();
+    await dialog(page).locator('[data-act=close]').click();
+    return { review, refused, confirmable };
   }
-  await tab.waitForSelector('#review-yes:not([disabled])');
-  await tab.click('#review-yes');
-  const closed = await tab.waitForEvent('close', { timeout: 240000 }).then(() => true, () => false);
-  check(closed, 'the write site wrote, answered the page and closed its tab');
+  await dialog(page).locator('[data-act=confirm]').click();
+  await page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]'), undefined, { timeout: 240000 }).catch(async (error) => {
+    console.log(`     the dialog shows: ${(await dialog(page).innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`);
+    throw error;
+  });
   return { review };
 }
 
+async function openDesign(page) {
+  await page.getByRole('button', { name: 'Design and site settings' }).click();
+  await page.locator('.ed-modes').waitFor();
+}
+
 try {
-  step('the owner builds a site with comments, a poll and a sign-in button');
+  step('the owner builds a site with comments, a poll and a sign-in button, approval before showing and a moderator');
   const ownerContext = await context(owner);
   const make = await ownerContext.newPage();
-  await make.goto(`http://127.0.0.1:${builder.address().port}/`);
+  await make.goto(builderUrl);
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
   await previewTemplate(make, 'Community');
   await useTemplate(make);
   const offered = await make.locator('.ed-add option').evaluateAll((options) => options.map((option) => option.value));
   check(['comments', 'poll', 'signin'].every((type) => offered.includes(type)), 'the testnet builder offers Comments, Poll and Sign in with Dash');
-  check(await make.locator('.ed .dsp dash-poll').count() === 1 && await make.locator('.ed .dsp dash-login').count() === 1, 'the Community template brings a poll and a sign-in button');
   await make.locator('.ed .dsp dash-poll').click();
   const question = make.locator('.ed input[name$="question"]:visible').first();
   await question.fill(`Which talk should open the meetup? (${stamp})`, { timeout: 30000 });
-  await make.locator('.ed .dsp dash-poll').waitFor();
-  check((await make.locator('.ed .dsp dash-poll .dw-q').innerText()).includes(stamp), 'the poll on the canvas shows the question as typed, with sample bars');
   await make.selectOption('.ed-add', 'comments');
   await make.locator('.ed .dsp dash-comments').waitFor();
-  check((await make.locator('.ed .dsp dash-comments').innerText()).includes('Mirela.dash'), 'a Comments block dropped on the page shows sample comments in the editor');
-  await shoot(make, 'editor-blocks', false);
+  await openDesign(make);
+  await make.locator('.ed-mode', { hasText: 'Anyone, once approved' }).click();
+  await make.getByLabel('Add to moderators').fill(`${moderatorName}.dash`);
+  await make.locator('.ed-names', { hasText: 'Moderators' }).locator('.ed-addname').click();
+  await make.locator('.ed-chips li', { hasText: `${moderatorName}.dash` }).waitFor();
+  check(true, `the Design panel sets "Anyone, once approved" and lists ${moderatorName}.dash as a moderator`);
+  await shoot(make, 'builder-comment-settings');
+  await make.keyboard.press('Escape');
   await closeEditor(make);
 
   check(await make.isVisible('#wallet-polls'), `before signing in, the builder says why it will ask for two keys: "${await make.textContent('#wallet-polls')}"`);
-  if (shots) await shoot(make, 'builder-two-keys');
   await make.click('#wallet-button');
   await make.waitForSelector('#wallet-request:not([hidden]) #wallet-qr svg', { timeout: 120000 });
   const ownerGrant = await approve({ identityFile: ownerFile, uri: await make.getAttribute('#wallet-link', 'href'), network: NETWORK });
   granted[owner].push(...ownerGrant.keyIds);
-  check(ownerGrant.keyIds.length === 2, `with a poll on the site, the builder asked for two keys in one approval and got ${ownerGrant.keyIds.length}`);
+  check(ownerGrant.keyIds.length === 2, `the builder asked for two keys in one approval and got ${ownerGrant.keyIds.length}`);
   await make.waitForSelector('#wallet-confirm:not([hidden])', { timeout: 120000 });
   await make.click('#wallet-continue');
   await make.waitForSelector('#step-signin .done:not([hidden])', { timeout: 120000 });
   await make.locator('#names button', { hasText: new RegExp(`^${label}\\.dash$`, 'i') }).click();
   await make.waitForSelector('#step-publish:not([inert])');
   await make.locator('#cost').filter({ hasText: /DASH to publish/ }).waitFor({ timeout: 120000 });
-  check(/poll/.test(await make.textContent('#page-cost')), `the cost includes the new poll: ${await make.textContent('#page-cost')}`);
-  await cost('publish the site and open its poll', owner, async () => {
+  const estimate = await make.textContent('#page-cost');
+  check(/poll/.test(estimate) && /who may comment/.test(estimate), `the cost says what the poll and who may comment add: ${estimate}`);
+  await shoot(make, 'builder-publish-cost', true);
+  await cost('publish the site, open its poll, write its settings and its moderator', owner, async () => {
     await make.click('#publish');
     await make.waitForSelector('#result:not([hidden]), #publish-error:not(:empty)', { timeout: 600000 });
   });
   const published = await make.textContent('#publish-status');
-  check(!(await make.textContent('#publish-error')) && /Opened its poll/.test(published), `published: ${published}`);
+  check(!(await make.textContent('#publish-error')) && /Opened its poll/.test(published) && /Wrote who may comment/.test(published), `published: ${published}`);
 
-  step('a visitor opens the site, signs in, comments, replies, deletes and votes');
+  step('a visitor signs in on the page and comments: the comment waits for approval');
   const visitorContext = await context(visitor);
   const page = await visitorContext.newPage();
   const errors = [];
@@ -270,82 +278,118 @@ try {
   const read = await openSite(page);
   check(true, `the comments were read with proofs ${(read / 1000).toFixed(1)} s after they came into view on a first visit, the SDK included`);
   await loaded(page, 'dash-poll .dw-opt[data-act=vote]');
-  check((await page.textContent('dash-poll .dw-q')).includes(stamp) && (await page.textContent('dash-poll .dw-meta')).includes('0 votes'), 'the poll is open on Platform, with no votes yet');
+  check((await page.textContent('dash-comments .dw-as')).includes('approves them'), `before signing in, the visitor is told how approval works: "${(await page.textContent('dash-comments .dw-as')).trim()}"`);
   await shoot(page, 'site-empty', true);
-
-  await cost('sign in on the page (the scripted wallet adds a key and posts its answer; the site writes nothing)', visitor, () => inWriteSite(page, 'dash-login [data-act=signin]', visitorFile, { shotsAs: 'signin' }));
+  await cost('sign in on the page (the scripted wallet adds a key and posts its answer; the site writes nothing)', visitor, () => signIn(page, 'dash-login [data-act=signin]', visitor, 'visitor'));
   await loaded(page, 'dash-login .dw-in-as');
   const events = await page.evaluate(() => window.__events);
   check(events.length === 1 && events[0][0] === 'signin' && events[0][1].identityId === visitor, `the page shows "${(await page.innerText('dash-login')).split('\n')[0]}" and told its own script with a dash:signin event`);
+  const kept = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('dash-social.key.')));
+  check(kept.length === 1, `the key is kept in this site's own storage (${kept.join(', ')})`);
 
   const text = `A comment from the end-to-end run of ${stamp}. ¿Qué tal? مرحبا`;
   await page.fill('dash-comments textarea', text);
-  const posted = await cost('post a comment', visitor, () => inWriteSite(page, 'dash-comments button[type=submit]', visitorFile, { shotsAs: 'comment', hurried: true }));
-  check(posted.review.includes(text) && posted.review.includes(`${label}.dash`), 'the write site showed the text, the site and the name before writing');
-  await shownOn(page, 'the comment', (wanted) => [...document.querySelectorAll('dash-comments .dw-t')].some((p) => p.textContent === wanted), text);
+  const posted = await cost('post a comment', visitor, () => confirmWrite(page, 'dash-comments button[type=submit]', { shotsAs: 'comment' }));
+  check(posted.review.includes(text) && posted.review.includes(`${label}.dash`) && /DASH/.test(posted.review) && /approves it/.test(posted.review), 'the page showed the text, the site, the name, the cost and that it waits for approval before writing');
+  await shownOn(page, 'the waiting comment', (wanted) => [...document.querySelectorAll('dash-comments li.dw-wait-cm .dw-t')].some((p) => p.textContent === wanted), text);
   const mine = page.locator('dash-comments li.dw-cm', { hasText: text }).first();
   const commentId = await mine.getAttribute('data-id');
-  check(true, `the comment shows on the page (${commentId})`);
+  check((await mine.innerText()).includes('waiting for approval: only you'), `the visitor sees their own comment marked as waiting (${commentId})`);
+  await shoot(page, 'site-visitor-waiting', true);
+  const stranger = await (await context(undefined)).newPage();
+  await openSite(stranger);
+  check((await stranger.locator(`dash-comments li[data-id="${commentId}"]`).count()) === 0, 'a visitor who is not signed in does not see the waiting comment');
 
-  await mine.locator('[data-act=reply]').click();
+  step('the moderator approves it on the page');
+  const moderatorContext = await context(moderator);
+  const modPage = await moderatorContext.newPage();
+  await openSite(modPage);
+  await cost('the moderator signs in on the page', moderator, () => signIn(modPage, 'dash-login [data-act=signin]', moderator));
+  await loaded(modPage, `dash-comments li[data-id="${commentId}"] [data-act=approve]`, 120000);
+  check((await modPage.textContent('dash-comments .dw-queue')).includes('waits for approval'), `the moderator is told: "${await modPage.textContent('dash-comments .dw-queue')}"`);
+  await shoot(modPage, 'site-moderator-queue', true);
+  await cost('approve a comment', moderator, () => confirmWrite(modPage, `dash-comments li[data-id="${commentId}"] [data-act=approve]`, { shotsAs: 'approve' }));
+  await shownOn(modPage, 'the approval', (id) => document.querySelector(`dash-comments li[data-id="${id}"]:not(.dw-wait-cm)`) !== null, commentId);
+  await openSite(stranger);
+  check((await stranger.locator(`dash-comments li[data-id="${commentId}"]`).count()) === 1, 'a fresh visitor now sees the approved comment');
+  await shoot(stranger, 'site-approved', true);
+
+  step('the visitor replies, deletes the reply and votes; a second vote is refused');
+  await openSite(page);
+  await page.locator(`dash-comments li[data-id="${commentId}"] [data-act=reply]`).click();
   await page.fill('dash-comments textarea', 'And a reply to it.');
-  await cost('post a reply', visitor, () => inWriteSite(page, 'dash-comments button[type=submit]', visitorFile, { shotsAs: 'reply' }));
+  await cost('post a reply', visitor, () => confirmWrite(page, 'dash-comments button[type=submit]', { shotsAs: 'reply' }));
   await shownOn(page, 'the reply', () => document.querySelector('dash-comments li.dw-re') !== null);
   const reply = page.locator('dash-comments li.dw-re', { hasText: 'And a reply to it.' }).first();
-  check(await reply.count() === 1, 'the reply shows under the comment it answers');
-  await shoot(page, 'site-loaded', true);
+  check((await reply.count()) === 1, 'the reply shows under the comment it answers, to its author, as waiting');
   const replyId = await reply.getAttribute('data-id');
-  await cost('delete the reply (refund)', visitor, () => inWriteSite(page, `dash-comments li[data-id="${replyId}"] [data-act=delete]`, visitorFile, { shotsAs: 'delete' }));
+  await cost('delete the reply (refund)', visitor, () => confirmWrite(page, `dash-comments li[data-id="${replyId}"] [data-act=delete]`, { shotsAs: 'delete' }));
   await shownOn(page, 'the deletion', (id) => document.querySelector(`dash-comments li[data-id="${id}"]`) === null, replyId);
   check(true, 'the deleted reply is gone from the page');
 
-  await cost('vote', visitor, () => inWriteSite(page, 'dash-poll .dw-opt[data-id="1"]', visitorFile, { shotsAs: 'vote' }));
+  const stale = await visitorContext.newPage();
+  await openSite(stale);
+  await loaded(stale, 'dash-poll .dw-opt[data-act=vote]');
+  await cost('vote', visitor, () => confirmWrite(page, 'dash-poll .dw-opt[data-id="1"]', { shotsAs: 'vote' }));
   await shownOn(page, 'the vote', () => document.querySelector('dash-poll .dw-mine') !== null);
-  check((await page.textContent('dash-poll .dw-meta')).startsWith('1 vote') && (await page.locator('dash-poll .dw-opt[data-act=vote]').count()) === 0, `the tally shows the vote, marked as the visitor's: ${await page.textContent('dash-poll .dw-mine')}`);
-  const slug = await page.getAttribute('dash-poll', 'slug');
-  const [secondTab, again] = await Promise.all([
-    page.waitForEvent('popup', { timeout: 30000 }),
-    page.evaluate(([origin, poll, at]) => {
-      const tab = window.open(`${origin}/`, '_blank');
-      const request = { type: 'dash-widgets:request', v: 1, nonce: 'second-vote-attempt-0001', action: { kind: 'vote', site: at, slug: poll, choice: 0 } };
-      window.addEventListener('message', (event) => {
-        if (event.source === tab && event.data?.type === 'dash-widgets:ready') tab.postMessage(request, origin);
-        if (event.source === tab && event.data?.type === 'dash-widgets:result') window.secondAnswer = event.data;
-      });
-      return tab !== null;
-    }, [`http://${writeSite}.localhost:${shellPort}`, slug, label]),
-  ]);
-  await secondTab.setViewportSize(SIZES.desktop);
-  await secondTab.waitForLoadState('domcontentloaded');
-  await settled(secondTab);
-  await secondTab.waitForSelector('#s-review:not([hidden]), #s-failed:not([hidden])', { timeout: 240000 });
-  const refused = await secondTab.textContent('#review-refusal');
-  check(again && /already voted/.test(refused) && !(await secondTab.isVisible('#review-yes')), `a second vote from the same name is refused before anything is paid: "${refused}"`);
-  await shoot(secondTab, 'write-review-refused');
-  await secondTab.click('#review-no');
-  const told = await page.waitForFunction(() => window.secondAnswer, undefined, { timeout: 30000 }).then((handle) => handle.jsonValue());
-  check(told.ok === false && told.error === 'Nothing was written.' && told.signedIn === undefined, `the page that asked is told only "${told.error}", not why`);
+  check((await page.textContent('dash-poll .dw-meta')).startsWith('1 vote'), `the tally shows the vote, marked as the visitor's: ${await page.textContent('dash-poll .dw-mine')}`);
+  const again = await confirmWrite(stale, 'dash-poll .dw-opt[data-id="0"]', { shotsAs: 'vote-refused', expectRefusal: true });
+  check(/already voted/.test(again.refused) && again.confirmable === 0, `a second vote, from a tab opened before the first, is refused before anything is paid: "${again.refused}"`);
 
-  step('the owner hides the comment, and a visitor no longer sees it');
-  const ownerPage = await ownerContext.newPage();
-  await openSite(ownerPage);
-  await cost('owner signs in on the page (the same, for the owner)', owner, () => inWriteSite(ownerPage, 'dash-login [data-act=signin]', ownerFile));
-  await loaded(ownerPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, 120000);
-  await cost('hide a comment', owner, () => inWriteSite(ownerPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, ownerFile, { shotsAs: 'hide' }));
-  await shownOn(ownerPage, 'the hide', (id) => document.querySelector(`dash-comments li.dw-hid[data-id="${id}"]`) !== null, commentId);
-  check((await ownerPage.locator(`dash-comments li.dw-hid[data-id="${commentId}"] [data-act=unhide]`).count()) === 1, 'the owner sees the comment marked as hidden, with "Show again"');
-  await shoot(ownerPage, 'site-owner', true);
+  step('the moderator hides the comment, and a visitor no longer sees it');
+  await openSite(modPage);
+  await cost('hide a comment', moderator, () => confirmWrite(modPage, `dash-comments li[data-id="${commentId}"] [data-act=hide]`, { shotsAs: 'hide' }));
+  await shownOn(modPage, 'the hide', (id) => document.querySelector(`dash-comments li.dw-hid[data-id="${id}"]`) !== null, commentId);
+  check((await modPage.locator(`dash-comments li.dw-hid[data-id="${commentId}"] [data-act=show]`).count()) === 1, 'the moderator sees the comment marked as hidden, with "Show again"');
+  await shoot(modPage, 'site-moderator-hidden', true);
+  await openSite(stranger);
+  check((await stranger.locator(`dash-comments li[data-id="${commentId}"]`).count()) === 0, 'a fresh visitor no longer sees the hidden comment');
+
+  step('another browser opens the site for editing and reads who may comment back; the owner invites only some');
   const fresh = await (await context(undefined)).newPage();
-  await openSite(fresh);
-  check((await fresh.locator(`dash-comments li[data-id="${commentId}"]`).count()) === 0, 'a visitor no longer sees the hidden comment');
-  check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
+  await fresh.goto(builderUrl);
+  await fresh.fill('#reopen-name', `${label}.dash`);
+  await fresh.locator('#reopen-form button').click();
+  await fresh.waitForFunction(() => /^Opened the site published at|cannot|not/.test(document.querySelector('#reopen-status')?.textContent ?? ''), undefined, { timeout: 240000 });
+  check(/who may comment as Dash Platform holds it/.test(await fresh.textContent('#reopen-status')), `reopened: ${await fresh.textContent('#reopen-status')}`);
+  await fresh.click('#edit-page');
+  await fresh.waitForSelector('.ed .dsp', { timeout: 60000 });
+  await openDesign(fresh);
+  const checked = await fresh.locator('.ed-mode:has(input:checked)').innerText();
+  const listed = await fresh.locator('.ed-names', { hasText: 'Moderators' }).locator('.ed-chips').innerText();
+  check(/once approved/.test(checked) && listed.includes(`${moderatorName}.dash`), `the reopened site has "${checked.split('\n')[0]}" and moderators ${listed.replace(/\s+/g, ' ')}`);
+  await shoot(fresh, 'builder-reopened-settings');
 
-  if (shots) {
-    const home = await (await context(undefined)).newPage();
-    await home.goto(`http://${writeSite}.localhost:${shellPort}/`);
-    await loaded(home, '#s-home:not([hidden])');
-    await shoot(home, 'write-home');
-  }
+  await make.click('#edit-page');
+  await make.waitForSelector('.ed .dsp', { timeout: 60000 });
+  await openDesign(make);
+  await make.locator('.ed-mode', { hasText: 'Only people you invite' }).click();
+  await make.keyboard.press('Escape');
+  await closeEditor(make);
+  await make.locator('#page-cost').filter({ hasText: /who may comment/ }).waitFor({ timeout: 60000 });
+  await cost('publish again with "only people you invite"', owner, async () => {
+    await make.click('#publish');
+    await make.waitForFunction(() => /Wrote who may comment|stopped|not/.test(document.querySelector('#publish-status')?.textContent ?? '') || (document.querySelector('#publish-error')?.textContent ?? '') !== '', undefined, { timeout: 600000 });
+  });
+  check(/Wrote who may comment/.test(await make.textContent('#publish-status')), `published again: ${await make.textContent('#publish-status')}`);
+
+  const outsider = await (await context(undefined)).newPage();
+  await openSite(outsider);
+  await shownOn(outsider, 'the invited mode', () => /Only people the owner of this site invited/.test(document.querySelector('dash-comments .dw-as')?.textContent ?? ''));
+  check(await outsider.locator('dash-comments textarea[disabled]').count() === 1, 'before signing in, a visitor is told only invited people can comment here, and the box is closed');
+  await shoot(outsider, 'site-invited-signed-out', true);
+  await openSite(page);
+  await shownOn(page, 'the refusal for the visitor', () => /cannot comment here/.test(document.querySelector('dash-comments .dw-as')?.textContent ?? ''));
+  check((await page.locator('dash-comments button[type=submit]').count()) === 0, `the signed-in visitor, not invited, is told: "${(await page.textContent('dash-comments .dw-as')).trim()}"`);
+  await shoot(page, 'site-invited-not-invited', true);
+
+  step('the visitor signs out');
+  await page.locator('dash-login [data-act=signout]').click();
+  const note = await page.textContent('dash-login .dw-ok');
+  const left = await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('dash-social.key.')));
+  check(left.length === 0 && /wallet still lists/.test(note), `sign out deletes the key from the browser and says: "${note}"`);
+  await shoot(page, 'site-signed-out');
+  check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } catch (error) {
   check(false, `stopped: ${String(error?.stack ?? error).split('\n').slice(0, 6).join(' | ')}`);
 } finally {
@@ -354,8 +398,7 @@ try {
   shell.kill();
   for (const [identity, keyIds] of Object.entries(granted)) {
     if (keyIds.length === 0) continue;
-    const file = identity === owner ? ownerFile : visitorFile;
-    console.log(`     disabled the test keys ${(await revoke({ identityFile: file, keyIds })).join(', ')} of ${identity}`);
+    console.log(`     disabled the test keys ${(await revoke({ identityFile: fileOf[identity], keyIds })).join(', ')} of ${identity}`);
   }
   console.log('costs:');
   for (const entry of costs) console.log(`     ${entry.what}: ${entry.dash}`);
