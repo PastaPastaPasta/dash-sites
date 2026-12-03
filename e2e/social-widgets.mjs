@@ -128,14 +128,37 @@ async function shownOn(page, what, test, arg) {
   console.log(`     ${what} shows after a reload`);
 }
 
+const visited = new WeakMap();
+/**
+ * Waits until `page` has stayed on one document for a while, on its first visit to an address in
+ * its browser profile. The shell shows a site with keys it has not proved yet, and loads every open
+ * page again if its own proof does not bear one of them out: what was done on the first copy of
+ * the page (a scroll, a wallet request) is gone by then.
+ */
+async function settled(page, quietMs = 6000) {
+  const seen = visited.get(page.context()) ?? visited.set(page.context(), new Set()).get(page.context());
+  const origin = new URL(page.url()).origin;
+  if (seen.has(origin)) return;
+  let last = Date.now();
+  const moved = (frame) => {
+    if (frame === page.mainFrame()) last = Date.now();
+  };
+  page.on('framenavigated', moved);
+  while (Date.now() - last < quietMs) await page.waitForTimeout(250);
+  page.off('framenavigated', moved);
+  seen.add(origin);
+}
+
 /** Opens the published site, waiting through the shell's first-visit steps. */
 async function openSite(page) {
   for (let tries = 0; ; tries++) {
     try {
       await page.goto(site, { waitUntil: 'domcontentloaded' });
+      await settled(page);
+      const revealed = Date.now();
       await reveal(page);
       await loaded(page, 'dash-comments .dw-list, dash-comments .dw-empty');
-      return;
+      return Date.now() - revealed;
     } catch (error) {
       console.log(`     try ${tries + 1}: the page shows ${(await page.innerText('dash-comments').catch(() => page.title())).replace(/\s+/g, ' ').slice(0, 160)}`);
       if (tries === 3) throw error;
@@ -148,6 +171,8 @@ async function openSite(page) {
 async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusal, hurried } = {}) {
   const [tab] = await Promise.all([page.waitForEvent('popup', { timeout: 30000 }), page.click(selector)]);
   await tab.setViewportSize(SIZES.desktop);
+  await tab.waitForLoadState('domcontentloaded');
+  await settled(tab);
   const at = async (wanted) =>
     tab.waitForSelector(wanted, { timeout: 240000 }).catch(async (error) => {
       console.log(`     the write site shows: ${(await tab.innerText('main').catch(() => '(closed)')).replace(/\s+/g, ' ').slice(0, 300)}`);
@@ -164,6 +189,15 @@ async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusa
     await tab.click('#answered-yes');
     await at('#s-review:not([hidden]), #s-failed:not([hidden])');
   }
+  if (hurried) {
+    // As a visitor would who was clicking fast on the page when the tab opened over it.
+    const box = await tab.locator('#review-yes').boundingBox();
+    for (let n = 0; n < 15; n++) {
+      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await tab.waitForTimeout(200);
+    }
+    check(!tab.isClosed() && (await tab.isVisible('#s-review')) && (await tab.isDisabled('#review-yes')), 'clicking on and on where the confirm button is, for 3 s from the moment it shows, confirms nothing');
+  }
   const review = (await tab.innerText('main')).replace(/\s+/g, ' ');
   if (shotsAs) await shoot(tab, `write-review-${shotsAs}`);
   if (expectRefusal) {
@@ -171,14 +205,6 @@ async function inWriteSite(page, selector, identityFile, { shotsAs, expectRefusa
     await tab.click('#review-no');
     await tab.waitForEvent('close', { timeout: 30000 }).catch(() => undefined);
     return { review, refused };
-  }
-  if (hurried) {
-    const box = await tab.locator('#review-yes').boundingBox();
-    for (let n = 0; n < 12; n++) {
-      await tab.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await tab.waitForTimeout(200);
-    }
-    check(!tab.isClosed() && (await tab.isVisible('#s-review')) && (await tab.isDisabled('#review-yes')), 'clicking on and on where the confirm button is, for 2.4 s, confirms nothing');
   }
   await tab.waitForSelector('#review-yes:not([disabled])');
   await tab.click('#review-yes');
@@ -241,9 +267,8 @@ try {
     document.addEventListener('dash:signin', (event) => window.__events.push(['signin', event.detail]));
     document.addEventListener('dash:signout', () => window.__events.push(['signout']));
   });
-  const opened = Date.now();
-  await openSite(page);
-  check(true, `the comments were read with proofs in ${((Date.now() - opened) / 1000).toFixed(1)} s on a first visit, the SDK included`);
+  const read = await openSite(page);
+  check(true, `the comments were read with proofs ${(read / 1000).toFixed(1)} s after they came into view on a first visit, the SDK included`);
   await loaded(page, 'dash-poll .dw-opt[data-act=vote]');
   check((await page.textContent('dash-poll .dw-q')).includes(stamp) && (await page.textContent('dash-poll .dw-meta')).includes('0 votes'), 'the poll is open on Platform, with no votes yet');
   await shoot(page, 'site-empty', true);
@@ -291,6 +316,8 @@ try {
     }, [`http://${writeSite}.localhost:${shellPort}`, slug, label]),
   ]);
   await secondTab.setViewportSize(SIZES.desktop);
+  await secondTab.waitForLoadState('domcontentloaded');
+  await settled(secondTab);
   await secondTab.waitForSelector('#s-review:not([hidden]), #s-failed:not([hidden])', { timeout: 240000 });
   const refused = await secondTab.textContent('#review-refusal');
   check(again && /already voted/.test(refused) && !(await secondTab.isVisible('#review-yes')), `a second vote from the same name is refused before anything is paid: "${refused}"`);
