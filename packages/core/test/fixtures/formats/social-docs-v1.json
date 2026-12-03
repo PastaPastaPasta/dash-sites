@@ -1,0 +1,104 @@
+{
+  "about": "Version 1 documents of all six dash-sites-social types, as the widgets and the builder wrote them to the read-only testnet contract 7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y for comments-demo-2612.dash in the runs of e2e/social-widgets.mjs on 2026-12-03, read back with the SDK. Identifier properties are base58. Never regenerate or edit.",
+  "identifierProperties": [
+    "site",
+    "replyTo",
+    "comment",
+    "author",
+    "poll",
+    "identity"
+  ],
+  "documents": [
+    {
+      "type": "comment",
+      "id": "7XAxzakPaKzXyZzfJu6VsazW9CXqMWRrhNuYYWxHKdT8",
+      "ownerId": "592FwjVgd3N7xE9BSnSKF1tMxLLhPhAbhfNuUk2FxmZg",
+      "createdAt": 1796319042387,
+      "revision": 1,
+      "properties": {
+        "label": "rawpath2026",
+        "normalizedLabel": "rawpath2026",
+        "normalizedParentDomainName": "dash",
+        "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
+        "text": "A comment from the end-to-end run of 2026-12-03 17:28. ¿Qué tal? مرحبا",
+        "thread": "/",
+        "v": 1
+      }
+    },
+    {
+      "type": "settings",
+      "id": "5Wtsux8T3v3a6QsPsxnJxLGbax2HPTpHvooqhNVqJ693",
+      "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
+      "createdAt": 1796319005967,
+      "updatedAt": 1796320521370,
+      "revision": 4,
+      "properties": {
+        "mode": 2,
+        "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
+        "v": 1
+      }
+    },
+    {
+      "type": "member",
+      "id": "FgUXf1TQgpHHdHXzkoQ5NVboeQbiiL2S8pFpTWHN3jE5",
+      "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
+      "createdAt": 1796319007763,
+      "updatedAt": 1796319007763,
+      "revision": 1,
+      "properties": {
+        "identity": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+        "role": 1,
+        "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
+        "v": 1
+      }
+    },
+    {
+      "type": "poll",
+      "id": "8VqZrekzMWqiHYc3oEymJeFTpR9gxgXVnasShv5g4s9H",
+      "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
+      "createdAt": 1796319003099,
+      "revision": 1,
+      "properties": {
+        "options": [
+          "Building on Dash Platform",
+          "Running a masternode",
+          "Paying with Dash in shops"
+        ],
+        "question": "Which talk should open the meetup? (2026-12-03 17:28)",
+        "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
+        "slug": "p-2642c94b5edb",
+        "v": 1
+      }
+    },
+    {
+      "type": "decision",
+      "id": "4gvSWwwyTqi469LDYJr6d5VxiE8ivcma7nPcxAWPy6Sv",
+      "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
+      "createdAt": 1796319086810,
+      "updatedAt": 1796319136501,
+      "revision": 2,
+      "properties": {
+        "comment": "7XAxzakPaKzXyZzfJu6VsazW9CXqMWRrhNuYYWxHKdT8",
+        "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
+        "state": 1,
+        "thread": "/",
+        "v": 1
+      }
+    },
+    {
+      "type": "vote",
+      "id": "3PJeyphfbAFWojSXu4YZgKMDpuPdoLQcaTTugaXzFP6n",
+      "ownerId": "592FwjVgd3N7xE9BSnSKF1tMxLLhPhAbhfNuUk2FxmZg",
+      "createdAt": 1796319115420,
+      "revision": 1,
+      "properties": {
+        "choice": 1,
+        "label": "rawpath2026",
+        "normalizedLabel": "rawpath2026",
+        "normalizedParentDomainName": "dash",
+        "poll": "8VqZrekzMWqiHYc3oEymJeFTpR9gxgXVnasShv5g4s9H",
+        "v": 1
+      }
+    }
+  ]
+}

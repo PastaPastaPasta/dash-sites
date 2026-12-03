@@ -19,7 +19,7 @@ export const WIDGET_CSS = [
   '.dw-as{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;font-size:.9rem;color:var(--dw-muted);min-height:2.6rem}',
   '.dw-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.6rem;padding:.5em 1.2em;font:inherit;font-size:.95rem;font-weight:650;color:var(--dw-on);background:var(--dw-accent);border:1.5px solid var(--dw-accent);border-radius:var(--dw-r);cursor:pointer}',
   '.dw-btn:disabled{opacity:.6;cursor:default}',
-  '.dw-ghost{color:var(--dw-link);background:none}',
+  '.dw-btn.dw-ghost{color:var(--dw-link);background:none}',
   '.dw-more{width:100%;margin-top:1em}',
   '.dw-a{padding:2px 0;font:inherit;font-size:.85rem;color:var(--dw-link);background:none;border:0;cursor:pointer;text-decoration:underline;text-underline-offset:2px}',
   '.dw-a:disabled{color:var(--dw-muted);cursor:default}',

@@ -401,7 +401,15 @@ try {
   shell.kill();
   for (const [identity, keyIds] of Object.entries(granted)) {
     if (keyIds.length === 0) continue;
-    console.log(`     disabled the test keys ${(await revoke({ identityFile: fileOf[identity], keyIds })).join(', ')} of ${identity}`);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        console.log(`     disabled the test keys ${(await revoke({ identityFile: fileOf[identity], keyIds })).join(', ')} of ${identity}`);
+        break;
+      } catch (error) {
+        console.log(`     could not disable keys ${keyIds.join(', ')} of ${identity} (try ${attempt}): ${String(error?.message ?? error).slice(0, 200)}`);
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      }
+    }
   }
   console.log('costs:');
   for (const entry of costs) console.log(`     ${entry.what}: ${entry.dash}`);
