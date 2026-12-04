@@ -890,7 +890,6 @@ export class SocialWriter extends SocialReader {
     let signed = signAt(nonce);
     let sends = 0;
     let bumps = 0;
-    const settings = { ...this.settings, retries: 0 };
     return {
       get id() {
         return signed.id;
@@ -899,7 +898,7 @@ export class SocialWriter extends SocialReader {
         for (;;) {
           const transition = StateTransition.fromBytes(signed.bytes);
           try {
-            await this.sdk.stateTransitions.broadcastStateTransition(transition, settings);
+            await this.sdk.stateTransitions.broadcastStateTransition(transition, this.settings);
           } catch (error) {
             // Bytes refused for their nonce the first time they are sent never reached a block, so
             // signing again at the next nonce cannot write twice.
@@ -911,7 +910,7 @@ export class SocialWriter extends SocialReader {
             throw error;
           }
           sends++;
-          await this.sdk.stateTransitions.waitForResponse(transition, settings);
+          await this.sdk.stateTransitions.waitForResponse(transition, this.settings);
           return;
         }
       },

@@ -117,6 +117,9 @@ describe('refused writes', () => {
     expect(explainWriteError(new Error('something odd'))).toBe('Dash Platform did not take this: something odd');
     expect(explainWriteError(new Error('no answer from 1.2.3.4:1443 within 30000 ms'))).toMatch(/Nothing was written/);
     expect(explainWriteError(new Error('no answer from 1.2.3.4:1443 within 30000 ms'), true)).toMatch(/may or may not have been written/);
+    expect(explainWriteError(new Error('Request expired before a node answered'), true)).toMatch(/may or may not have been written/);
+    expect(explainWriteError(new Error('Identity public key 7 expired at 5 ms and can no longer sign (block time 9 ms)'))).toMatch(/sign-in has expired/);
+    expect(explainWriteError(new Error('Identity public key 7 has spent its whole budget and can no longer sign'))).toMatch(/allowance/);
   });
 });
 
