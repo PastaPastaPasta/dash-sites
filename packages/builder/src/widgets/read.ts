@@ -156,25 +156,34 @@ export interface Moderated extends Heights {
   decisions: Decision[];
 }
 
-/** Read again until no part of it is older than block `floor`: what was hidden at a block already shown stays hidden. */
-export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[], floor = site.height): Promise<Moderated> {
+/**
+ * Read again until no part of it is older than block `floor`, so that what was hidden at a block
+ * already shown stays hidden, and until every part was proved at the same block: parts from
+ * different blocks can miss a decision that moved between them, such as a hide on one comment
+ * followed by its author's unmuting. When the nodes keep answering from different blocks, a widget
+ * that shows nothing yet (`shown` false) draws the last such answer rather than nothing; one that
+ * shows a thread keeps what it shows.
+ */
+export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[], floor = site.height, shown = false): Promise<Moderated> {
   const { social } = await connect(network);
-  const read = async (least: number): Promise<Moderated> => {
-    const [moderation, decisions] = await Promise.all([
-      social.moderation({ id: site.siteId, ownerId: site.ownerId }),
-      social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
-    ]);
-    const heights = heightsOf([moderation, ...(comments.length > 0 ? [decisions] : [])]);
-    if (heights.height < least) throw new Behind('who may comment', heights.height, least);
-    return { moderation: moderation.value, decisions: decisions.value, ...heights };
-  };
-  const first = await again(() => read(floor));
-  if (first.top === first.height) return first;
-  // Parts proved at different blocks can miss a decision that moved between them, such as a hide on one
-  // comment followed by its author's unmuting: read once more, none of it older than the newest part.
-  // A node still a block behind must not keep the thread from being drawn, so the first pass, which
-  // is no older than anything shown, stands when the second cannot be had.
-  return read(first.top).catch(() => first);
+  let mixed: Moderated | undefined;
+  try {
+    return await again(async () => {
+      const [moderation, decisions] = await Promise.all([
+        social.moderation({ id: site.siteId, ownerId: site.ownerId }),
+        social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
+      ]);
+      const heights = heightsOf([moderation, ...(comments.length > 0 ? [decisions] : [])]);
+      if (heights.height < floor) throw new Behind('who may comment', heights.height, floor);
+      const read = { moderation: moderation.value, decisions: decisions.value, ...heights };
+      if (heights.top === heights.height) return read;
+      mixed = read;
+      throw new Behind('part of who may comment', heights.height, heights.top);
+    });
+  } catch (error) {
+    if (mixed && !shown && error instanceof Behind) return mixed;
+    throw error;
+  }
 }
 
 /** The comments of the pages read so far that `viewerId` sees, each with its status. */

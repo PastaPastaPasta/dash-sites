@@ -365,9 +365,10 @@ some part is older: a hide proved at block 105 can never be undone by a
 decisions are separate queries, and their answers can come from different
 blocks; a decision that moved between two of them (a hide on one comment,
 then its author unmuted) could be missed by both. When the parts differ, the
-widget reads them once more, none older than the newest of the first pass;
-if a node is still behind, the first pass stands, which is no older than
-anything the widget has shown. Of two reads under way, a refresh and a "Show
+widget reads them again, up to three times, until all are one block's. If
+the nodes keep answering from different blocks, a widget that shows a thread
+keeps what it shows, and one that shows nothing yet draws the last answer
+rather than nothing. Of two reads under way, a refresh and a "Show
 more", only the one begun last is drawn, and the block a later read must
 reach never goes down. It reads everything again when the tab comes back
 into view and when the visitor signs in or out. The writers of

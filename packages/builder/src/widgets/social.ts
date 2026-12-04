@@ -513,7 +513,7 @@ class CommentsWidget {
    */
   private async moderated(comments: Read.Comment[], floor: number): Promise<Read.Moderated> {
     const read = this.read as typeof Read;
-    return read.readModeration(NETWORK, this.site as Read.SiteOnPlatform, comments, floor);
+    return read.readModeration(NETWORK, this.site as Read.SiteOnPlatform, comments, floor, this.data !== undefined);
   }
 
   /** Reads the first page again, with the site's settings, members and decisions. `quiet` keeps what is shown meanwhile. */

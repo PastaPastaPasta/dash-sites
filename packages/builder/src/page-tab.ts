@@ -35,6 +35,8 @@ export interface PageTabOptions {
   pollsOpen(siteId: string, slugs: string[]): Promise<string[]>;
   /** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring the names given. */
   moderationOpen(siteId: string, preferred: string[]): Promise<HeldModeration>;
+  /** A publish is under way: the editor stays closed, since the publish may put what Platform holds into the page. */
+  publishing(): boolean;
   /** Called whenever the page or its images change. */
   onChange(): void;
 }
@@ -123,8 +125,8 @@ const DRAFT_NOTES = {
 
 function save(): void {
   const saved = savePageDraft(options.storage, model, siteAssets());
-  // With the draft, so that a reload never pairs this draft with what another tab knows.
-  if (socialReady(options.network)) savePublished();
+  // With the draft, and only when it was written, so that a reload never pairs a draft with what another tab knows.
+  if (socialReady(options.network) && (saved === 'saved' || saved === 'without-images')) savePublished();
   draftNote = DRAFT_NOTES[saved];
 }
 
@@ -182,15 +184,22 @@ function render(): void {
   $('page-draft').textContent = blank ? '' : [missing > 0 ? `${missing === 1 ? 'One picture was' : `${missing} pictures were`} not kept with the draft; add ${missing === 1 ? 'it' : 'them'} again in the editor.` : '', draftNote].filter(Boolean).join(' ');
 }
 
+/** The editor is open: it holds its own copy of the page, which a publish must not change under it. */
+export const pageEditing = (): boolean => editing;
+
 async function openEditor(button: HTMLButtonElement): Promise<void> {
   if (reopening || editing) return;
+  if (options.publishing()) {
+    $('page-error').textContent = 'Your site is being published. Open the editor when that is done.';
+    return;
+  }
   const text = button.textContent;
   button.disabled = true;
   button.textContent = 'Loading the editor…';
   $('page-error').textContent = '';
   try {
     const editor = await import('./editor/editor.js');
-    if (reopening) return;
+    if (reopening || options.publishing()) return;
     if (isBlankModel(model)) setPageModel(starterPage(model.theme));
     editor.openEditor({
       model,
@@ -281,8 +290,8 @@ export function mountPageTab(given: PageTabOptions): void {
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
-  onPublishedChange(() => {
-    save();
+  onPublishedChange((kept) => {
+    if (kept) save();
     render();
   });
   mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, network: options.network, use: useTemplate });

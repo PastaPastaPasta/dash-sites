@@ -29,7 +29,7 @@ import { browserFetchers } from './elsewhere.js';
 import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
-import { adoptModeration, listedNames, mountPageTab, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
+import { adoptModeration, listedNames, mountPageTab, pageEditing, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
 import { lookAtPublished, ModerationConflict, moderationChanges, onPublishedChange, planModeration, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
 import { describeSource, importSite, ImportError } from './import-url.js';
 
@@ -719,6 +719,9 @@ async function resolveMembers(reader: EvoWriter, spec: ModerationSpec): Promise<
 
 type Live = LiveModeration<Member, Settings>;
 
+/** By site record: the identities whose member record this tab deleted for a new role it has not written yet. */
+const unlisted = new Map<string, Set<string>>();
+
 /** Who may comment on a site record as Platform holds it now: the mode, the settings record and every member record, by identity. */
 async function liveModeration(siteId: string): Promise<Live> {
   const reader = await socialReader();
@@ -746,7 +749,7 @@ async function applyModeration(
     if ((error as Error)?.name === 'NewerSocialFormatError') throw new ModerationConflict(`Who may comment on ${site.label}.dash was set by a newer builder. Reload the builder to get the latest version, then publish.`);
     throw error;
   }
-  const plan = planModeration(site.label, site.id, spec, resolved, base, live);
+  const plan = planModeration(site.label, site.id, spec, resolved, base, live, unlisted.get(site.id));
   const writes = (plan.mode ? 1 : 0) + plan.put.length + plan.remove.length;
   if (writes > 0 && !key) {
     throw new Error('who may comment could not be set: this sign-in cannot write it, so the site was not pointed at the new version. Sign out, sign in with DashPay again and approve both keys it asks for, then publish again.');
@@ -757,7 +760,14 @@ async function applyModeration(
   }
   for (const member of plan.put) {
     say(`Listing ${member.name}.dash as ${member.role === 'moderator' ? 'a moderator' : 'an invited commenter'}…`);
-    await key!.putMember(site.id, member.identityId, member.role, member.current);
+    // A new role is a delete and a new record. Between the two the identity is off the list, and
+    // a publish that stops there must be able to finish it without taking that for a change made elsewhere.
+    if (member.current) {
+      await key!.removeMember(member.current.id);
+      unlisted.set(site.id, new Set([...(unlisted.get(site.id) ?? []), member.identityId]));
+    }
+    await key!.putMember(site.id, member.identityId, member.role);
+    unlisted.get(site.id)?.delete(member.identityId);
   }
   for (const { record } of plan.remove) {
     say('Taking a name off the comment list…');
@@ -833,7 +843,7 @@ async function publish(): Promise<void> {
   const destination = chosen;
   const files = bundle;
   const key = social;
-  if (!signer || !destination || !files || publishing || working > 0) return;
+  if (!signer || !destination || !files || publishing || working > 0 || pageEditing()) return;
   if (expiring(signer)) {
     $('publish-error').textContent = 'Your wallet sign-in has run out. Sign out, sign in with DashPay again, then publish.';
     return;
@@ -963,7 +973,7 @@ function start(): void {
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
-  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, onChange: refresh });
+  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: refresh });
   onPublishedChange(refresh);
   const price = (file: SiteFile): string | undefined => {
     if (!currentFees()) return 'cost not known yet';

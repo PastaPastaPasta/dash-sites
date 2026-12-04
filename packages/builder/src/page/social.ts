@@ -96,7 +96,7 @@ let read: Published | undefined;
 /** The name the builder is looking at: `currentPublished` is what its site holds. */
 let shown: string | undefined;
 let store: KeyValue | undefined;
-const listeners = new Set<() => void>();
+const listeners = new Set<(kept: boolean) => void>();
 const KEPT = 8;
 
 /**
@@ -150,8 +150,17 @@ export function decodePublished(text: string | null): Published[] | undefined {
   return out;
 }
 
-const changed = (): void => {
-  for (const listener of listeners) listener();
+/** `kept`: what the builder keeps in the browser changed, and is to be saved with the draft. */
+const changed = (kept = false): void => {
+  for (const listener of listeners) listener(kept);
+};
+
+const fromNewerBuilder = (text: string | null): boolean => {
+  try {
+    return Number((JSON.parse(text ?? 'null') as { v?: unknown } | null)?.v) > 1;
+  } catch {
+    return false;
+  }
 };
 
 /** Keeps the baselines in `given` from now on, and takes those kept there before. */
@@ -170,11 +179,16 @@ export function keepPublishedIn(given: KeyValue | undefined): void {
   changed();
 }
 
-/** Writes the baselines this tab holds: called with every save of the draft, so that the two stay one tab's. */
+/**
+ * Writes the baselines this tab holds. Called only with a save of the draft that was written, so
+ * that the two in the browser are always one tab's. Baselines a newer builder wrote are left as
+ * they are, as its draft is.
+ */
 export function savePublished(): void {
   try {
-    if (paired.size > 0) store?.setItem(PUBLISHED_KEY, encodePublished([...paired.values()]));
-    else store?.removeItem(PUBLISHED_KEY);
+    if (!store || fromNewerBuilder(store.getItem(PUBLISHED_KEY))) return;
+    if (paired.size > 0) store.setItem(PUBLISHED_KEY, encodePublished([...paired.values()]));
+    else store.removeItem(PUBLISHED_KEY);
   } catch {
     // this browser keeps nothing more; the baselines last until the page is closed
   }
@@ -188,10 +202,9 @@ export function setPublished(next: Published): void {
     paired.set(next.label, next);
     for (const label of [...paired.keys()].slice(0, Math.max(0, paired.size - KEPT))) paired.delete(label);
     if (read?.label === next.label) read = undefined;
-    savePublished();
   }
   shown = next.label;
-  changed();
+  changed(!next.unpaired);
 }
 
 /** The builder looks at the site of `label` now. */
@@ -205,11 +218,10 @@ export function forgetPublished(): void {
   paired = new Map();
   read = undefined;
   shown = undefined;
-  savePublished();
-  changed();
+  changed(true);
 }
 
-export function onPublishedChange(listener: () => void): () => void {
+export function onPublishedChange(listener: (kept: boolean) => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -335,9 +347,19 @@ export class ModerationConflict extends Error {
  * its own: one already on Platform is not written again, one whose record changed elsewhere since
  * `base` stops the publish, and changes made elsewhere to what the owner did not edit are kept.
  * Names are resolved to identities; one identity listed under two names is listed once, as moderator
- * if either says so. Members the editor does not show are kept. Throws `ModerationConflict`.
+ * if either says so. Members the editor does not show are kept. `unlisted` are the identities whose
+ * record this builder deleted to give them a new role without writing the new one yet: their absence
+ * is its own doing, not a change made elsewhere. Throws `ModerationConflict`.
  */
-export function planModeration<R extends MemberRecord>(siteLabel: string, siteId: string, spec: ModerationSpec, resolved: readonly ResolvedMember[], base: Published, live: LiveModeration<R>): ModerationPlan<R> {
+export function planModeration<R extends MemberRecord>(
+  siteLabel: string,
+  siteId: string,
+  spec: ModerationSpec,
+  resolved: readonly ResolvedMember[],
+  base: Published,
+  live: LiveModeration<R>,
+  unlisted: ReadonlySet<string> = new Set(),
+): ModerationPlan<R> {
   const site = `${siteLabel}.dash`;
   const changedElsewhere = (what: string): ModerationConflict =>
     new ModerationConflict(`${what} on ${site} was changed on Dash Platform since this builder read it, from another tab or browser. Open the site again to see what it holds now, make your changes, then publish.`);
@@ -356,8 +378,7 @@ export function planModeration<R extends MemberRecord>(siteLabel: string, siteId
     const now = live.records.get(member.identityId);
     if (before === member.role || now?.role === member.role) continue;
     if (now && now.role === undefined) throw new ModerationConflict(`${member.name}.dash is listed on ${site} in a way a newer builder wrote. Reload the builder to get the latest version, then publish.`);
-    // A new role is a delete and a new record: with the record gone and no new one, an earlier publish stopped between the two.
-    if (now?.role !== before && !(now === undefined && before !== undefined)) throw changedElsewhere(`Whether ${member.name}.dash may comment`);
+    if (now?.role !== before && !(now === undefined && unlisted.has(member.identityId))) throw changedElsewhere(`Whether ${member.name}.dash may comment`);
     put.push({ ...member, ...(now ? { current: now } : {}) });
   }
   const remove: ModerationPlan<R>['remove'] = [];

@@ -6,7 +6,7 @@ import { toHtml } from '../src/page/markup.js';
 import { loadPageDraft, savePageDraft } from '../src/page/draft.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, ModerationConflict, moderationChanges, moderationOfModel, newPolls, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
+import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, savePublished, ModerationConflict, moderationChanges, moderationOfModel, newPolls, onPublishedChange, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -180,9 +180,14 @@ describe('who may comment, at publish', () => {
     const kv = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) };
     keepPublishedIn(kv);
     setPublished(opened);
+    expect(store.has(PUBLISHED_KEY)).toBe(false);
+    savePublished();
     forgetPublished();
+    savePublished();
     expect(store.has(PUBLISHED_KEY)).toBe(false);
     setPublished(opened);
+    savePublished();
+    forgetPublished();
     keepPublishedIn(kv);
     const restored = publishedFor('alice');
     expect(restored).toEqual(opened);
@@ -190,7 +195,11 @@ describe('who may comment, at publish', () => {
     expect(decodePublished('{"v":1,"sites":[{"label":"alice","polls":[],"mode":"open","members":[["x","owner"]],"names":[]}]}')).toBeUndefined();
     expect(decodePublished('{"v":2,"sites":[]}')).toBeUndefined();
     expect(decodePublished('not json')).toBeUndefined();
+    store.set(PUBLISHED_KEY, '{"v":2,"sites":"of a newer builder"}');
+    savePublished();
     forgetPublished();
+    savePublished();
+    expect(store.get(PUBLISHED_KEY)).toBe('{"v":2,"sites":"of a newer builder"}');
     keepPublishedIn(undefined);
   });
 
@@ -214,9 +223,14 @@ describe('who may comment, at publish', () => {
     expect(JSON.parse(encodePublished(read))).toEqual(JSON.parse(text));
   });
 
-  it('keeps what it knows of a site while the builder looks at another, and does not keep what it only read for an estimate', () => {
-    const opened = base({ label: 'a11ce', mode: 'open', members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
+  it('keeps what it knows of a site while the builder looks at another, and neither keeps nor saves what it only read for an estimate', () => {
+    const opened = base({ label: 'a11ce', siteId: 'BhkxJ8AxTtyFojPuV5nZ1qsEQHy3K7vzEJPj9Mf1Xb9v', mode: 'open', members: new Map([['5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA', 'moderator']]), names: new Map([['b0b', '5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA']]) });
+    const store = new Map<string, string>();
+    keepPublishedIn({ getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) });
+    const kept: boolean[] = [];
+    const stop = onPublishedChange((value) => kept.push(value));
     forgetPublished();
+    kept.length = 0;
     setPublished(opened);
     setPublished({ label: 'car01', polls: new Set(), mode: 'invited', members: new Map(), names: new Map(), unpaired: true });
     expect(publishedFor('carol')?.mode).toBe('invited');
@@ -224,7 +238,12 @@ describe('who may comment, at publish', () => {
     setPublished({ label: 'dave', polls: new Set(), mode: 'open', members: new Map(), names: new Map(), unpaired: true });
     expect(publishedFor('carol')).toBeUndefined();
     expect(publishedFor('alice')).toEqual(opened);
+    expect(kept).toEqual([true, false, false]);
+    savePublished();
+    expect(decodePublished(store.get(PUBLISHED_KEY) ?? null)).toEqual([opened]);
+    stop();
     forgetPublished();
+    keepPublishedIn(undefined);
   });
 
   it('does not reopen a site after a reload that follows another tab\'s publish: the draft comes back with the baselines of the tab that saved it', async () => {
@@ -264,11 +283,13 @@ describe('who may comment, at publish', () => {
     vi.resetModules();
   });
 
-  it('writes the new record of a role change whose delete landed and whose create did not', () => {
+  it('writes the new record of a role change whose delete this builder made and whose create failed, and stops when the record went elsewhere', () => {
     const opened = base({ members: new Map([['B', 'commenter']]), names: new Map([['b0b', 'B']]) });
-    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, { mode: 'approve', records: records([]) });
+    const gone = { mode: 'approve' as const, records: records([]) };
+    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, gone, new Set(['B']));
     expect(writes(plan)).toEqual(['put B:moderator']);
     expect(plan.put[0]).not.toHaveProperty('current');
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, gone)).toThrow(/changed on Dash Platform/);
   });
 
   it('estimates every name as new and the settings as first written while what the site holds is not known', () => {
