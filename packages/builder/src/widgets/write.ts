@@ -103,6 +103,8 @@ export async function signIn(network: Network, host: string, ui: SignInUi): Prom
   grant.privateKey.fill(0);
   try {
     saveKey(key);
+  } catch {
+    throw new Stopped(NOT_KEPT);
   } finally {
     key.privateKey.fill(0);
   }

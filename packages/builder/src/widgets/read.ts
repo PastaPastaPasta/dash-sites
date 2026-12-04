@@ -193,8 +193,10 @@ export const seen = (moderation: SiteModeration, comments: Comment[], decisions:
 /**
  * A site's poll by slug, its proved tally and, given a viewer, their vote, none of it older than block
  * `floor`: a poll is never deleted, so one missing from a read older than the site record is read again.
+ * The count and the viewer's vote are read until they are one block's; `shown` says the widget
+ * already shows the poll.
  */
-export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height): Promise<PollRead & Heights> {
+export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height, shown = false): Promise<PollRead & Heights> {
   const { social } = await connect(network);
   let mixed: (PollRead & Heights) | undefined;
   try {
@@ -216,8 +218,9 @@ export async function readPoll(network: Network, site: SiteOnPlatform, slug: str
       throw new Behind('part of the votes', height, top);
     });
   } catch (error) {
-    // Nodes that keep answering from different blocks: the last answer is drawn, and the next read corrects it.
-    if (mixed && error instanceof Behind) return mixed;
+    // Nodes that keep answering from different blocks: a widget that shows the poll keeps what it
+    // shows, and one that shows nothing yet draws the last answer rather than nothing.
+    if (mixed && !shown && error instanceof Behind) return mixed;
     throw error;
   }
 }

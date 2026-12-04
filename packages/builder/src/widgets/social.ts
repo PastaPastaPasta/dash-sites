@@ -370,7 +370,8 @@ async function performNow(siteLabel: string, action: WriteAction, context: { sit
       unattended();
       try {
         await review.run();
-        dialog.hide();
+        // Closed meanwhile, the dialog may be another flow's by now, such as a sign-in: it is not this one's to hide.
+        if (!closed) dialog.hide();
         return written(true);
       } catch (error) {
         if ((error as Error)?.name === 'Stopped') return await end('Not written', plain(error));
@@ -394,7 +395,7 @@ async function performNow(siteLabel: string, action: WriteAction, context: { sit
         );
         if (landed === 'yes') {
           review.cancel();
-          dialog.hide();
+          if (!closed) dialog.hide();
           return written(true);
         }
         if (closed) return await end('', '');
@@ -729,7 +730,7 @@ class PollWidget {
     try {
       const read = await loadRead();
       this.site ??= await read.siteOf(NETWORK, this.place.label as string);
-      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, this.reads.raise(this.site.height));
+      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, this.reads.raise(this.site.height), this.state.status === 'ready');
       // A read begun for an earlier viewer, or passed by a later read, would show that viewer's vote.
       if (!latest()) return false;
       note(this.element, this.reads.raise(found.top));

@@ -15,7 +15,8 @@ const sdk = {
 
 vi.mock('@dash-sites/core/evo', async (original) => ({ ...(await original<object>()), connectSdk: async () => sdk }));
 
-const { readModeration } = await import('../src/widgets/read.js');
+const { readModeration, readPoll } = await import('../src/widgets/read.js');
+const { SocialReader } = await import('@dash-sites/core/social');
 
 const id = (n: number): string => `${'1'.repeat(43)}${'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[n]}`;
 const site = { label: 'alice', siteId: id(1), ownerId: id(2), height: 100 };
@@ -64,5 +65,48 @@ describe('reading who may comment and what was decided', () => {
   it('takes nothing older than what was shown, in parts or whole', async () => {
     heights.push(99, 99, 99, 99, 99, 100, 100, 100, 99, 99, 99, 99);
     expect(await read()).toMatchObject({ name: 'Behind' });
+  });
+});
+
+describe('reading a poll', () => {
+  const meta = (height: number) => ({ height, timeMs: 1, coreChainLockedHeight: 1, protocolVersion: 15 });
+  const poll = { id: id(5), siteId: site.siteId, ownerId: site.ownerId, slug: 'p-1', question: 'Q', options: ['a', 'b'], createdAt: 0 };
+  const tally = { counts: [0, 0], total: 0, closed: false };
+  const vote = { id: id(6), pollId: poll.id, voterId: id(4), choice: 1, createdAt: 0 };
+  const answers = (blocks: Array<[number, number, number]>) => {
+    let turn = -1;
+    const at = (part: number) => meta((blocks[Math.min(turn, blocks.length - 1)] as number[])[part] as number);
+    vi.spyOn(SocialReader.prototype, 'getPoll').mockImplementation(async () => (turn++, { value: poll as never, meta: meta(100) }));
+    vi.spyOn(SocialReader.prototype, 'tally').mockImplementation(async () => ({ value: tally as never, meta: at(0) }));
+    vi.spyOn(SocialReader.prototype, 'voteOf').mockImplementation(async () => ({ value: vote as never, meta: at(1) }));
+    vi.spyOn(SocialReader.prototype, 'hasVoted').mockImplementation(async () => ({ value: true, meta: at(2) }));
+  };
+  const read = async (shown: boolean) => {
+    const result = readPoll('testnet', site, 'p-1', id(4), site.height, shown).then(
+      (value) => value,
+      (error: Error) => error,
+    );
+    await vi.runAllTimersAsync();
+    return result;
+  };
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('reads the count and the viewer\'s vote again until they are one block\'s', async () => {
+    answers([[100, 101, 101], [101, 101, 101]]);
+    expect(await read(true)).toMatchObject({ mine: 1, voted: true, height: 100, top: 101 });
+  });
+
+  it('keeps what a widget shows when the count and the vote keep coming from different blocks', async () => {
+    answers([[100, 101, 101]]);
+    expect(await read(true)).toMatchObject({ name: 'Behind' });
+  });
+
+  it('draws the last answer when they keep coming from different blocks and nothing is shown yet', async () => {
+    answers([[100, 101, 101]]);
+    expect(await read(false)).toMatchObject({ mine: 1, top: 101 });
   });
 });
