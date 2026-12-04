@@ -175,7 +175,8 @@ export class SiteHost {
   private async check(): Promise<Resolution> {
     const generation = this.generation;
     const before = this.answer?.resolution;
-    if (!before) this.saved = parseSaved(await this.options.store.loadState().catch(() => undefined));
+    // Read once per worker: site code can rewrite the stored copy, and a reset this worker marked pending must stay so.
+    if (!before && !this.saved) this.saved = parseSaved(await this.options.store.loadState().catch(() => undefined));
     const firstVisit = !before && !this.saved;
     const resolution = await resolveName(await this.options.reader(), this.options.label, { preload: firstVisit });
     // Read before the host was told not to trust what it read: read again.
@@ -204,13 +205,11 @@ export class SiteHost {
     this.generation++;
     this.refreshing = undefined;
     const epoch = this.answer ? ownerEpoch(this.answer.resolution) : this.saved?.epoch;
+    this.answer = undefined;
+    if (epoch !== undefined) this.saved = { epoch, resetPending: true };
     await this.options.store.wipe().catch((error: unknown) => this.options.log?.({ event: 'wipe-failed', error: String(error) }));
     this.manifests.clear();
-    this.answer = undefined;
-    if (epoch !== undefined) {
-      this.saved = { epoch, resetPending: true };
-      await this.options.store.saveState(this.saved).catch(() => undefined);
-    }
+    if (epoch !== undefined) await this.options.store.saveState({ epoch, resetPending: true }).catch(() => undefined);
   }
 
   /**

@@ -416,6 +416,40 @@ describe('site host', () => {
     expect(h.ownerChanges).toBe(0);
   });
 
+  it('keeps the reset pending after it was told not to trust what it read, whatever a page writes into the saved state', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    await h.get('/');
+    await h.settle();
+    const trusted = h.store.state;
+    await h.host.distrust();
+    h.store.state = trusted;
+    expect((await h.get('/app.js')).status).toBe(503);
+    await h.reset(await h.get('/'));
+    expect((await h.get('/app.js')).status).toBe(200);
+  });
+
+  it('serves nothing it was told not to trust while its stored data is still being removed', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    await h.get('/');
+    await h.settle();
+    let release!: () => void;
+    const wipe = h.store.wipe;
+    h.store.wipe = async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      await wipe();
+    };
+    const distrusting = h.host.distrust();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const during = h.get('/app.js');
+    release();
+    await distrusting;
+    expect((await during).status).toBe(503);
+  });
+
   it('does not keep an answer read before it was told not to trust it', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');
