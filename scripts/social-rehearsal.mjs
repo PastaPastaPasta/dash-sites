@@ -212,13 +212,18 @@ async function run() {
    * A write built and signed here and broadcast as is, so that Platform, not the SDK's checks before
    * sending, judges it: the network refuses it in check_tx, unpaid, or in the block, paid.
    */
+  const signed = (writer, transition, nonce) => {
+    const stateTransition = BatchTransition.fromBatchedTransitions([new BatchedTransition(transition(nonce).toDocumentTransition())], writer.identityId, 0).toStateTransition();
+    const { identityKey, privateKey } = rawKeys[writer.identityId];
+    stateTransition.sign(privateKey, identityKey);
+    return stateTransition;
+  };
+  const nextNonce = async (writer) => (((await sdk.identities.contractNonce(writer.identityId, config.contractId)) ?? 0n) & 0xffffffffffn) + 1n;
+
   async function broadcast(writer, transition) {
-    let nonce = (((await sdk.identities.contractNonce(writer.identityId, config.contractId)) ?? 0n) & 0xffffffffffn) + 1n;
+    let nonce = await nextNonce(writer);
     for (let attempt = 0; ; attempt++) {
-      const batch = BatchTransition.fromBatchedTransitions([new BatchedTransition(transition(nonce).toDocumentTransition())], writer.identityId, 0);
-      const stateTransition = batch.toStateTransition();
-      const { identityKey, privateKey } = rawKeys[writer.identityId];
-      stateTransition.sign(privateKey, identityKey);
+      const stateTransition = signed(writer, transition, nonce);
       try {
         // Sent to one node, without retries: a retry on another node can land the same refused write in a
         // later block. Waiting for the result may ask several.
@@ -259,6 +264,27 @@ async function run() {
 
   const name = (label) => ({ normalizedParentDomainName: 'dash', normalizedLabel: normalizeLabel(label), label });
   const siteBytes = base58.decode(siteId);
+  const decision = (writer, target, state, member) => raw(writer, 'decision', { site: siteBytes, ...target, state, v: 1, ...(member ? { member: bytes(member) } : {}) });
+
+  /**
+   * A role change as two writes sent one after the other without waiting for the first: the delete of
+   * `current` and the create of a record in `role`, at consecutive nonces, so that they can land in one
+   * block. Resolves with what each answer was, and the block the new record was written in.
+   */
+  async function deleteAndCreate(current, identityId, role) {
+    const stored = await sdk.documents.get(config.contractId, 'member', current);
+    const nonce = await nextNonce(owner);
+    const gone = signed(owner, (identityContractNonce) => new DocumentDeleteTransition({ document: stored, identityContractNonce }), nonce);
+    const made = signed(owner, (identityContractNonce) => new DocumentCreateTransition({ document: documentOf(owner, 'member', { site: siteBytes, identity: bytes(identityId), role, v: 1 }), identityContractNonce }), nonce + 1n);
+    const settle = (transition) => sdk.stateTransitions.broadcastStateTransition(transition, { retries: 0 }).then(() => sdk.stateTransitions.waitForResponse(transition)).then(() => 'accepted', (error) => `refused, ${reason(error)}`);
+    const sent = (await balance(owner.identityId)).height;
+    const [deleted, created] = await Promise.all([settle(gone), sleep(50).then(() => settle(made))]);
+    await sleep(3000);
+    const record = (await owner.listMembers(siteId)).value.find((m) => m.identityId === identityId);
+    const document = record ? await sdk.documents.get(config.contractId, 'member', record.id) : undefined;
+    const height = document?.toJSON?.().$createdAtBlockHeight ?? document?.createdAtBlockHeight;
+    return { deleted, created, record, height: height === undefined ? undefined : Number(height), sent };
+  }
   const bytes = (value) => base58.decode(value);
   const comment = (writer, label, extra = {}) => raw(writer, 'comment', { site: siteBytes, thread, ...name(label), text: 'x', v: 1, ...extra });
 
@@ -327,15 +353,22 @@ async function run() {
     const c2 = tag('c2', await step('comment by a stranger under approve', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Waiting.' })));
     await seen('approve, no members', { stranger: ['c1:waiting', 'c2:waiting'], second: [], nobody: [] });
     const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'moderator'));
-    await step('a replace that changes whom a member names', 40128, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+    await step('a replace that changes whom a member names', 10404, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+    await step('a replace that changes a member\'s role', 10404, owner, () => replace(owner, 'member', m1, { role: 2 }));
     await step('decision by a stranger', 40120, stranger, () => raw(stranger, 'decision', { site: siteBytes, comment: bytes(c1), state: 2, v: 1 }));
+    await step('decision naming someone else\'s member record', 40127, owner, () => decision(owner, { comment: bytes(c1) }, 1, m1));
+    await step('a moderator\'s decision that names no member record: Platform takes it', 'accepted', other, () => decision(other, { comment: bytes(c2) }, 2));
+    await seen('a moderator\'s decision without their member record does not count', { stranger: ['c1:waiting', 'c2:waiting'], second: ['c1:waiting', 'c2:waiting'], nobody: [] });
     const d1 = await step('the moderator hides the stranger\'s comment', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
-    await step('the moderator approves the other comment', 'accepted', other, () => other.decide(siteId, { commentId: c2 }, 'show'));
+    await step('the moderator approves the other comment, writing over the decision without a member record', 'accepted', other, () => other.decide(siteId, { commentId: c2 }, 'show'));
     await seen('one hidden, one approved', { stranger: ['c1:hidden', 'c2:shown'], second: ['c1:hidden', 'c2:shown'], nobody: ['c2:shown'] });
-    await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
+    await step('the owner makes the moderator a commenter (a delete and a create)', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
     await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 2 }));
     await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', await memberOf(other.identityId)));
     await seen('appointed again: decisions of the earlier term do not count', { stranger: ['c1:waiting', 'c2:waiting'], second: ['c1:waiting', 'c2:waiting'], nobody: [] });
+    await step('a decision of the earlier term, changed without naming the new member record', 40120, other, () => replace(other, 'decision', d1, { state: 2 }));
+    await step('the moderator hides it again, naming the new member record', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
+    await seen('decided again in the new term', { stranger: ['c1:hidden', 'c2:waiting'], second: ['c1:hidden', 'c2:waiting'], nobody: [] });
     await step('the owner turns on invited commenters only', 'accepted', owner, () => owner.setMode(siteId, 'invited'));
     await step('comment by a stranger under invited', 10422, stranger, () => comment(stranger, strangerLabel, { text: 'Not invited.' }));
     await step('the owner mutes the stranger', 'accepted', owner, () => owner.decide(siteId, { authorId: stranger.identityId }, 'hide'));
@@ -384,7 +417,8 @@ async function run() {
   const m1 = await step('the owner lists the second identity as moderator', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'moderator'));
   await step('the same identity listed twice', 40105, owner, () => raw(owner, 'member', { site: siteBytes, identity: bytes(other.identityId), role: 2, v: 1 }));
   await step('a member that is not an identity', 40120, owner, () => raw(owner, 'member', { site: siteBytes, identity: bytes(made), role: 2, v: 1 }));
-  await step('a replace that changes whom a member names', 40128, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+  await step('a replace that changes whom a member names', 10404, owner, () => replace(owner, 'member', m1, { identity: bytes(stranger.identityId) }));
+  await step('a replace that changes a member\'s role, which only a delete and a create can', 10404, owner, () => replace(owner, 'member', m1, { role: 2 }));
   await step('a stranger deletes a member', 40102, stranger, () => remove(stranger, 'member', m1));
 
   // Decisions.
@@ -401,6 +435,18 @@ async function run() {
   await step('decision that names a thread, which the type does not have', 10101, other, () => raw(other, 'decision', { site: siteBytes, thread, comment: bytes(c1), state: 1, v: 1 }));
   await step('decision, on one site, about a comment of another site', 40127, owner, () => raw(owner, 'decision', { site: siteBytes, comment: bytes(elsewhere), state: 1, v: 1 }));
   await step('decision about a comment that does not exist', 40120, owner, () => raw(owner, 'decision', { site: siteBytes, comment: bytes(made), state: 1, v: 1 }));
+
+  // A moderator's decision names their member record: their own, on this site, as moderator.
+  await step('decision naming someone else\'s member record', 40127, owner, () => decision(owner, { comment: bytes(c1) }, 1, m1));
+  const elsewhereMember = await step('the owner lists the second identity as moderator of the other site', 'accepted', owner, () => owner.putMember(second.site.id, other.identityId, 'moderator'));
+  await step('decision naming the moderator\'s member record of another site', 40127, other, () => decision(other, { comment: bytes(c1) }, 1, elsewhereMember));
+  await step('the owner takes the second identity off the other site', 'accepted', owner, () => owner.removeMember(elsewhereMember));
+  const self = await step('the owner lists themselves as a commenter', 'accepted', owner, () => owner.putMember(siteId, owner.identityId, 'commenter'));
+  await step('decision naming a commenter\'s member record', 40127, owner, () => decision(owner, { comment: bytes(c1) }, 1, self));
+  await step('the owner takes themselves off the list', 'accepted', owner, () => owner.removeMember(self));
+  await step('decision naming a member record that does not exist', 40120, other, () => decision(other, { comment: bytes(c1) }, 1, made));
+  await step('a moderator\'s hide that names no member record: Platform takes it', 'accepted', other, () => decision(other, { comment: bytes(c1) }, 1));
+  await seen('a moderator\'s hide without their member record does not count', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown'], second: ['c1:waiting', 'c2:shown', 'c3:shown'], nobody: ['c2:shown', 'c3:shown'] });
   const mute = await step('the moderator mutes the stranger', 'accepted', other, () => other.decide(siteId, { authorId: stranger.identityId }, 'hide'));
   await seen('stranger muted by the moderator: the owner\'s show still wins on c3', { stranger: ['c1:hidden', 'c2:shown', 'c3:shown'], second: ['c1:hidden', 'c2:shown', 'c3:shown'], nobody: ['c2:shown', 'c3:shown'] });
   await step('a stranger deletes the moderator\'s decision', 40102, stranger, () => remove(stranger, 'decision', mute));
@@ -408,8 +454,8 @@ async function run() {
   await step('the moderator unmutes (deletes the decision)', 'accepted', other, () => other.withdraw(mute));
 
   // Roles: a commenter may comment under every mode, and may not decide.
-  await step('the owner makes the moderator a commenter', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
-  await step('decision by a commenter', 40127, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c1), state: 1, v: 1 }));
+  await step('the owner makes the moderator a commenter (a delete and a create)', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'commenter', await memberOf(other.identityId)));
+  await step('decision by a commenter', 40127, other, () => raw(other, 'decision', { site: siteBytes, comment: bytes(c2), state: 1, v: 1 }));
   await step('a commenter changes a decision made as moderator', 40127, other, () => replace(other, 'decision', d1, { state: 2 }));
 
   // Invited.
@@ -420,13 +466,14 @@ async function run() {
   tag('c5', await step('comment by the site owner under invited', 'accepted', owner, () => owner.postComment({ siteId, thread, label: ownerLabel, text: 'The owner, under invited.' })));
   await step('comment under invited on another site of the same owner, which is open', 'accepted', stranger, () => stranger.postComment({ siteId: second.site.id, thread, label: strangerLabel, text: 'Open over there.' }));
   await step('the owner makes the commenter a moderator again', 'accepted', owner, async () => owner.putMember(siteId, other.identityId, 'moderator', await memberOf(other.identityId)));
+  await step('a moderator appointed again changes a decision of the earlier term without naming the new record', 40120, other, () => replace(other, 'decision', d1, { state: 2 }));
   tag('c6', await step('comment by a moderator under invited', 'accepted', other, () => other.postComment({ siteId, thread, label: otherLabel, text: 'A moderator, under invited.' })));
   await seen('invited', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'], second: ['c1:waiting', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
   await step('the owner goes back to approve', 'accepted', owner, () => owner.setMode(siteId, 'approve'));
   tag('c7', await step('comment by a stranger under approve again', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'Approve again.' })));
 
   // A moderator taken off the list, and appointed again.
-  const h1 = await step('the moderator hides the stranger\'s first comment', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
+  const h1 = await step('the moderator hides the stranger\'s first comment, writing over their hide without a member record', 'accepted', other, () => other.decide(siteId, { commentId: c1 }, 'hide'));
   await seen('before removing the moderator', { stranger: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], second: ['c1:hidden', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:waiting'], nobody: ['c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown'] });
   await step('the owner removes the moderator', 'accepted', owner, async () => owner.removeMember((await memberOf(other.identityId)).id));
   await seen('after removing the moderator: their decisions stop counting, their comments wait', { stranger: ['c1:waiting', 'c2:shown', 'c3:shown', 'c5:shown', 'c7:waiting'], second: ['c2:shown', 'c3:shown', 'c4:waiting', 'c5:shown', 'c6:waiting'], nobody: ['c2:shown', 'c3:shown', 'c5:shown'] });
@@ -441,6 +488,13 @@ async function run() {
   await step('the owner opens comments again', 'accepted', owner, () => owner.setMode(siteId, 'open'));
   await step('the owner withdraws the decision on the formerly waiting comment', 'accepted', owner, () => owner.withdraw(d2));
   await seen('open again, with no decisions', all(['c1:shown', 'c2:shown', 'c3:shown', 'c4:shown', 'c5:shown', 'c6:shown', 'c7:shown']));
+
+  // A role change sent as a delete and a create without waiting between them.
+  const listed = await step('the owner lists the second identity as commenter', 'accepted', owner, () => owner.putMember(siteId, other.identityId, 'commenter'));
+  const swap = await deleteAndCreate(listed, other.identityId, 1);
+  const swapped = swap.deleted === 'accepted' && swap.created === 'accepted' ? swap.record?.role === 'moderator' : swap.deleted === 'accepted' && /40105/.test(swap.created) && !swap.record;
+  check('a delete and a create of one identity\'s member record, sent one after the other without waiting', swapped, `delete ${swap.deleted}; create ${swap.created}; the identity is now ${swap.record ? `${swap.record.role ?? 'listed'} (record written at block ${swap.height}; both were sent after block ${swap.sent})` : 'not listed'}`);
+  if (swap.record) await step('the owner takes the second identity off the list', 'accepted', owner, () => owner.removeMember(swap.record.id));
 
   // Polls.
   const slug = `rehearsal-${run}`;

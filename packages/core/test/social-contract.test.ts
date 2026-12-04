@@ -96,10 +96,9 @@ describe('the dash-sites-social contract', () => {
       },
       member: {
         ...owned,
-        documentsMutable: true,
+        documentsMutable: false,
         canBeDeleted: true,
-        immutable: ['site', 'identity'],
-        required: ['site', 'identity', 'role', 'v', '$createdAt', '$updatedAt'],
+        required: ['site', 'identity', 'role', 'v', '$createdAt'],
         indices: [
           { name: 'identity', properties: [{ site: 'asc' }, { identity: 'asc' }], unique: true },
           { name: 'role', properties: [{ site: 'asc' }, { identity: 'asc' }, { role: 'asc' }], countable: 'countable' },
@@ -116,7 +115,7 @@ describe('the dash-sites-social contract', () => {
           { name: 'comment', properties: [{ site: 'asc' }, { comment: 'asc' }, { $ownerId: 'asc' }], unique: true, skipIfAbsent: true },
           { name: 'author', properties: [{ site: 'asc' }, { author: 'asc' }, { $ownerId: 'asc' }], unique: true, skipIfAbsent: true },
         ],
-        positions: { site: 0, comment: 1, author: 2, state: 3, v: 4 },
+        positions: { site: 0, comment: 1, author: 2, state: 3, v: 4, member: 5 },
       },
       poll: {
         ...owned,
@@ -167,6 +166,7 @@ describe('the dash-sites-social contract', () => {
       'member.identity': { type: 'identity' },
       'decision.site': { anyOf: [{ ...site, where: owner }, { type: 'deletableDocument', documentType: 'member', findBy: { site: '.', identity: '$ownerId' }, where: { role: { const: 1 } } }] },
       'decision.comment': { type: 'deletableDocument', documentType: 'comment', where: { site: 'site' } },
+      'decision.member': { type: 'deletableDocument', documentType: 'member', where: { site: 'site', identity: '$ownerId', role: { const: 1 } } },
       'poll.site': { ...site, where: owner },
       'vote.poll': { type: 'permanentDocument', documentType: 'poll' },
       'vote.normalizedLabel': name,

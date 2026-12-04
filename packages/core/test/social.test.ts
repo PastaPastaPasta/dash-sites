@@ -13,8 +13,10 @@ import {
   decodePoll,
   decodeSettings,
   decodeVote,
+  isListed,
   judge,
   memberProperties,
+  moderationEffect,
   moderationOf,
   NewerSocialFormatError,
   pollProperties,
@@ -24,11 +26,13 @@ import {
   SocialInputError,
   SocialReader,
   tallyFrom,
+  usefulActions,
   voteProperties,
   type Comment,
   type CommentMode,
   type Decision,
   type Member,
+  type ModerationAction,
   type SocialConfig,
   type StoredDocument,
 } from '../src/social.js';
@@ -96,6 +100,7 @@ describe('writing social documents', () => {
     expect(decisionProperties(SITE, { commentId: id(4) }, 'hide')).toEqual({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision });
     expect(decisionProperties(SITE, { authorId: AUTHOR }, 'show')).toEqual({ site: base58.decode(SITE), author: base58.decode(AUTHOR), state: 2, v: SOCIAL_FORMATS.decision });
     expect(() => decisionProperties(SITE, { commentId: 'nothing' }, 'hide')).toThrow(SocialInputError);
+    expect(decisionProperties(SITE, { commentId: id(4) }, 'hide', id(6))).toEqual({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision, member: base58.decode(id(6)) });
   });
 
   it('writes a poll of 2 to 8 distinct options, with an optional closing time', () => {
@@ -138,16 +143,18 @@ describe('reading social documents', () => {
     expect(() => decodeSettings(stored({ site: base58.decode(SITE), mode: 1, v: 2 }))).toThrow(NewerSocialFormatError);
     expect(() => decodeSettings(stored({ site: base58.decode(SITE), mode: 3, v: 1 }))).toThrow(NewerSocialFormatError);
     expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 2, v: 1 }))).toMatchObject({ identityId: id(3), role: 'commenter' });
-    expect(() => decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 1 }))).toThrow();
+    expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 1 }))).not.toHaveProperty('role');
     expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 1, v: 2 }))).toMatchObject({ role: 'moderator' });
-    expect(() => decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 2 }))).toThrow();
+    expect(decodeMember(stored({ site: base58.decode(SITE), identity: base58.decode(id(3)), role: 3, v: 2 }))).toMatchObject({ identityId: id(3) });
     expect(decodeDecision(stored({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: 1 }))).toEqual(expect.objectContaining({ commentId: id(4), state: 'hide', writerId: AUTHOR }));
     expect(decodeDecision(stored({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: 1 }))).not.toHaveProperty('thread');
-    expect(() => decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 9, v: 1 }))).toThrow();
+    expect(decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 9, v: 1 }))).toMatchObject({ authorId: id(4) });
+    expect(decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 9, v: 1 }))).not.toHaveProperty('state');
+    expect(decodeDecision(stored({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 2, v: 1, member: base58.decode(id(5)) }))).toMatchObject({ memberId: id(5), state: 'show' });
     expect(decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 1, v: 7 }))).toMatchObject({ authorId: id(4), state: 'hide' });
   });
 
-  it('reads the version 1 documents written to the read-only testnet contract', () => {
+  it('reads the version 1 documents written to the read-only testnet contract, a moderator\'s decision naming its member record', () => {
     const fixture = JSON.parse(readFileSync(new URL('./fixtures/formats/social-docs-v1.json', import.meta.url), 'utf8')) as {
       identifierProperties: string[];
       documents: Array<StoredDocument & { type: 'comment' | 'settings' | 'member' | 'decision' | 'poll' | 'vote' }>;
@@ -166,6 +173,8 @@ describe('reading social documents', () => {
       if (type === 'member') expect(value).toMatchObject({ identityId: source.properties.identity, role: ['moderator', 'commenter'][(source.properties.role as number) - 1] });
       if (type === 'decision') expect(value).toMatchObject({ writerId: source.ownerId, commentId: source.properties.comment, state: ['hide', 'show'][(source.properties.state as number) - 1] });
       if (type === 'decision') expect(source.properties).not.toHaveProperty('thread');
+      if (type === 'decision') expect(value).toMatchObject({ memberId: source.properties.member });
+      if (type === 'member') expect(source).not.toHaveProperty('updatedAt');
       if (type === 'poll') expect(value).toMatchObject({ slug: source.properties.slug, options: source.properties.options });
       if (type === 'vote') expect(value).toMatchObject({ pollId: source.properties.poll, choice: source.properties.choice });
     }
@@ -262,12 +271,22 @@ describe('moderation', () => {
   const FRIEND = id(43);
   const STRANGER = id(44);
   const site = { id: SITE, ownerId: OWNER };
-  const member = (identityId: string, role: Member['role'], extra: Partial<Member> = {}): Member => ({ id: id(50), siteId: SITE, ownerId: OWNER, identityId, role, revision: 1, updatedAt: 0, ...extra });
+  const RECORD: Record<string, string> = { [MOD]: id(50), [MOD2]: id(52), [FRIEND]: id(53) };
+  const member = (identityId: string, role: Member['role'], extra: Partial<Member> = {}): Member => ({ id: RECORD[identityId] ?? id(54), siteId: SITE, ownerId: OWNER, identityId, ...(role ? { role } : {}), ...extra });
   const members = [member(MOD, 'moderator'), member(MOD2, 'moderator'), member(FRIEND, 'commenter')];
   const settings = (mode: CommentMode, ownerId = OWNER) => ({ id: id(51), siteId: SITE, ownerId, mode, revision: 1, updatedAt: 0 });
   const comment = (n: number, authorId: string): Comment => ({ id: id(n), siteId: SITE, thread: '/', authorId, name: { label: 'x', normalizedLabel: 'x' }, text: `c${n}`, createdAt: n });
   let next = 60;
-  const decision = (writerId: string, state: Decision['state'], target: { commentId: string } | { authorId: string }, updatedAt = 0): Decision => ({ id: id(next++), siteId: SITE, writerId, state, revision: 1, updatedAt, ...target });
+  const decision = (writerId: string, state: Decision['state'], target: { commentId: string } | { authorId: string }, memberId: string | undefined = RECORD[writerId]): Decision => ({
+    id: id(next++),
+    siteId: SITE,
+    writerId,
+    ...(state ? { state } : {}),
+    revision: 1,
+    updatedAt: 0,
+    ...target,
+    ...(memberId ? { memberId } : {}),
+  });
   const status = (mode: CommentMode, c: Comment, decisions: Decision[], list = members) => judge(moderationOf(site, settings(mode), list), c, decisions).status;
 
   it('reads a site without settings as open, and only the settings and members its owner wrote', () => {
@@ -316,16 +335,64 @@ describe('moderation', () => {
     expect(status('open', c, [{ ...byMod[0]!, siteId: id(7) }])).toBe('shown');
   });
 
-  it('counts a moderator\'s decisions only from the start of their current term, and the owner\'s always', () => {
+  it('counts a moderator\'s decisions only when they name their current member record, and the owner\'s always', () => {
     const c = comment(15, STRANGER);
-    const appointedAt = 1_000;
-    const again = [member(MOD, 'moderator', { updatedAt: appointedAt })];
-    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, appointedAt - 1)], again)).toBe('shown');
-    expect(status('open', c, [decision(MOD, 'hide', { authorId: STRANGER }, appointedAt - 1)], again)).toBe('shown');
-    expect(status('approve', c, [decision(MOD, 'show', { commentId: c.id }, appointedAt - 1)], again)).toBe('waiting');
-    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, appointedAt)], again)).toBe('hidden');
-    expect(status('open', c, [decision(OWNER, 'hide', { commentId: c.id }, 0)], again)).toBe('hidden');
-    expect(moderationOf(site, settings('open'), again).terms.get(MOD)).toBe(appointedAt);
+    const again = [member(MOD, 'moderator', { id: id(55) })];
+    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id })], again)).toBe('shown');
+    expect(status('open', c, [decision(MOD, 'hide', { authorId: STRANGER })], again)).toBe('shown');
+    expect(status('approve', c, [decision(MOD, 'show', { commentId: c.id })], again)).toBe('waiting');
+    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, id(55))], again)).toBe('hidden');
+    expect(status('open', c, [decision(MOD, 'hide', { commentId: c.id }, null as never)])).toBe('shown');
+    expect(status('open', c, [decision(MOD2, 'hide', { commentId: c.id }, RECORD[MOD])])).toBe('shown');
+    expect(status('open', c, [decision(OWNER, 'hide', { commentId: c.id })], again)).toBe('hidden');
+    expect(moderationOf(site, settings('open'), again).appointments.get(MOD)).toBe(id(55));
+  });
+
+  it('gives a role or a state it does not know no effect', () => {
+    const c = comment(16, STRANGER);
+    const listed = [member(MOD, undefined), member(MOD2, 'moderator')];
+    const read = moderationOf(site, settings('invited'), listed);
+    expect(canModerate(read, MOD) || isListed(read, MOD) || canComment(read, MOD)).toBe(false);
+    expect(status('open', c, [decision(MOD2, undefined, { commentId: c.id })], listed)).toBe('shown');
+  });
+
+  describe('what a moderation action would do', () => {
+    const read = (mode: CommentMode = 'open') => moderationOf(site, settings(mode), members);
+    const effect = (writer: string, action: ModerationAction, decisions: Decision[], c = comment(30, STRANGER), mode: CommentMode = 'open') => moderationEffect(read(mode), c, decisions, writer, action);
+    const c = comment(30, STRANGER);
+
+    it('offers a moderator no "show again" on a comment the owner hid, and says the owner\'s decision comes first', () => {
+      const hidden = [decision(OWNER, 'hide', { commentId: c.id })];
+      expect(effect(MOD, 'show', hidden)).toMatchObject({ useful: false, outranked: 'owner' });
+      expect(effect(OWNER, 'show', hidden)).toMatchObject({ useful: true, write: { target: { commentId: c.id } } });
+      expect(usefulActions(read(), c, hidden, MOD)).toEqual(['mute']);
+      expect(usefulActions(read(), c, hidden, OWNER)).toEqual(['show', 'mute']);
+    });
+
+    it('lets no moderator overrule another moderator\'s hide or mute, which only the owner can', () => {
+      expect(effect(MOD2, 'show', [decision(MOD, 'hide', { commentId: c.id })])).toMatchObject({ useful: false, outranked: 'moderator' });
+      expect(effect(MOD2, 'unmute', [decision(MOD, 'hide', { authorId: STRANGER })])).toMatchObject({ useful: false, outranked: 'moderator' });
+      expect(effect(OWNER, 'unmute', [decision(MOD, 'hide', { authorId: STRANGER })])).toMatchObject({ useful: true, write: { target: { authorId: STRANGER }, state: 'show' } });
+      expect(effect(MOD, 'unmute', [decision(OWNER, 'hide', { authorId: STRANGER })])).toMatchObject({ useful: false, outranked: 'owner' });
+    });
+
+    it('takes back the writer\'s own hide or mute when that is enough, and decides otherwise', () => {
+      const mine = [decision(MOD, 'hide', { commentId: c.id })];
+      expect(effect(MOD, 'show', mine).write).toEqual({ target: { commentId: c.id } });
+      expect(effect(MOD, 'show', mine, c, 'approve').write).toEqual({ target: { commentId: c.id }, state: 'show' });
+      expect(effect(MOD, 'unmute', [decision(MOD, 'hide', { authorId: STRANGER })]).write).toEqual({ target: { authorId: STRANGER } });
+    });
+
+    it('offers no hide of a comment the owner showed, a mute the owner overruled, or what is done already', () => {
+      expect(effect(MOD, 'hide', [decision(OWNER, 'show', { commentId: c.id })])).toMatchObject({ useful: false, outranked: 'owner' });
+      expect(effect(MOD, 'mute', [decision(OWNER, 'show', { authorId: STRANGER })])).toMatchObject({ useful: false, outranked: 'owner' });
+      expect(effect(MOD, 'hide', [decision(MOD2, 'hide', { commentId: c.id })])).toEqual(expect.objectContaining({ useful: false }));
+      expect(effect(MOD, 'hide', [decision(MOD2, 'hide', { commentId: c.id })])).not.toHaveProperty('outranked');
+      expect(effect(MOD, 'approve', [], c, 'open').useful).toBe(false);
+      expect(usefulActions(read('approve'), c, [], MOD)).toEqual(['approve', 'hide', 'mute']);
+      expect(usefulActions(read('approve'), comment(31, MOD), [], MOD)).toEqual([]);
+      expect(usefulActions(read('approve'), c, [], FRIEND)).toEqual([]);
+    });
   });
 
   it('lets the owner decide over the moderators, a comment over its author, and a moderator\'s hide over another\'s approval', () => {

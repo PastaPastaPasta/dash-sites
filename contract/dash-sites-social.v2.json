@@ -298,12 +298,8 @@
   },
   "member": {
     "type": "object",
-    "documentsMutable": true,
+    "documentsMutable": false,
     "canBeDeleted": true,
-    "immutable": [
-      "site",
-      "identity"
-    ],
     "properties": {
       "site": {
         "type": "array",
@@ -339,7 +335,7 @@
         "minimum": 1,
         "maximum": 255,
         "position": 2,
-        "description": "1 moderator: may hide, mute and approve on the site, and comment under every mode. 2 commenter: may comment under every mode, and needs no approval. Platform grants these powers whatever v says, so 1 and 2 mean this in every version. Readers ignore a role they do not know."
+        "description": "1 moderator: may hide, mute and approve on the site, and comment under every mode. 2 commenter: may comment under every mode, and needs no approval. Platform grants these powers whatever v says, so 1 and 2 mean this in every version. Readers ignore a role they do not know. A member record never changes: a new role is a new record, so each record's $id is one appointment."
       },
       "v": {
         "type": "integer",
@@ -383,8 +379,7 @@
       "identity",
       "role",
       "v",
-      "$createdAt",
-      "$updatedAt"
+      "$createdAt"
     ],
     "additionalProperties": false,
     "transferable": 0,
@@ -467,6 +462,26 @@
         "maximum": 255,
         "position": 4,
         "description": "Format version of this decision. Readers skip or refuse a version they do not know (docs/SOCIAL.md); the contract never changes, so it does not cap it."
+      },
+      "member": {
+        "type": "array",
+        "byteArray": true,
+        "minItems": 32,
+        "maxItems": 32,
+        "position": 5,
+        "contentMediaType": "application/x.dash.dpp.identifier",
+        "description": "$id of the writer's own member record on this site, whose role is moderator: the appointment the decision is made under. Readers count a moderator's decision only while that record is their current one. The site's owner writes none.",
+        "refersTo": {
+          "type": "deletableDocument",
+          "documentType": "member",
+          "where": {
+            "site": "site",
+            "identity": "$ownerId",
+            "role": {
+              "const": 1
+            }
+          }
+        }
       }
     },
     "propertyConstraints": {
