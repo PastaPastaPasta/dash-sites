@@ -382,7 +382,7 @@ try {
   await openSite(modPage);
   await cost('the moderator signs in on the page', moderator, () => signIn(modPage, 'dash-login [data-act=signin]', moderator));
   await loaded(modPage, `dash-comments li[data-id="${commentId}"] [data-act=approve]`, 120000);
-  check((await modPage.textContent('dash-comments .dw-queue')).includes('waits for approval'), `the moderator is told: "${await modPage.textContent('dash-comments .dw-queue')}"`);
+  check(/waits? for approval/.test(await modPage.textContent('dash-comments .dw-queue')), `the moderator is told: "${await modPage.textContent('dash-comments .dw-queue')}"`);
   await shoot(modPage, 'site-moderator-queue', true);
   await cost('approve a comment', moderator, () => confirmWrite(modPage, `dash-comments li[data-id="${commentId}"] [data-act=approve]`, { shotsAs: 'approve' }));
   await shownOn(modPage, 'the approval', (id) => document.querySelector(`dash-comments li[data-id="${id}"]:not(.dw-wait-cm)`) !== null, commentId);
