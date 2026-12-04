@@ -117,7 +117,10 @@ The site itself is made before signing in, in one of three ways:
   and write under their Dash name, and Platform checks that the name is
   theirs. The site's owner chooses who may comment (anyone, anyone once
   approved, or only people they invite) and may name moderators; the owner
-  and moderators hide, mute and approve on the site
+  and moderators hide, mute and approve on the site. That decides what the
+  site shows: every comment is public on Dash Platform as soon as it is
+  written. A visitor's key is kept by the site they signed in on, and can
+  comment and vote on any Dash Site until it runs out
   ([docs/SOCIAL.md](docs/SOCIAL.md)).
   [docs/VISUAL-BUILDER.md](docs/VISUAL-BUILDER.md) §10 lists what it makes.
 - **Upload** a folder or a .zip of a static site.

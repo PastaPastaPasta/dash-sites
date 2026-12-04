@@ -280,12 +280,14 @@ depend on.
 | `comment` | any identity with a DPNS name | The site record exists. The commenter owns the name. A reply is in its parent's thread. Under the site's "invited" setting, only from the owner and those listed. Never edited; its author can delete it |
 | `settings` | the site's owner | One per site: open, approve before showing, or invited commenters only |
 | `member` | the site's owner | An identity listed as moderator or commenter, once per site |
-| `decision` | the site's owner or a current moderator | Hide or show one comment, or hide an author; one per writer and target |
+| `decision` | the site's owner or a current moderator | Hide or show one comment, or hide an author; one per writer and target. Read by target, whoever wrote it |
 | `poll` | the site's owner | One per slug per site; never edited or deleted |
-| `vote` | any identity with a DPNS name | The poll exists and is open, the option exists, one vote per identity |
+| `vote` | any identity with a DPNS name | The poll exists and is open, the option exists, one vote per identity. The tally counts each version apart |
 
 Readers count only the decisions of the owner and of the moderators listed
-now, and show a comment under "approve" once one of them approved it.
+now, made in their current term, and show a comment under "approve" once one
+of them approved it. What a site shows is not who can read: every comment is
+public on Dash Platform as soon as it is written.
 
 ### 5.4 The SDK, by hash from npm
 
@@ -328,12 +330,14 @@ stay on system stacks until it is made.
   a key that can only write `dash-sites` documents.
 - **Commenting and voting**: each site shows the same wallet sign-in (QR
   code, or a link on a phone), asking for one key that can only write
-  `dash-sites-social` documents, labelled with the site's name, with a
-  proposed limit of 0.01 DASH and 30 days. The wallet's owner sees and can
+  `dash-sites-social` documents, on any site, labelled "Comments and votes,
+  kept by alice.dash" with the site's name, with a proposed limit of 0.01
+  DASH and 30 days. The wallet's owner sees and can
   change both. The page then shows "answered as alice.dash, keep it?". It
   has no paste-a-private-key option.
 - **One approval per site**: the key is kept in that site's storage until it
-  expires or the visitor signs out there.
+  expires or the visitor signs out there. It is not limited to that site: it
+  can comment and vote on any Dash Site, which the sign-in dialog says.
 - **The owner's side** (opening a poll, setting who may comment) needs a
   `dash-sites-social` key as well. App Connect lets one request carry several
   keys, provided the contracts share an owner, so the builder asks for both
@@ -352,11 +356,11 @@ stay on system stacks until it is made.
 | Its page model, for later editing | owner, once | under 0.0002 DASH |
 | A 60 KB photo | owner, once | 0.020 DASH |
 | A 200 KB photo | owner, once | 0.064 DASH |
-| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0234 DASH the first time, most of it the four widget scripts (164 KB, 55 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0028 to 0.0053 |
-| A comment or a vote | the commenter or voter | measured: a comment 0.0006 to 0.0009 DASH, a vote about 0.0005 ([SOCIAL.md](SOCIAL.md) §4) |
-| Moderation | the owner or a moderator | measured: about 0.0004 to 0.0005 DASH for a first decision on a target, 0.00003 to change it; settings 0.00045 and a member 0.00056 at publish |
-| Registering the social contract | Pasta, once per network | 0.345828 DASH on testnet, read-only |
-| Opening a poll | owner, once per poll | about 0.00024 DASH, at publish |
+| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0244 DASH the first time, with its poll and who may comment, most of it the four widget scripts (169 KB, 57 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0029 to 0.0149 |
+| A comment or a vote | the commenter or voter | measured: a comment 0.0006 to 0.0009 DASH, a vote 0.0004 to 0.00056 ([SOCIAL.md](SOCIAL.md) §4) |
+| Moderation | the owner or a moderator | measured: about 0.00025 to 0.00045 DASH for a first decision on a target, 0.00003 to change it; settings 0.00045 and a member 0.00056 at publish |
+| Registering the social contract | Pasta, once per network | 0.345791 DASH on testnet, read-only |
+| Opening a poll | owner, once per poll | about 0.0003 DASH, at publish; the meter counts 0.00035 |
 | The SDK | nobody | named by hash, fetched from npm mirrors |
 | The editor | nobody | static files of the builder, not on Platform |
 
@@ -377,7 +381,7 @@ its author something, however little, is also the first line of spam control.
 | Spam and abuse in comments | Each comment costs its author and needs a name; owners and their moderators hide, mute, approve before showing, or take comments from invited people only. Nothing can be forced off Platform, and a comment is public for as long as its author leaves it |
 | Polls are not sybil-proof | One vote per identity with a name, and both cost little. Polls measure sentiment; say so in the widget. A later rule could admit only names older than the poll |
 | The contract's terms are permanent, and it is read-only | Rehearse on testnet first, with every refused write, as PR #14 did; rehearse on protocol 14 before mainnet. Mainnet registration is a separate decision |
-| Wallets and a key per site | The flow is the one the builder uses today. How DashPay presents "Comments on alice.dash" keys, one per site, and the builder's two-key request, needs a test on both wallets |
+| Wallets and a key per site | The flow is the one the builder uses today. How DashPay presents "Comments and votes, kept by alice.dash" keys, one per site, and the builder's two-key request, needs a test on both wallets |
 | Depends on PR #14 and its mainnet contract | Milestone 1 does not. Comments wait for the new contract on each network |
 | People expect free-form design | The upload path stays, and widgets work in uploaded sites |
 
@@ -411,7 +415,7 @@ makes no request to another host. Three things fall short of the row above:
 Added since the row was written: the Auto look, and the panel that moves
 large files off Platform.
 
-**M2 and M3 as built** (testnet, 2026-12-03), on version 2 of the design.
+**M2 and M3 as built** (testnet, 2026-12-03, reworked after a review on 2026-12-04), on version 2 of the design.
 The Comments, Poll and Sign in with Dash blocks and the scripts that show
 them and sign in the page, as [SOCIAL.md](SOCIAL.md) §9 describes them.
 `e2e/social-widgets.mjs` runs the whole of it on testnet through a local copy
@@ -419,22 +423,29 @@ of the shell, with three identities. The owner builds a site from the
 Community template with a Comments block, sets "Anyone, once approved" and
 lists a moderator in the Design panel, signs in with the scripted wallet,
 which grants two keys in one approval, and publishes, which opens the poll
-and writes the settings. A visitor signs in on the site (one key, "Comments
-on comments-demo-2612.dash", kept in the site's storage) and comments; the
-comment waits, seen by its author and the moderator only, until the
-moderator approves it on the page, and a fresh browser then sees it. The
-visitor replies, deletes the reply and votes; a second vote from a stale tab
-is refused before paying. The moderator hides the comment and a fresh
-visitor no longer sees it. Another browser opens the site for editing and
+and writes the settings before the name points at the new version: a watcher
+reads the settings at the block where the name first points at it and finds
+"approve" already there. A visitor signs in on the site (one key, "Comments
+and votes, kept by comments-demo-2612.dash", kept in the site's storage) and
+comments; the confirmation says the comment is public on Dash Platform at
+once, and the site shows it only to its author and the moderator, marked as
+waiting, until the moderator approves it on the page; a fresh browser then
+sees it. The visitor replies, deletes the reply and votes; a second vote from
+a stale tab is refused before paying. The moderator comments; a visitor
+reading one comment a page opens the site, the moderator hides the approved
+comment, and the visitor's "Show more" does not show it. A fresh visitor no
+longer sees it either. Another browser opens the site for editing and
 reads who may comment back from Platform; the owner switches to "Only people
-you invite" and publishes again; a visitor who is not signed in, and the
+you invite" and publishes again, and the watcher finds "invited" in force
+when the name points at that version; a visitor who is not signed in, and the
 visitor who is signed in but not invited, are told they cannot comment
 before they sign anything. Signing out deletes the key. The demo stays
 published as `comments-demo-2612.dash`. What falls short of the rows above:
 
 - No real wallet was used: the scripted wallet (`e2e/wallet-responder.mjs`)
   answered every sign-in. DashPay's handling of a key per site, labelled
-  "Comments on alice.dash", and of a two-key request, is untested.
+  "Comments and votes, kept by alice.dash", and of a two-key request, is
+  untested.
 - Platform's own refusals (a name the author does not own, a second vote, a
   vote after closing, a stranger's moderation, a comment under invited from
   someone not listed) were proved by the rehearsal of the contract
@@ -555,17 +566,30 @@ Comments, Poll and Sign in with Dash.
 - **Who may comment** is a site setting, in the editor's Design panel on a
   network with the contract: anyone with a Dash name (comments show at once),
   anyone once approved, or only people the owner invites; plus moderators and
-  invited commenters, by Dash name. Publishing checks that each name is
-  registered before anything is paid, then writes the settings and members
-  with the owner's social key, and the cost meter counts them. Opening a site
-  for editing reads them back from Platform.
+  invited commenters, by Dash name. Approving, hiding and muting decide only
+  what the site shows: a comment is public on Dash Platform as soon as it is
+  written, and the panel says so. Publishing checks that each name is
+  registered before anything is paid, stores the files, then writes the
+  settings and members with the owner's social key and reads them back, and
+  only then points the name at the new version; a sign-in without that key,
+  or a write that does not show, stops the publish there. Opening a site for
+  editing reads them back from Platform, with each member's identity, and a
+  publish applies only the owner's edits since: a name that now belongs to
+  another identity, or a list changed from another browser since, stops it
+  with the reason; one identity under two names is listed once, as
+  moderator if either says so; members the editor does not show (no name,
+  or past its 16 moderators and 100 invited) stay listed. What the site at
+  the chosen name holds is read when the name is chosen, and the meter and
+  the line beside Publish count the polls and records it would write, as an
+  upper bound until it is read.
 - **Poll** asks a question with 2 to 8 options and an optional last day to
   vote, and shows the proved tally with bars, how long it stays open, and the
   visitor's own vote. A poll on Platform never changes, so its slug comes
   from its question, options and closing time: editing any of them makes a
   new poll, which the editor says beside the fields. Publishing opens the
-  polls the site does not have yet; the meter counts about 0.00025 DASH for
-  each. That needs a key for `dash-sites-social`, so when the site has a poll
+  polls the site does not have yet, before the name points at the new
+  version; the meter counts 0.00035 DASH for each, above the 0.000315
+  measured. That needs a key for `dash-sites-social`, so when the site has a poll
   the wallet sign-in asks for both keys in one approval. A sign-in that
   cannot write polls (a wallet that granted only the publishing key) gets the
   site published and a sentence saying how to open the poll.
