@@ -269,6 +269,37 @@ describe('resolve and publish', () => {
     expect(resolved.site.content).toBe(bundle.contentUri);
   });
 
+  it('runs the step before going live once the chunks are stored and while the name still points at the old content, and goes no further when it throws', async () => {
+    const platform = setup();
+    const alice = platform.as('alice-id');
+    const old = buildSite(SITE);
+    await publishSite(alice, 'alice', old);
+    const next = buildSite([...SITE, { path: '/new.txt', bytes: text('new') }]);
+    const content = async (): Promise<string | undefined> => {
+      const resolved = await resolveName(alice, 'alice');
+      return resolved.status === 'ok' ? resolved.site.content : undefined;
+    };
+    const seen: Array<string | undefined> = [];
+    await expect(
+      publishSite(alice, 'alice', next, () => {}, {
+        beforeLive: async () => {
+          seen.push(await content());
+          throw new Error('who may comment could not be written');
+        },
+      }),
+    ).rejects.toThrow(/could not be written/);
+    expect(seen).toEqual([old.contentUri]);
+    expect(await content()).toBe(old.contentUri);
+    const again = await publishSite(alice, 'alice', next, () => {}, {
+      beforeLive: async () => {
+        seen.push(await content());
+      },
+    });
+    expect(again.uploaded).toBe(0);
+    expect(seen).toEqual([old.contentUri, old.contentUri]);
+    expect(await content()).toBe(next.contentUri);
+  });
+
   it('reports the other outcomes', async () => {
     const platform = setup();
     const reader = platform.as('anyone');
