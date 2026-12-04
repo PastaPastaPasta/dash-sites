@@ -88,7 +88,7 @@ export interface HostOptions {
   places?: PlaceFetchers;
   builderUrl: string;
   now?: () => number;
-  /** The name changed owner while this worker was serving it: open pages show the previous owner's site. */
+  /** The name changed owner since this browser last cleared its data: pages still open show the previous owner's site. */
   onOwnerChange?: () => void;
   nonce?: () => string;
   /** Hosted gateways only: whether the operator has stopped serving this name, owner or content. */
@@ -182,7 +182,8 @@ export class SiteHost {
     if (generation !== this.generation) return this.check();
     if (before && 'meta' in resolution && 'meta' in before && resolution.meta.height < before.meta.height) return before;
     const epoch = ownerEpoch(resolution);
-    const ownerChanged = (before ? ownerEpoch(before) : this.saved?.epoch) !== epoch;
+    const known = before ? ownerEpoch(before) : this.saved?.epoch;
+    const ownerChanged = known !== epoch;
     if (ownerChanged) {
       await this.options.store.wipe().catch((error: unknown) => this.options.log?.({ event: 'wipe-failed', error: String(error) }));
       this.manifests.clear();
@@ -191,7 +192,7 @@ export class SiteHost {
     }
     if (generation !== this.generation) return this.check();
     this.answer = { resolution, at: this.now() };
-    if (ownerChanged && before) this.options.onOwnerChange?.();
+    if (ownerChanged && known !== undefined) this.options.onOwnerChange?.();
     return resolution;
   }
 
@@ -358,6 +359,10 @@ export class SiteHost {
     if (request.navigation && this.saved?.resetPending) {
       if (request.topLevel ?? true) return { status: 302, headers: { Location: resetLocation(url), 'Cache-Control': 'no-store' } };
       return this.page(503, 'Unavailable', `${dashName} cannot be shown in a frame yet`, 'Open it in a tab of its own first, so that data left in this browser by a previous owner of the name can be removed.');
+    }
+    // A page of the previous owner is still open and its storage is not cleared yet: the new owner's files must not run in it.
+    if (this.saved?.resetPending && !url.pathname.startsWith(HOST_API)) {
+      return { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '1' }, body: 'Reload this page: data a previous owner of this name stored in this browser has to be removed first.\n' };
     }
     if (url.pathname.startsWith(HOST_API)) {
       const path = url.pathname.slice(HOST_API.length);

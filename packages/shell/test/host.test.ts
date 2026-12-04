@@ -242,6 +242,32 @@ describe('site host', () => {
     expect(body(await h.get('/'))).toContain('bob');
   });
 
+  it('gives the new owner\'s files to no page until the previous owner\'s data is cleared, and resets pages left open across a restart', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    expect((await h.get('/app.js')).status).toBe(200);
+    h.platform.transferName('alice', 'bob-id');
+    await h.publish('bob-id', 'bob');
+    h.start();
+    expect((await h.get('/app.js')).status).toBe(503);
+    expect(h.ownerChanges).toBe(1);
+    expect((await h.get('/index.html', { navigation: false })).status).toBe(503);
+    expect((await h.get('/.well-known/dash/site.json')).status).toBe(200);
+    await h.reset(await h.get('/'));
+    expect((await h.get('/app.js')).status).toBe(200);
+    expect(body(await h.get('/'))).toContain('bob');
+  });
+
+  it('resets no page on a first visit', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    expect((await h.get('/app.js')).status).toBe(503);
+    await h.open();
+    expect(h.ownerChanges).toBe(0);
+    expect((await h.get('/app.js')).status).toBe(200);
+  });
+
   it('treats saved state it cannot read as a change of owner, whatever a site wrote there', async () => {
     for (const forged of [undefined, null, 'x', { resolution: null }, { epoch: 7, resetPending: false }, { epoch: 'alice-id.1', resetPending: 'no' }, { resolution: { status: 'invalid' }, resetPending: false }]) {
       const h = new Harness();
@@ -271,6 +297,7 @@ describe('site host', () => {
     expect(h.ownerChanges).toBe(1);
     expect(h.store.wipes).toBe(2);
     expect(h.store.chunks.size).toBe(0);
+    expect((await h.get('/app.js')).status).toBe(503);
     await h.reset(await h.get('/blog/?x=1'));
     expect(body(await h.get('/'))).toContain('has no site yet');
   });
@@ -465,6 +492,7 @@ describe('site host', () => {
   it('serves byte ranges', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');
+    await h.open();
     const part = await h.get('/app.js', { range: 'bytes=0-6' });
     expect(part.status).toBe(206);
     expect(part.headers['Content-Range']).toBe('bytes 0-6/14');

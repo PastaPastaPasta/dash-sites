@@ -825,6 +825,12 @@ gateway's shell. The details are in
   page reports back with a one-time code, and the page is served only while a
   reset is pending, so a link cannot erase a site's data and a frame cannot
   dismiss the reset. A first visit goes through the same reset once.
+  - While a reset is pending the worker answers every request for a file of
+    the site with 503, page loads apart. A page of the previous owner's site
+    that is still open, and still holds what that site stored, therefore
+    cannot load a script the new owner published. Pages left open are sent
+    to the reset page as soon as the change is seen, also when a worker that
+    was stopped and started again is the one that sees it.
   - The previous owner's code cannot suppress this by deleting or corrupting
     the saved value: unknown means reset, and none of its code runs in a
     fresh worker before the check.
