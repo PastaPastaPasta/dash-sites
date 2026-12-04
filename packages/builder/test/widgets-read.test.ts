@@ -15,7 +15,7 @@ const sdk = {
 
 vi.mock('@dash-sites/core/evo', async (original) => ({ ...(await original<object>()), connectSdk: async () => sdk }));
 
-const { readModeration, readPoll } = await import('../src/widgets/read.js');
+const { readComment, readModeration, readPoll } = await import('../src/widgets/read.js');
 const { SocialReader } = await import('@dash-sites/core/social');
 
 const id = (n: number): string => `${'1'.repeat(43)}${'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[n]}`;
@@ -81,8 +81,8 @@ describe('reading a poll', () => {
     vi.spyOn(SocialReader.prototype, 'voteOf').mockImplementation(async () => ({ value: vote as never, meta: at(1) }));
     vi.spyOn(SocialReader.prototype, 'hasVoted').mockImplementation(async () => ({ value: true, meta: at(2) }));
   };
-  const read = async (shown: boolean) => {
-    const result = readPoll('testnet', site, 'p-1', id(4), site.height, shown).then(
+  const read = async () => {
+    const result = readPoll('testnet', site, 'p-1', id(4)).then(
       (value) => value,
       (error: Error) => error,
     );
@@ -97,16 +97,24 @@ describe('reading a poll', () => {
 
   it('reads the count and the viewer\'s vote again until they are one block\'s', async () => {
     answers([[100, 101, 101], [101, 101, 101]]);
-    expect(await read(true)).toMatchObject({ mine: 1, voted: true, height: 100, top: 101 });
+    expect(await read()).toMatchObject({ mine: 1, voted: true, height: 100, top: 101 });
   });
 
-  it('keeps what a widget shows when the count and the vote keep coming from different blocks', async () => {
+  it('gives no poll to draw when the count and the vote keep coming from different blocks', async () => {
     answers([[100, 101, 101]]);
-    expect(await read(true)).toMatchObject({ name: 'Behind' });
+    expect(await read()).toMatchObject({ name: 'Behind' });
   });
+});
 
-  it('draws the last answer when they keep coming from different blocks and nothing is shown yet', async () => {
-    answers([[100, 101, 101]]);
-    expect(await read(false)).toMatchObject({ mine: 1, top: 101 });
+describe('reading one comment', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('does not take its absence from a block older than the one it was shown at', async () => {
+    const meta = (height: number) => ({ height, timeMs: 1, coreChainLockedHeight: 1, protocolVersion: 15 });
+    const answer = vi.spyOn(SocialReader.prototype, 'getComment');
+    answer.mockResolvedValueOnce({ value: undefined, meta: meta(104) });
+    await expect(readComment('testnet', id(3), 105)).rejects.toMatchObject({ name: 'Behind' });
+    answer.mockResolvedValueOnce({ value: undefined, meta: meta(105) });
+    expect(await readComment('testnet', id(3), 105)).toBeUndefined();
   });
 });

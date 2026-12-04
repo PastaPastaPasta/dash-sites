@@ -635,7 +635,7 @@ class CommentsWidget {
         return this.update({ replyingTo: undefined });
       case 'delete':
         // By the comment itself: one from a further page is absent from the first page whether or not it was deleted.
-        return void this.write({ kind: 'delete', comment: id }, async () => (await this.read?.readComment(NETWORK, id).then((found) => found === undefined, () => false)) ?? false, 'Deleted.');
+        return void this.write({ kind: 'delete', comment: id }, async () => (await this.read?.readComment(NETWORK, id, this.reads.floor).then((found) => found === undefined, () => false)) ?? false, 'Deleted.');
       case 'approve':
         return void this.write({ kind: 'approve', comment: id }, item((entry) => entry?.status === undefined), 'Approved. This site shows it to everyone now.');
       case 'hide':
@@ -730,7 +730,7 @@ class PollWidget {
     try {
       const read = await loadRead();
       this.site ??= await read.siteOf(NETWORK, this.place.label as string);
-      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, this.reads.raise(this.site.height), this.state.status === 'ready');
+      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, this.reads.raise(this.site.height));
       // A read begun for an earlier viewer, or passed by a later read, would show that viewer's vote.
       if (!latest()) return false;
       note(this.element, this.reads.raise(found.top));

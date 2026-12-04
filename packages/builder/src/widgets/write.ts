@@ -262,12 +262,18 @@ export async function review(network: Network, siteLabel: string, action: WriteA
     case 'approve':
     case 'hide':
     case 'show': {
-      const comment = (await social.getComment(action.comment)).value;
+      const read = await social.getComment(action.comment);
+      const comment = read.value;
       if (comment) facts.comment = { authorId: comment.authorId, siteId: comment.siteId, thread: comment.thread };
       if (comment) shown.push(['Comment', byLine(comment)]);
       if (action.kind === 'delete') {
         run = () => signer.deleteComment(action.comment);
-        landed = async () => (await social.getComment(action.comment)).value === undefined;
+        // Absent only in a read no older than the one that showed it: an older block may be from before it was written.
+        landed = async () => {
+          const now = await social.getComment(action.comment);
+          if (now.value === undefined && now.meta.height < read.meta.height) throw new Error('read from an older block');
+          return now.value === undefined;
+        };
         break;
       }
       if (!comment || !facts.moderates) break;

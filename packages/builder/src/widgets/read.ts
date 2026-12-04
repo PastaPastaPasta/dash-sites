@@ -108,9 +108,12 @@ export async function moderationOf(network: Network, site: SiteOnPlatform): Prom
 }
 
 /** One comment as Platform holds it now, or nothing once it is deleted. */
-export async function readComment(network: Network, id: string): Promise<Comment | undefined> {
+export async function readComment(network: Network, id: string, floor = 0): Promise<Comment | undefined> {
   const { social } = await connect(network);
-  return (await social.getComment(id)).value;
+  const found = await social.getComment(id);
+  // An answer from before the block the comment was shown at may be from before it was written.
+  if (found.meta.height < floor) throw new Behind('the comment', found.meta.height, floor);
+  return found.value;
 }
 
 /** The oldest and the newest block a set of reads was proved at. */
@@ -193,36 +196,26 @@ export const seen = (moderation: SiteModeration, comments: Comment[], decisions:
 /**
  * A site's poll by slug, its proved tally and, given a viewer, their vote, none of it older than block
  * `floor`: a poll is never deleted, so one missing from a read older than the site record is read again.
- * The count and the viewer's vote are read until they are one block's; `shown` says the widget
- * already shows the poll.
+ * The count and the viewer's vote are read until they are one block's.
  */
-export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height, shown = false): Promise<PollRead & Heights> {
+export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height): Promise<PollRead & Heights> {
   const { social } = await connect(network);
-  let mixed: (PollRead & Heights) | undefined;
-  try {
-    return await again(async () => {
-      const found = await social.getPoll(site.siteId, slug);
-      if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
-      const poll = found.value;
-      if (!poll) return heightsOf([found]);
-      const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
-      const counted = [tally, ...(vote ? [vote] : []), ...(voted ? [voted] : [])];
-      const heights = heightsOf([found, ...counted]);
-      if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
-      const read = { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
-      // The count and the viewer's vote from different blocks can show "your vote" beside a count
-      // without it, or a vote that one read saw and the other did not: read them again as one block's.
-      const { height, top } = heightsOf(counted);
-      if (top === height) return read;
-      mixed = read;
-      throw new Behind('part of the votes', height, top);
-    });
-  } catch (error) {
-    // Nodes that keep answering from different blocks: a widget that shows the poll keeps what it
-    // shows, and one that shows nothing yet draws the last answer rather than nothing.
-    if (mixed && !shown && error instanceof Behind) return mixed;
-    throw error;
-  }
+  return again(async () => {
+    const found = await social.getPoll(site.siteId, slug);
+    if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
+    const poll = found.value;
+    if (!poll) return heightsOf([found]);
+    const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
+    const counted = [tally, ...(vote ? [vote] : []), ...(voted ? [voted] : [])];
+    const heights = heightsOf([found, ...counted]);
+    if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
+    // The count and the viewer's vote from different blocks can show "your vote" beside a count
+    // without it, or a vote that one read saw and the other did not: they are read again until they
+    // are one block's, and a poll is not drawn from parts that are not.
+    const { height, top } = heightsOf(counted);
+    if (top > height) throw new Behind('part of the votes', height, top);
+    return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
+  });
 }
 
 /** A writer for the visitor's key, over the same connection. */
