@@ -104,6 +104,8 @@ async function testPages(page, { menu, check, renderSite, shots }) {
   const firstArchive = fileText(files, '/blog/index.html');
   const secondArchive = fileText(files, '/blog/page/2/index.html');
   check(firstArchive.includes('href="/blog/page/2/" rel="next"') && secondArchive.includes('href="/blog/" rel="prev"'), 'the published archive links Older and Newer to the adjacent pages');
+  // The side preview is redrawn a moment after the editor closes; acting on the copy before it is lost.
+  await page.waitForFunction((title) => document.querySelector('#frame')?.srcdoc.includes(`<title>${title}</title>`), 'Journal Test', { timeout: 30000 });
   const frame = page.frameLocator('#frame');
   const visible = frame.locator('section.pv:visible');
   await frame.locator('#p-blog-page-2').waitFor({ state: 'attached' });
