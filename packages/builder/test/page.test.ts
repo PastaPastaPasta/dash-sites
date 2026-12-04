@@ -123,7 +123,20 @@ describe('page model', () => {
     const v2 = fixture('page-model-v2');
     const read = readPageModel(v2);
     expect(serializePageModel(read)).toBe(JSON.stringify(v2));
-    expect(new Set([...read.pages, ...read.posts].flatMap((entry) => entry.blocks.map((block) => block.type)))).toEqual(new Set(BLOCK_TYPES));
+    const v3 = fixture('page-model-v3');
+    const widgets = readPageModel(v3);
+    expect(serializePageModel(widgets)).toBe(JSON.stringify(v3));
+    expect(widgets.site).toMatchObject({ comments: 'approve', moderators: [{ name: 'Mirela' }, { name: 'kofi-builds' }], invited: [{ name: 'Jun' }] });
+    expect(() => readPageModel({ ...v3, v: 2 })).toThrow(/unknown field "comments"|unknown block type "signin"/);
+    expect(() => readPageModel({ ...v3, v: 2, site: { title: 'x' } })).toThrow(/unknown block type "signin"/);
+    for (const type of ['comments', 'poll', 'signin']) {
+      const block = (v3.pages as Array<{ blocks: Array<{ type: string }> }>).flatMap((page) => page.blocks).find((entry) => entry.type === type);
+      expect(block, type).toBeDefined();
+      expect(() => readPageModel({ v: 2, theme: 'paper', pages: [{ path: '/', blocks: [block] }] }), `${type} in version 2`).toThrow(`unknown block type "${type}"`);
+      expect(() => readPageModel({ v: 1, theme: 'paper', pages: { '/': [block] } }), `${type} in version 1`).toThrow(`unknown block type "${type}"`);
+    }
+    const types = (model: PageModel) => [...model.pages, ...model.posts].flatMap((entry) => entry.blocks.map((block) => block.type));
+    expect(new Set([...types(read), ...types(widgets)])).toEqual(new Set(BLOCK_TYPES));
     expect(renderSite(read, 'alice.dash', [])).toHaveLength(8);
   });
 
@@ -137,8 +150,8 @@ describe('page model', () => {
     const cases: Array<[unknown, RegExp]> = [
       [null, /not an object/],
       [[], /not an object/],
-      [bad((m) => (m.v = 3)), /version 3 was made with a newer builder/],
-      [bad((m) => Object.assign(m, { v: 4, added: true })), /version 4 was made with a newer builder/],
+      [bad((m) => (m.v = 4)), /version 4 was made with a newer builder/],
+      [bad((m) => Object.assign(m, { v: 5, added: true })), /version 5 was made with a newer builder/],
       [bad((m) => (m.v = 0)), /version 0 is not supported/],
       [bad((m) => delete m.v), /version undefined/],
       [bad((m) => (m.theme = 'neon')), /unknown theme/],
@@ -712,7 +725,7 @@ describe('drafts', () => {
 
   it('leaves a draft from a newer builder as it is', () => {
     const store = memory();
-    const later = JSON.stringify({ v: 3, theme: 'paper', layout: 'wide', pages: [{ path: '/', blocks: [{ type: 'hologram', props: {} }] }] });
+    const later = JSON.stringify({ v: 4, theme: 'paper', layout: 'wide', pages: [{ path: '/', blocks: [{ type: 'hologram', props: {} }] }] });
     store.setItem(PAGE_DRAFT_KEY, later);
     store.setItem(PAGE_IMAGES_KEY, '{"/images/a.webp":"AA=="}');
     expect(loadPageDraft(store)).toEqual({ model: emptyPageModel(), assets: [], missingImages: 0, newer: true });

@@ -1,5 +1,7 @@
 import { newBlock, newPage, newPost, tidyPageModel, type Block, type BlockProps, type BlockType, type PageModel, type SiteSettings } from './model.js';
 import type { Theme } from './theme.js';
+import { socialReady } from './social.js';
+import type { Network } from '@dash-sites/core';
 
 export interface Template {
   id: string;
@@ -8,11 +10,14 @@ export interface Template {
   about: string;
   /** Short labels shown on its card: what stands out in it. */
   marks: string[];
-  build(): PageModel;
+  /** The site, for a builder of `network`: blocks that need what the network lacks are left out. */
+  build(network?: Network): PageModel;
 }
 
 const b = <T extends BlockType>(type: T, props: Partial<BlockProps<T>> = {}): Block => newBlock(type, props) as Block;
 const p = (...paragraphs: string[]): string => paragraphs.map((text) => `<p>${text}</p>`).join('');
+/** Blocks that only a network with comments, polls and signing in gets. */
+const social = (network: Network | undefined, ...blocks: Block[]): Block[] => (network && socialReady(network) ? blocks : []);
 
 function site(theme: Theme, settings: Partial<SiteSettings>, pages: ReturnType<typeof newPage>[], posts: ReturnType<typeof newPost>[] = []): PageModel {
   return tidyPageModel({ theme, site: settings, pages, posts });
@@ -48,7 +53,7 @@ export const TEMPLATES: Template[] = [
     name: 'Journal',
     about: 'A blog with a front page, an archive that pages itself, and an about page.',
     marks: ['3 pages', 'Blog', 'Pagination'],
-    build: () =>
+    build: (network) =>
       site(
         'paper',
         { title: 'Slow Notes', footer: 'Slow Notes is written by Tomas Riedel and stored on Dash Platform.' },
@@ -63,7 +68,7 @@ export const TEMPLATES: Template[] = [
             b('heading', { text: 'About' }),
             b('text', {
               body: p(
-                'I am Tomas. I repair bicycles for a living and write in the evenings. This site has no tracking, no adverts and no comment section that needs feeding.',
+                'I am Tomas. I repair bicycles for a living and write in the evenings. This site has no tracking and no adverts.',
                 'It is published on Dash Platform under my own name, so nobody can take it down but me. Storing it cost less than a coffee, once.',
               ),
             }),
@@ -79,14 +84,17 @@ export const TEMPLATES: Template[] = [
                 p('A boring tool has no update to wait for. You learn it once, and your hands keep the knowledge.'),
             }),
             b('quote', { text: 'Buy the tool you will still understand in ten years.', name: 'A sign over my bench' }),
+            ...social(network, b('comments', { title: 'Comments' })),
           ], { date: '2026-11-24', summary: 'Why the dull spanner outlives the clever one.', tags: 'tools, craft' }),
           newPost('a-week-without-a-feed', 'A week without a feed', [
             b('text', { body: p('I turned every feed off for seven days. I expected to feel cut off. Mostly I felt early: for dinner, for sleep, for the things I had said I would do.', 'The news that mattered still found me. It always does.') }),
+            ...social(network, b('comments', { title: 'Comments' })),
           ], { date: '2026-11-10', summary: 'Seven days of reading only what I went looking for.', tags: 'attention' }),
           newPost('why-this-site-lives-on-dash', 'Why this site lives on Dash', [
             b('text', {
               body: p('I have lost two blogs to hosts that closed. This one is stored on Dash Platform under a name I own. There is no monthly bill to forget and no account to be locked out of.', 'If you want one too, the builder is at dash.site/new.'),
             }),
+            ...social(network, b('comments', { title: 'Comments' })),
           ], { date: '2026-10-28', summary: 'No host to close, no bill to forget.', tags: 'meta' }),
         ],
       ),
@@ -218,7 +226,7 @@ export const TEMPLATES: Template[] = [
     name: 'Community',
     about: 'A home for a group or a project, with live numbers from the Dash network.',
     marks: ['2 pages', 'Live Dash data'],
-    build: () =>
+    build: (network) =>
       site('night', { title: 'Northside Dash Meetup', footer: 'Run by volunteers. Not affiliated with anyone.' }, [
         newPage('/', '', [
           b('hero', { eyebrow: 'Every second Thursday', title: 'People who build on Dash, in one room', text: 'Short talks, long conversations, and somebody always brings a laptop with a problem.', cta: 'Come to the next one', ctaUrl: '/join' }),
@@ -233,6 +241,7 @@ export const TEMPLATES: Template[] = [
           }),
           b('heading', { text: 'What we made together' }),
           b('links', { items: [{ label: 'A map of shops that take Dash nearby', url: 'https://example.com/map' }, { label: 'Our notes on running a node', url: 'https://example.com/notes' }, { label: 'Recordings of past talks', url: 'https://example.com/talks' }] }),
+          ...social(network, b('heading', { text: 'Have your say' }), b('signin', { label: 'Sign in with Dash' }), b('poll', { question: 'What should the next meetup be about?', options: [{ label: 'Building on Dash Platform' }, { label: 'Running a masternode' }, { label: 'Paying with Dash in shops' }] })),
         ]),
         newPage('/join', 'Join', [
           b('heading', { text: 'Join us', sub: 'It is free, and you do not need to sign up.' }),

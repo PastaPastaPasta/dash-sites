@@ -3,12 +3,13 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
 import puckCss from '@puckeditor/core/no-external.css';
-import { formatDash } from '@dash-sites/core';
+import { formatDash, normalizeLabel } from '@dash-sites/core';
 import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
-import { BLOCK_TYPES, MAX_BLOCKS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
-import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock } from '../page/render.js';
+import { currentPublished, moderationChanges, moderationOfModel, newPolls, onPublishedChange, pollsCredits, publishedFor, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
+import { BLOCK_TYPES, dashName, MAX_BLOCKS, MAX_INVITED, MAX_MODERATORS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
+import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
 import { costSplit, currentFees, feesVersion, onFeesChange, pendingCostText } from '../page/cost.js';
 import { keepOutside } from '../outside.js';
@@ -24,6 +25,7 @@ export interface EditorOptions {
   network: DashNetwork;
   /** The script published with a site that has a live Dash block, so the cost shown includes it. */
   widgetScript?: string;
+  socialScripts?: SocialScripts;
   siteName(): string;
   onChange(model: PageModel): void;
   onClose(): void;
@@ -124,10 +126,24 @@ const components = Object.fromEntries(
   ]),
 );
 
-const categories = Object.fromEntries((Object.keys(CATEGORIES) as Category[]).map((category) => [category, { title: CATEGORIES[category], components: BLOCK_TYPES.filter((type) => BLOCKS[type].category === category) }]));
+/** The blocks offered on a network: comments, polls and signing in only where they work. A page that has one still opens and shows it. */
+const offered = (network: DashNetwork): BlockType[] => BLOCK_TYPES.filter((type) => !SOCIAL_BLOCKS.has(type) || socialReady(network));
 
-const configFor = (kind: 'home' | 'page' | 'post'): Config => ({ categories, components, root: { fields: ROOT_FIELDS[kind], render: Canvas } });
-const CONFIGS = { home: configFor('home'), page: configFor('page'), post: configFor('post') };
+function configsFor(network: DashNetwork): Record<'home' | 'page' | 'post', Config> {
+  const types = offered(network);
+  const categories = {
+    ...Object.fromEntries((Object.keys(CATEGORIES) as Category[]).map((category) => [category, { title: CATEGORIES[category], components: types.filter((type) => BLOCKS[type].category === category) }])),
+    other: { visible: false },
+  };
+  const configFor = (kind: 'home' | 'page' | 'post'): Config => ({ categories, components, root: { fields: ROOT_FIELDS[kind], render: Canvas } });
+  return { home: configFor('home'), page: configFor('page'), post: configFor('post') };
+}
+const CONFIGS = new Map<DashNetwork, Record<'home' | 'page' | 'post', Config>>();
+const configs = (network: DashNetwork): Record<'home' | 'page' | 'post', Config> => {
+  let found = CONFIGS.get(network);
+  if (!found) CONFIGS.set(network, (found = configsFor(network)));
+  return found;
+};
 
 const rootKind = (at: At): 'home' | 'page' | 'post' => (at.kind === 'post' ? 'post' : at.index === 0 ? 'home' : 'page');
 
@@ -138,16 +154,27 @@ function toPuck(entry: Page | Post | undefined): Data {
 
 const fromPuck = (data: Data): Partial<Page & Post> & { blocks: Block[] } => ({ ...(data.root.props as Partial<Page & Post>), blocks: (data.content ?? []).map((item) => ({ type: item.type, props: item.props }) as Block) });
 
-function Meter({ model, siteName, network, widgetScript }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string }) {
+function Meter({ model, siteName, network, widgetScript, socialScripts }: { model: PageModel; siteName: string; network: DashNetwork; widgetScript?: string; socialScripts?: SocialScripts }) {
   const assets = useAssets();
   const fees = useSyncExternalStore(onFeesChange, feesVersion);
+  const published = useSyncExternalStore(onPublishedChange, currentPublished);
   const settled = useDeferredValue(model);
-  const split = useMemo(() => costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript }))), [settled, siteName, assets, network, widgetScript, fees]);
+  const social = useMemo(() => {
+    if (!socialReady(network)) return { polls: 0, credits: 0n };
+    const known = publishedFor(siteName.replace(/\.dash$/, ''));
+    const fresh = newPolls(settled, known);
+    return { polls: fresh.length, credits: pollsCredits(fresh) + moderationChanges(moderationOfModel(settled), known).credits };
+  }, [settled, network, published, siteName]);
+  const polls = social.polls;
+  const split = useMemo(() => {
+    const files = costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript, socialScripts })));
+    return files && { ...files, total: files.total + social.credits };
+  }, [settled, siteName, assets, network, widgetScript, socialScripts, fees, social]);
   if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
-    <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
+    <span className="ed-cost" aria-live="polite" title="Upper estimate for storing this site from scratch, plus about what its new polls and who may comment add. You pay it once.">
       <b>{formatDash(split.total)}</b>
-      <span className="ed-split">{split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
+      <span className="ed-split">{polls > 0 ? `with ${polls === 1 ? 'a new poll' : `${polls} new polls`}` : split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
     </span>
   );
 }
@@ -155,6 +182,7 @@ function Meter({ model, siteName, network, widgetScript }: { model: PageModel; s
 /** Adds a block after the selected one, or at the end: a way to add blocks without dragging. */
 function AddBlock({ full }: { full: boolean }) {
   const getPuck = useGetPuck();
+  const types = offered(useSite().network);
   const add = (type: string): void => {
     const { appState, dispatch, selectedItem, getSelectorForId } = getPuck();
     const content = appState.data.content ?? [];
@@ -179,7 +207,7 @@ function AddBlock({ full }: { full: boolean }) {
       <option value="">{full ? `${MAX_BLOCKS} blocks is the most` : '+ Add a block'}</option>
       {(Object.keys(CATEGORIES) as Category[]).map((category) => (
         <optgroup key={category} label={CATEGORIES[category]}>
-          {BLOCK_TYPES.filter((type) => BLOCKS[type].category === category).map((type) => (
+          {types.filter((type) => BLOCKS[type].category === category).map((type) => (
             <option key={type} value={type}>
               {BLOCKS[type].label}
             </option>
@@ -364,6 +392,104 @@ function Typed({ value, onChange, multiline, ...rest }: { value: string; onChang
   return multiline ? <textarea rows={2} {...props} /> : <input type="text" {...props} />;
 }
 
+const MODES: Array<{ value: PageModel['site']['comments']; label: string; note: string }> = [
+  { value: 'open', label: 'Anyone with a Dash name', note: 'This site shows comments at once. You and your moderators can hide a comment here or mute an author.' },
+  { value: 'approve', label: 'Anyone, once approved', note: 'This site shows a comment to others once you or a moderator approves it; until then its author sees it marked as waiting. The comment is public on Dash Platform from the start.' },
+  { value: 'invited', label: 'Only people you invite', note: 'Dash Platform takes comments only from you, your moderators and the people you invite.' },
+];
+
+/** Dash names, added one at a time and checked as names; publishing finds whose each one is. */
+function NamesField({ label, note, names, others, max, set }: { label: string; note: string; names: Array<{ name: string }>; others: Array<{ name: string }>; max: number; set: (names: Array<{ name: string }>) => void }) {
+  const [typed, setTyped] = useState('');
+  const [problem, setProblem] = useState('');
+  const add = (): void => {
+    const name = dashName(typed);
+    if (!name) return setProblem('Enter a Dash name such as alice or alice.dash.');
+    if (names.length >= max) return setProblem(`This list holds at most ${max} names.`);
+    const same = (entry: { name: string }): boolean => normalizeLabel(entry.name) === normalizeLabel(name);
+    if (names.some(same)) return setProblem(`${name}.dash is already listed.`);
+    if (others.some(same)) return setProblem(`${name}.dash is already on the other list. Take it off there first.`);
+    set([...names, { name }]);
+    setTyped('');
+    setProblem('');
+  };
+  return (
+    <div className="ed-names">
+      <p className="ed-sub">{label}</p>
+      <p className="ed-note">{note}</p>
+      {names.length > 0 ? (
+        <ul className="ed-chips">
+          {names.map((entry, index) => (
+            <li key={entry.name}>
+              <span dir="auto">{entry.name}.dash</span>
+              <button type="button" aria-label={`Remove ${entry.name}.dash`} title="Remove" onClick={() => set(names.filter((_, at) => at !== index))}>
+                <Icon d={GLYPHS.close} size={12} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="ed-namerow">
+        <input
+          type="text"
+          aria-label={`Add to ${label.toLowerCase()}`}
+          placeholder="alice.dash"
+          value={typed}
+          autoCapitalize="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            setProblem('');
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <button type="button" className="ed-addname" disabled={names.length >= max || !typed.trim()} onClick={add}>
+          Add
+        </button>
+      </div>
+      {problem ? (
+        <p className="ed-note ed-problem" role="alert">
+          {problem}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function CommentSettings({ model, set }: { model: PageModel; set: (patch: Partial<PageModel['site']>) => void }) {
+  return (
+    <>
+      <p className="ed-head">Comments</p>
+      <p className="ed-note">Who may comment on this site's Comments blocks, and what it shows. Publishing writes it to Dash Platform with your key, and every visitor's page reads it from there. A comment is public on Dash Platform as soon as it is written: approving, hiding and muting decide only what this site shows.</p>
+      <div className="ed-modes" role="radiogroup" aria-label="Who may comment">
+        {MODES.map((mode) => (
+          <label key={mode.value} className="ed-mode">
+            <input type="radio" name="comment-mode" checked={model.site.comments === mode.value} onChange={() => set({ comments: mode.value })} />
+            <span>
+              <b>{mode.label}</b>
+              <span className="ed-note">{mode.note}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided, and listing them again does not bring it back." names={model.site.moderators} others={model.site.invited} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
+      <NamesField
+        label="Invited commenters"
+        note={model.site.comments === 'invited' ? 'Only they, your moderators and you can comment.' : 'Their comments show without waiting for approval. They are the ones invited if you choose "Only people you invite".'}
+        names={model.site.invited}
+        others={model.site.moderators}
+        max={MAX_INVITED}
+        set={(invited) => set({ invited })}
+      />
+    </>
+  );
+}
+
 function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
   const { model } = site;
   const set = (patch: Partial<PageModel['site']>): void => actions.change((now) => ({ ...now, site: { ...now.site, ...patch } }));
@@ -433,6 +559,7 @@ function DesignPanel({ site, actions }: { site: Site; actions: Actions }) {
         <span>Footer, shown at the bottom of every page</span>
         <Typed multiline value={model.site.footer} maxLength={400} onChange={(footer) => set({ footer })} />
       </label>
+      {socialReady(site.network) ? <CommentSettings model={model} set={set} /> : null}
     </>
   );
 }
@@ -454,7 +581,7 @@ function Preview({ site, close }: { site: Site; close: () => void }) {
   useAssets();
   const [width, setWidth] = useState<Width>(site.width);
   const start = entryPath(site.model, site.at);
-  const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start), [site.model, site.siteName, start]);
+  const html = useMemo(() => renderPreview(site.model, site.siteName, imageUrl, start, site.network), [site.model, site.siteName, start, site.network]);
   useEffect(() => {
     const escape = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') close();
@@ -486,6 +613,7 @@ interface Controls {
   preview(): void;
   done(): void;
   widgetScript?: string;
+  socialScripts?: SocialScripts;
 }
 
 const ControlsContext = createContext<Controls | undefined>(undefined);
@@ -494,7 +622,7 @@ function Bar() {
   const site = useSite();
   const controls = useContext(ControlsContext);
   if (!controls) throw new Error('the editor is not open');
-  const { actions, setWidth, preview, done, widgetScript } = controls;
+  const { actions, setWidth, preview, done, widgetScript, socialScripts } = controls;
   const history = usePuck((state) => state.history);
   const entry = entryAt(site.model, site.at);
   const name = site.at.kind === 'post' ? (entry as Post | undefined)?.title || 'Untitled post' : (entry as Page | undefined)?.title || (site.at.index === 0 ? 'Home' : 'Page');
@@ -517,7 +645,7 @@ function Bar() {
         <Popover label="Design and site settings" glyph={GLYPHS.design} text="Design" wide>
           {() => <DesignPanel site={site} actions={actions} />}
         </Popover>
-        <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} />
+        <Meter model={site.model} siteName={site.siteName} network={site.network} widgetScript={widgetScript} socialScripts={socialScripts} />
         <button type="button" className="ed-btn" aria-label="Preview" title="Preview your site" onClick={preview}>
           <Icon d={GLYPHS.eye} size={18} />
           <span className="ed-btn-text">Preview</span>
@@ -608,14 +736,14 @@ function Editor({ options, close }: { options: EditorOptions; close: () => void 
 
   const site: Site = { model, at, siteName: options.siteName(), network: options.network, width };
   const blocks = entryAt(model, at)?.blocks.length ?? 0;
-  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript };
+  const controls: Controls = { actions, setWidth, preview: () => setPreviewing(true), done, widgetScript: options.widgetScript, socialScripts: options.socialScripts };
 
   return (
     <SiteContext.Provider value={site}>
       <ControlsContext.Provider value={controls}>
       <Puck
         key={`${at.kind}-${at.index}-${mount}`}
-        config={CONFIGS[rootKind(at)]}
+        config={configs(options.network)[rootKind(at)]}
         data={initial}
         iframe={{ enabled: false }}
         permissions={blocks >= MAX_BLOCKS ? FULL : ROOM}

@@ -157,6 +157,8 @@ try {
     { label: 'Write to me', url: 'mailto:alice@example.com' },
   ]);
   await page.locator('.dsp .links').click();
+  const offered = await page.locator('.ed-add option').evaluateAll((options) => options.map((option) => option.value));
+  check(offered.includes('chain') && !['comments', 'poll', 'signin'].some((type) => offered.includes(type)), 'a mainnet builder offers no comments, polls or signing in, which need a contract mainnet does not have yet');
   await page.selectOption('.ed-add', 'cards');
   await page.waitForSelector('.dsp .cards');
   await fillItems(page, '.cards', [

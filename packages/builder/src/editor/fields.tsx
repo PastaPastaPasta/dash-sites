@@ -2,6 +2,7 @@ import type { Fields } from '@puckeditor/core';
 import type { ReactElement } from 'react';
 import { newBlock, type Block, type BlockType } from '../page/model.js';
 import { AddressField, ImageField } from './image-field.js';
+import { DayField, PollNote } from './poll-field.js';
 
 type Options = ReadonlyArray<readonly [value: string, label: string]>;
 
@@ -233,6 +234,35 @@ export const FIELDS: { [T in BlockType]: Fields } = {
       ['line', 'One line'],
     ]),
   },
+  comments: {
+    title: text('Heading', false),
+    order: toggle('Order', [
+      ['newest', 'Newest first'],
+      ['oldest', 'Oldest first'],
+    ]),
+    count: pick('Comments at a time', [
+      ['5', '5'],
+      ['10', '10'],
+      ['20', '20'],
+      ['50', '50'],
+    ]),
+    thread: text('Thread name (advanced): pages that share one share their comments. Empty means this page has its own.', false),
+  },
+  poll: {
+    note: custom('About polls', () => <PollNote />),
+    question: text('Question', false),
+    options: {
+      type: 'array',
+      label: 'Options, 2 to 8',
+      max: 8,
+      min: 2,
+      arrayFields: { label: text('Option', false) },
+      defaultItemProps: { label: 'Another option' },
+      getItemSummary: (item: { label?: string }) => item.label || 'Option',
+    },
+    closes: custom('Last day to vote (optional)', ({ value, onChange }) => <DayField value={value ?? ''} onChange={onChange} />),
+  },
+  signin: { label: text('Button text', false) },
   divider: {},
   spacer: {
     size: toggle('Size', [
@@ -270,6 +300,9 @@ export const DEFAULTS: { [T in BlockType]: Block<T>['props'] } = {
   code: newBlock('code', { code: 'npx dash-sites publish ./site --name alice' }).props,
   pay: newBlock('pay', { label: 'Support my work' }).props,
   chain: newBlock('chain', { title: 'Dash Platform, right now' }).props,
+  comments: newBlock('comments', { title: 'Comments' }).props,
+  poll: newBlock('poll', { question: 'What should we do next?', options: [{ label: 'More of the same' }, { label: 'Something new' }, { label: 'Take a break' }] }).props,
+  signin: newBlock('signin', { label: 'Sign in with Dash' }).props,
   divider: {},
   spacer: newBlock('spacer').props,
   footer: newBlock('footer', { text: 'Published on Dash Platform.' }).props,

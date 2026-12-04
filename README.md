@@ -112,8 +112,19 @@ The site itself is made before signing in, in one of three ways:
   in it: drag blocks around, type straight into the page, add pages and blog
   posts, pick a look. Blocks include pictures and video at an address (IPFS
   works), embeds, a Dash payment request with its QR code, and live Dash
-  network numbers. [docs/VISUAL-BUILDER.md](docs/VISUAL-BUILDER.md) §10 lists
-  what it makes.
+  network numbers. On testnet there are also comments, polls and a "Sign in
+  with Dash" button: visitors sign in with their wallet on the site itself
+  and write under their Dash name, and Platform checks that the name is
+  theirs. The site's owner chooses who may comment (anyone, anyone once
+  approved, or only people they invite) and may name moderators; the owner
+  and moderators hide, mute and approve on the site. That decides what the
+  site shows: every comment is public on Dash Platform as soon as it is
+  written. A visitor's key is kept by the site they signed in on, and until
+  it runs out can comment and vote on any Dash Site, hide, mute and approve
+  wherever that visitor is a moderator or the owner, and set who may comment
+  on a site that visitor owns
+  ([docs/SOCIAL.md](docs/SOCIAL.md)).
+  [docs/VISUAL-BUILDER.md](docs/VISUAL-BUILDER.md) §10 lists what it makes.
 - **Upload** a folder or a .zip of a static site.
 - **Fetch it from an address**: a GitHub repository, a link to a .zip, an
   IPFS address, or a GitHub Pages site. Fetch again and publish to replace
@@ -284,6 +295,7 @@ npm run e2e:shell -- d4shhq dash.site  # a mainnet name through dash.site
 npm run e2e:extension                  # forg3.dash from Dash Platform, no gateway
 npm run chain:checkpoint               # refresh the extension's chain checkpoint and seeds (release step)
 npm run e2e:builder -- identity.json <label>  # a name the identity owns; publishes on testnet (spends testnet credits)
+npm run e2e:social -- owner.json moderator.json visitor.json <label> [shots]  # comments, moderation, a poll and signing in on testnet (spends testnet credits)
 ```
 
 `E2E_COLOR_SCHEME=dark` runs `e2e:builder` in the dark theme, for its screenshots.

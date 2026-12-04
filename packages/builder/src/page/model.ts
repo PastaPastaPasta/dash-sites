@@ -2,7 +2,7 @@ import { safeUrl } from '../template.js';
 import { cleanRichText } from './markup.js';
 import { isTheme, type Theme } from './theme.js';
 
-export const PAGE_MODEL_VERSION = 2;
+export const PAGE_MODEL_VERSION = 3;
 /** Where a built site keeps its model, so the owner can open it again for editing. */
 export const PAGE_MODEL_PATH = '/dash-site.json';
 export const IMAGE_PATH = /^\/images\/[a-z0-9][a-z0-9-]{0,63}\.(webp|jpg|png|gif)$/;
@@ -18,6 +18,8 @@ const PAGE_PATH = new RegExp(`^/(?:${SEGMENT}(?:/${SEGMENT}){0,2})?$`);
 const SLUG = new RegExp(`^${SEGMENT}$`);
 const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const COLOR = /^#[0-9a-f]{6}$/;
+/** A DPNS label as its owner spells it. */
+const NAME = /^[A-Za-z0-9][A-Za-z0-9-]{1,61}[A-Za-z0-9]$/;
 /** First path segments a page cannot take: the site's own folders, and the pages a post list adds. */
 const RESERVED = new Set(['images', 'page']);
 
@@ -32,6 +34,7 @@ type Field =
   | { kind: 'path' }
   | { kind: 'slug' }
   | { kind: 'date' }
+  | { kind: 'name' }
   | { kind: 'choice'; options: readonly [string, ...string[]] }
   | { kind: 'list'; max: number; item: Record<string, Field> };
 
@@ -70,12 +73,15 @@ export const SCHEMAS = {
   code: { code: { kind: 'code', max: 12000 }, caption: text(200) },
   pay: { to: text(120), amount: text(20), label: text(80), note: text(240), look: choice('card', 'button') },
   chain: { title: text(120), look: choice('cards', 'line') },
+  comments: { title: text(120), order: choice('newest', 'oldest'), count: choice('10', '5', '20', '50'), thread: text(63) },
+  poll: { question: text(300), options: list(8, { label: text(100) }), closes: { kind: 'date' } },
+  signin: { label: text(60) },
   divider: {},
   spacer: { size: choice('medium', 'small', 'large') },
   footer: { text: text(300) },
 } as const satisfies Record<string, Record<string, Field>>;
 
-export const SITE_SCHEMA = {
+const SITE_SCHEMA_V2 = {
   title: text(80),
   logo: IMAGE,
   nav: choice('auto', 'none'),
@@ -84,6 +90,24 @@ export const SITE_SCHEMA = {
   accent: { kind: 'color' },
   font: choice('theme', 'sans', 'serif', 'mono', 'round', 'mix'),
 } as const satisfies Record<string, Field>;
+
+/** At most this many moderators and invited commenters: each is a document the owner pays for. */
+export const MAX_MODERATORS = 16;
+export const MAX_INVITED = 100;
+
+/**
+ * Version 3 adds who may comment: the mode, and Dash names (labels, without `.dash`) of moderators
+ * and invited commenters. Publishing writes them to Platform, which is what readers go by.
+ */
+export const SITE_SCHEMA = {
+  ...SITE_SCHEMA_V2,
+  comments: choice('open', 'approve', 'invited'),
+  moderators: list(MAX_MODERATORS, { name: { kind: 'name' } }),
+  invited: list(MAX_INVITED, { name: { kind: 'name' } }),
+} as const satisfies Record<string, Field>;
+
+/** The blocks version 3 added: they need the social contract. */
+export const V3_BLOCKS: ReadonlySet<string> = new Set(['comments', 'poll', 'signin']);
 
 const PAGE_SCHEMA = { path: { kind: 'path' }, title: text(120), description: text(300), menu: choice('show', 'hide') } as const satisfies Record<string, Field>;
 const POST_SCHEMA = { slug: { kind: 'slug' }, title: text(160), date: { kind: 'date' }, summary: text(400), cover: IMAGE, tags: text(160), author: text(80) } as const satisfies Record<string, Field>;
@@ -190,6 +214,9 @@ function readValue(field: Field, value: unknown, where: string): unknown {
     case 'date':
       if (value !== '' && !DATE.test(value)) throw new PageModelError(where, 'not a date such as 2026-12-31');
       return value;
+    case 'name':
+      if (value !== '' && !NAME.test(value)) throw new PageModelError(where, 'not a Dash name such as alice');
+      return value;
   }
 }
 
@@ -202,21 +229,21 @@ function readProps(schema: Record<string, Field>, value: unknown, where: string,
   return props;
 }
 
-function readBlock(value: unknown, where: string): Block {
+function readBlock(value: unknown, where: string, version: number): Block {
   if (!isRecord(value)) throw new PageModelError(where, 'not a block');
   onlyKeys(value, ['type', 'props'], where);
-  if (!isBlockType(value.type)) throw new PageModelError(where, `unknown block type ${JSON.stringify(value.type)}`);
+  if (!isBlockType(value.type) || (version < 3 && V3_BLOCKS.has(value.type))) throw new PageModelError(where, `unknown block type ${JSON.stringify(value.type)}`);
   return { type: value.type, props: readProps(SCHEMAS[value.type], value.props, `${where}.props`) } as Block;
 }
 
-function readBlocks(value: unknown, where: string, repair: boolean): Block[] {
+function readBlocks(value: unknown, where: string, repair: boolean, version: number): Block[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new PageModelError(where, 'not a list of blocks');
   if (value.length > MAX_BLOCKS) throw new PageModelError(where, `more than ${MAX_BLOCKS} blocks`);
   const blocks: Block[] = [];
   value.forEach((block, index) => {
     try {
-      blocks.push(readBlock(block, `${where}[${index}]`));
+      blocks.push(readBlock(block, `${where}[${index}]`, version));
     } catch (error) {
       if (!repair) throw error;
     }
@@ -224,7 +251,7 @@ function readBlocks(value: unknown, where: string, repair: boolean): Block[] {
   return blocks;
 }
 
-function readEntries<T>(value: unknown, schema: Record<string, Field>, where: string, max: number, repair: boolean): T[] {
+function readEntries<T>(value: unknown, schema: Record<string, Field>, where: string, max: number, repair: boolean, version: number): T[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) throw new PageModelError(where, 'not a list');
   if (value.length > max) throw new PageModelError(where, `more than ${max} entries`);
@@ -233,7 +260,7 @@ function readEntries<T>(value: unknown, schema: Record<string, Field>, where: st
     const at = `${where}[${index}]`;
     try {
       const props = readProps(schema, entry, at, ['blocks']);
-      entries.push({ ...props, blocks: readBlocks((entry as Record<string, unknown>).blocks, `${at}.blocks`, repair) } as T);
+      entries.push({ ...props, blocks: readBlocks((entry as Record<string, unknown>).blocks, `${at}.blocks`, repair, version) } as T);
     } catch (error) {
       if (!repair) throw error;
     }
@@ -250,7 +277,7 @@ export function readPageModel(value: unknown, options: { repair?: boolean } = {}
   const repair = options.repair === true;
   if (!isRecord(value)) throw new PageModelError('page', 'not an object');
   if (typeof value.v === 'number' && Number.isInteger(value.v) && value.v > PAGE_MODEL_VERSION) throw new PageModelError('page.v', `version ${value.v} was made with a newer builder than this one; reload the builder to get the latest`);
-  if (value.v !== 1 && value.v !== PAGE_MODEL_VERSION) throw new PageModelError('page.v', `version ${JSON.stringify(value.v)} is not supported`);
+  if (value.v !== 1 && value.v !== 2 && value.v !== PAGE_MODEL_VERSION) throw new PageModelError('page.v', `version ${JSON.stringify(value.v)} is not supported`);
   if (typeof value.theme !== 'string' || !isTheme(value.theme)) throw new PageModelError('page.theme', `unknown theme ${JSON.stringify(value.theme)}`);
   let model: PageModel;
   if (value.v === 1) {
@@ -259,16 +286,16 @@ export function readPageModel(value: unknown, options: { repair?: boolean } = {}
     onlyKeys(value.pages, ['/'], 'page.pages');
     const home = value.pages['/'];
     if (!Array.isArray(home)) throw new PageModelError('page.pages["/"]', 'not a list of blocks');
-    const blocks = readBlocks(home, 'page.pages["/"]', repair);
+    const blocks = readBlocks(home, 'page.pages["/"]', repair, 1);
     model = { ...emptyPageModel(value.theme), pages: blocks.length > 0 ? [newPage('/', '', blocks)] : [] };
   } else {
     onlyKeys(value, ['v', 'theme', 'site', 'pages', 'posts'], 'page');
     model = {
       v: PAGE_MODEL_VERSION,
       theme: value.theme,
-      site: readProps(SITE_SCHEMA, value.site, 'page.site') as SiteSettings,
-      pages: readEntries<Page>(value.pages, PAGE_SCHEMA, 'page.pages', MAX_PAGES, repair),
-      posts: readEntries<Post>(value.posts, POST_SCHEMA, 'page.posts', MAX_POSTS, repair),
+      site: { ...tidyProps(SITE_SCHEMA, {}), ...readProps(value.v === 2 ? SITE_SCHEMA_V2 : SITE_SCHEMA, value.site, 'page.site') } as SiteSettings,
+      pages: readEntries<Page>(value.pages, PAGE_SCHEMA, 'page.pages', MAX_PAGES, repair, value.v),
+      posts: readEntries<Post>(value.posts, POST_SCHEMA, 'page.posts', MAX_POSTS, repair, value.v),
     };
     const paths = model.pages.map((page) => page.path);
     const slugs = model.posts.map((post) => post.slug);
@@ -351,7 +378,25 @@ function tidyValue(field: Field, value: unknown): unknown {
       return slugify(value);
     case 'date':
       return DATE.test(value.trim()) ? value.trim() : '';
+    case 'name':
+      return dashName(value) ?? '';
   }
+}
+
+/** A Dash name as its label, `.dash` and spaces dropped, or nothing when it is not one. */
+export function dashName(value: string): string | undefined {
+  const label = value.trim().replace(/\.dash$/i, '');
+  return NAME.test(label) ? label : undefined;
+}
+
+/** The names of a list once each, by their normalized form, without the empty ones and those in `taken`. */
+function namesOnce(list: Array<{ name: string }>, taken: Set<string> = new Set()): Array<{ name: string }> {
+  return list.filter(({ name }) => {
+    const key = name.toLowerCase().replace(/[il]/g, '1').replace(/o/g, '0');
+    if (!name || taken.has(key)) return false;
+    taken.add(key);
+    return true;
+  });
 }
 
 function tidyProps(schema: Record<string, Field>, value: unknown): Record<string, unknown> {
@@ -417,7 +462,11 @@ export function tidyPageModel(model: Loose): PageModel {
     const props = tidyProps(POST_SCHEMA, source) as PropsOf<typeof POST_SCHEMA>;
     return { ...props, slug: unique(props.slug || slugify(props.title) || 'post', slugs), blocks: tidyBlocks(source.blocks) };
   });
-  return { v: PAGE_MODEL_VERSION, theme, site: tidyProps(SITE_SCHEMA, model.site) as SiteSettings, pages, posts };
+  const site = tidyProps(SITE_SCHEMA, model.site) as SiteSettings;
+  const taken = new Set<string>();
+  site.moderators = namesOnce(site.moderators, taken);
+  site.invited = namesOnce(site.invited, taken);
+  return { v: PAGE_MODEL_VERSION, theme, site, pages, posts };
 }
 
 function compact(schema: Record<string, Field>, props: Record<string, unknown>): Record<string, unknown> {
@@ -439,12 +488,22 @@ const compactBlocks = (blocks: Block[]): unknown[] =>
     return Object.keys(props).length > 0 ? { type: block.type, props } : { type: block.type };
   });
 
-/** Canonical JSON for a model: the same site always gives the same bytes. Empty fields and defaults are left out. */
+/** Whether a model holds anything version 2 cannot: a block for comments, polls or signing in, or who may comment. */
+export function needsVersion3(model: PageModel): boolean {
+  const site = model.site;
+  return site.comments !== 'open' || site.moderators.length > 0 || site.invited.length > 0 || [...model.pages, ...model.posts].some((entry) => entry.blocks.some((block) => V3_BLOCKS.has(block.type)));
+}
+
+/**
+ * Canonical JSON for a model: the same site always gives the same bytes. Empty fields and defaults
+ * are left out. A model that needs nothing of version 3 is written as version 2, so that a builder
+ * of version 2 still opens it.
+ */
 export function serializePageModel(model: PageModel): string {
   const tidy = tidyPageModel(model);
   const site = compact(SITE_SCHEMA, tidy.site);
   return JSON.stringify({
-    v: tidy.v,
+    v: needsVersion3(tidy) ? 3 : 2,
     theme: tidy.theme,
     ...(Object.keys(site).length > 0 ? { site } : {}),
     pages: tidy.pages.map((page) => ({ ...compact(PAGE_SCHEMA, page), path: page.path, blocks: compactBlocks(page.blocks) })),

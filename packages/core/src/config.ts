@@ -22,6 +22,17 @@ export const DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
 };
 
 /**
+ * Where the `dash-sites-social` contract (comments, per-site settings, members, decisions, polls and
+ * votes) is registered, read-only. Its owner is the owner of the network's dash-sites contract. Not
+ * on mainnet: registering it there is permanent and waits for the decisions in docs/SOCIAL.md §8.
+ */
+export const SOCIAL_DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
+  ...((typeof __ONLY_NETWORK__ === 'undefined' || __ONLY_NETWORK__ === 'testnet') && {
+    testnet: { network: 'testnet', contractId: 'FqC3fwcXH3qCJ7NNCUDGLUMfcMjdzUeGAwsCwTTLZVwB' },
+  }),
+};
+
+/**
  * The config a reader uses. Unlike `networkConfig` it accepts a network with no contract yet:
  * such a reader still proves names, and every name resolves to "no site".
  */

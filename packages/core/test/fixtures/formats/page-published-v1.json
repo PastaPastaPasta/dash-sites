@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "sites": [
+    {
+      "label": "a11ce",
+      "siteId": "BhkxJ8AxTtyFojPuV5nZ1qsEQHy3K7vzEJPj9Mf1Xb9v",
+      "polls": [
+        "p-0123456789ab"
+      ],
+      "mode": "approve",
+      "members": [
+        [
+          "5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA",
+          "moderator"
+        ],
+        [
+          "7Qn3kYtR2vXc9LmP4sWb8ZfHj6DgA1eN5uToVyKxCqMr",
+          "commenter"
+        ]
+      ],
+      "names": [
+        [
+          "b0b",
+          "5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA"
+        ]
+      ]
+    },
+    {
+      "label": "car01",
+      "polls": [],
+      "mode": "open",
+      "members": [],
+      "names": []
+    }
+  ]
+}

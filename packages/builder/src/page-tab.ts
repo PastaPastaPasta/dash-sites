@@ -5,16 +5,23 @@ import { dataUrl } from './files.js';
 import { keepOutside, onOutsideChange, outsidePlaces, rememberOutside } from './outside.js';
 import { costSplit, currentFees, onFeesChange, pendingCostText, platformPrice, sizeText, type CostSplit } from './page/cost.js';
 import { loadPageDraft, savePageDraft } from './page/draft.js';
-import { emptyPageModel, imagePaths, isBlankModel, tidyPageModel, type PageModel } from './page/model.js';
-import { describeSite, renderPreview, renderSite } from './page/render.js';
+import { emptyPageModel, imagePaths, isBlankModel, MAX_INVITED, MAX_MODERATORS, tidyPageModel, type PageModel } from './page/model.js';
+import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
+import { adopt, keepPublishedIn, moderationChanges, moderationOfModel, publishedIsNewer, savePublished, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
 
 /** The script a site with a live Dash block carries, bundled into the builder when it is built. */
 declare const __WIDGETS_JS__: string | undefined;
+declare const __SOCIAL_JS__: string | undefined;
+declare const __SOCIAL_READ_JS__: string | undefined;
+declare const __SOCIAL_WRITE_JS__: string | undefined;
 const WIDGET_SCRIPT = typeof __WIDGETS_JS__ === 'string' ? __WIDGETS_JS__ : undefined;
+/** The parts of the widget script for comments, polls and signing in, bundled for this builder's network. */
+export const SOCIAL_SCRIPTS: SocialScripts | undefined =
+  typeof __SOCIAL_JS__ === 'string' && typeof __SOCIAL_READ_JS__ === 'string' && typeof __SOCIAL_WRITE_JS__ === 'string' ? { social: __SOCIAL_JS__, read: __SOCIAL_READ_JS__, write: __SOCIAL_WRITE_JS__ } : undefined;
 
 export interface PageTabOptions {
   network: Network;
@@ -24,6 +31,12 @@ export interface PageTabOptions {
   identity(): string | undefined;
   /** How files kept outside Platform are fetched when a published page is opened again. */
   places: PlaceFetchers;
+  /** Which of these polls, by slug, a site record has open on Platform. */
+  pollsOpen(siteId: string, slugs: string[]): Promise<string[]>;
+  /** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring the names given. */
+  moderationOpen(siteId: string, preferred: string[]): Promise<HeldModeration>;
+  /** A publish is under way: the editor stays closed, since the publish may put what Platform holds into the page. */
+  publishing(): boolean;
   /** Called whenever the page or its images change. */
   onChange(): void;
 }
@@ -41,7 +54,7 @@ let editing = false;
 
 /** The files of the site being built, or none while it is empty. */
 export function pageFiles(siteName: string): SiteFile[] {
-  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets(), { network: options.network, widgetScript: WIDGET_SCRIPT });
+  return isBlankModel(model) ? [] : renderSite(model, siteName, siteAssets(), { network: options.network, widgetScript: WIDGET_SCRIPT, socialScripts: SOCIAL_SCRIPTS });
 }
 
 const assetUrl = (path: string): string | undefined => {
@@ -49,16 +62,58 @@ const assetUrl = (path: string): string | undefined => {
   return asset && dataUrl(asset.bytes, asset.type);
 };
 
+/**
+ * Makes the editor show who may comment as Platform holds it, and makes that the baseline a publish
+ * applies the owner's edits to. Returns how many listed identities the editor does not show.
+ */
+export function adoptModeration(siteLabel: string, siteId: string, polls: ReadonlySet<string>, held: HeldModeration): number {
+  const adopted = adopt(model, siteLabel, siteId, polls, held);
+  setPageModel(adopted.model);
+  setPublished(adopted.published);
+  return adopted.unshown;
+}
+
+/** The names the site being built lists for comments, as typed. */
+export const listedNames = (): string[] => [...model.site.moderators, ...model.site.invited].map(({ name }) => name);
+
+/** Who may comment is a setting of the site, not of its pages: a template or a fresh start keeps it. */
+const keepingComments = (next: PageModel): PageModel => ({ ...next, site: { ...next.site, comments: model.site.comments, moderators: model.site.moderators, invited: model.site.invited } });
+
+/** The polls the site being built asks for, which publishing opens where they are missing. */
+export function pagePolls(): PollSpec[] {
+  return socialReady(options.network) ? sitePolls(model) : [];
+}
+
+/** Who may comment, as the site being built asks: publishing writes it where Platform differs. */
+export function pageModeration(): ModerationSpec | undefined {
+  return socialReady(options.network) ? moderationOfModel(model) : undefined;
+}
+
 /** The site being built as one document for the builder's preview, where scripts do not run; nothing while it is empty. */
 export function pagePreview(siteName: string): string | undefined {
-  return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl);
+  return isBlankModel(model) ? undefined : renderPreview(model, siteName, assetUrl, '/', options.network);
 }
 
 function costText(split: CostSplit | undefined): string {
   if (!split) return '';
   const images = split.imageCount === 0 ? '' : ` Of that, ${split.imageCount === 1 ? 'one picture' : `${split.imageCount} pictures`} (${sizeText(split.imageBytes)}) ${split.imageCount === 1 ? 'is' : 'are'} about ${formatDash(split.images)}.`;
   const outside = split.outsideCount === 0 ? '' : ` ${split.outsideCount === 1 ? 'One picture is kept outside Platform and costs' : `${split.outsideCount} pictures are kept outside Platform and cost`} nothing to store on it.`;
-  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}`;
+  return `About ${formatDash(split.total)} to publish, paid once.${images}${outside}${socialCostText()}`;
+}
+
+/** About what publishing adds for the site's polls and who may comment, at the name it goes to; while what it holds is not known, everything counts as new. */
+export function socialCostText(): string {
+  if (!socialReady(options.network)) return '';
+  const known = publishedFor(options.siteName().replace(/\.dash$/, ''));
+  const fresh = newPolls(model, known);
+  const polls = fresh.length;
+  const opened = polls === 0 ? '' : ` Opening ${polls === 1 ? 'its new poll' : `its ${polls} new polls`} adds about ${formatDash(pollsCredits(fresh))}.`;
+  const changes = moderationChanges(moderationOfModel(model), known);
+  const settings =
+    changes.writes === 0
+      ? ''
+      : ` Writing who may comment takes ${known ? '' : 'about '}${changes.writes === 1 ? 'one record' : `${changes.writes} records`}${changes.credits > 0n ? `, about ${formatDash(changes.credits)}` : ''}${changes.removals > 0 ? `; taking ${changes.removals === 1 ? 'a name' : `${changes.removals} names`} off the list refunds a little` : ''}.`;
+  return `${opened}${settings}`;
 }
 
 const DRAFT_NOTES = {
@@ -69,7 +124,14 @@ const DRAFT_NOTES = {
 };
 
 function save(): void {
+  // A draft written beside baselines this builder cannot read would be taken, after a reload, for one made against them.
+  if (socialReady(options.network) && publishedIsNewer()) {
+    draftNote = DRAFT_NOTES.newer;
+    return;
+  }
   const saved = savePageDraft(options.storage, model, siteAssets());
+  // With the draft, and only when it was written, so that a reload never pairs a draft with what another tab knows.
+  if (socialReady(options.network) && (saved === 'saved' || saved === 'without-images')) savePublished();
   draftNote = DRAFT_NOTES[saved];
 }
 
@@ -127,20 +189,28 @@ function render(): void {
   $('page-draft').textContent = blank ? '' : [missing > 0 ? `${missing === 1 ? 'One picture was' : `${missing} pictures were`} not kept with the draft; add ${missing === 1 ? 'it' : 'them'} again in the editor.` : '', draftNote].filter(Boolean).join(' ');
 }
 
+/** The editor is open, or a published site is being read into the page: a publish must not change the page under either. */
+export const pageEditing = (): boolean => editing || reopening;
+
 async function openEditor(button: HTMLButtonElement): Promise<void> {
   if (reopening || editing) return;
+  if (options.publishing()) {
+    $('page-error').textContent = 'Your site is being published. Open the editor when that is done.';
+    return;
+  }
   const text = button.textContent;
   button.disabled = true;
   button.textContent = 'Loading the editor…';
   $('page-error').textContent = '';
   try {
     const editor = await import('./editor/editor.js');
-    if (reopening) return;
+    if (reopening || options.publishing()) return;
     if (isBlankModel(model)) setPageModel(starterPage(model.theme));
     editor.openEditor({
       model,
       network: options.network,
       widgetScript: WIDGET_SCRIPT,
+      socialScripts: SOCIAL_SCRIPTS,
       siteName: options.siteName,
       onChange: setPageModel,
       onClose: () => {
@@ -159,7 +229,7 @@ async function openEditor(button: HTMLButtonElement): Promise<void> {
 
 function useTemplate(template: Template): void {
   setSiteAssets([]);
-  setPageModel(template.build());
+  setPageModel(keepingComments(template.build(options.network)));
   void openEditor($<HTMLButtonElement>('edit-page'));
 }
 
@@ -171,6 +241,10 @@ async function reopen(input: string): Promise<void> {
     return;
   }
   if (editing || reopening) return;
+  if (options.publishing()) {
+    status.textContent = 'Your site is being published. Open another when that is done.';
+    return;
+  }
   if (!isBlankModel(model) && !confirm(`Replace the site you are building with the one published at ${name.label}.dash?`)) return;
   const button = $<HTMLFormElement>('reopen-form').querySelector('button') as HTMLButtonElement;
   const edit = $<HTMLButtonElement>('edit-page');
@@ -187,6 +261,10 @@ async function reopen(input: string): Promise<void> {
     });
     const { readPublishedPage, trustedOutside } = await import('./page/reopen.js');
     const opened = await readPublishedPage(connected, `${name.label}.dash`, options.places);
+    const asked = socialReady(options.network) ? sitePolls(opened.model).map((poll) => poll.slug) : [];
+    const open = asked.length > 0 ? await options.pollsOpen(opened.siteId, asked).catch(() => [] as string[]) : [];
+    const preferred = [...opened.model.site.moderators, ...opened.model.site.invited].map(({ name }) => name);
+    const moderation = socialReady(options.network) ? await options.moderationOpen(opened.siteId, preferred) : undefined;
     if (revision !== started) {
       status.textContent = `The site you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
       return;
@@ -195,11 +273,13 @@ async function reopen(input: string): Promise<void> {
     for (const file of trusted) rememberOutside(file.sha256, file.places);
     setSiteAssets(opened.assets);
     setPageModel(opened.model);
+    const kept = adoptModeration(name.label, opened.siteId, new Set(open), moderation ?? { mode: 'open', members: [] });
     const outside = opened.outside.length - trusted.length;
     const unkept = outside === 0 ? '' : ` ${outside === 1 ? 'One image is' : `${outside} images are`} kept outside Platform. Publishing would store ${outside === 1 ? 'it' : 'them'} on Platform: to keep ${outside === 1 ? 'it' : 'them'} outside, sign in as the owner and open the site again.`;
     const dropped = trusted.length === 0 || opened.unknownPlaces === 0 ? '' : ` Its images also list ${opened.unknownPlaces === 1 ? 'a place' : `${opened.unknownPlaces} places`} of a kind this builder does not know, and publishing from here leaves ${opened.unknownPlaces === 1 ? 'it' : 'them'} out: reload to get the latest builder first.`;
     const lost = opened.lost.length === 0 ? '' : ` ${opened.lost.length === 1 ? 'One image is' : `${opened.lost.length} images are`} kept outside Platform and could not be fetched (${opened.lost.join(', ')}); add ${opened.lost.length === 1 ? 'it' : 'them'} again in the editor.`;
-    status.textContent = `Opened the site published at ${opened.name}. Publishing again stores only what changed.${unkept}${dropped}${lost}`;
+    const unnamed = kept > 0 ? ` ${kept === 1 ? 'One identity it lists for comments is' : `${kept} identities it lists for comments are`} not shown in the editor (no Dash name now, or past its limits of ${MAX_MODERATORS} moderators and ${MAX_INVITED} invited); publishing from here leaves ${kept === 1 ? 'it' : 'them'} on the list as ${kept === 1 ? 'it is' : 'they are'}.` : '';
+    status.textContent = `Opened the site published at ${opened.name}${moderation ? ', with who may comment as Dash Platform holds it' : ''}. Publishing again stores only what changed.${unkept}${dropped}${lost}${unnamed}`;
   } catch (error) {
     status.textContent = message(error);
   } finally {
@@ -214,17 +294,22 @@ export function mountPageTab(given: PageTabOptions): void {
   const draft = loadPageDraft(options.storage);
   model = draft.model;
   if (draft.newer) draftNote = DRAFT_NOTES.newer;
+  if (socialReady(options.network)) keepPublishedIn(options.storage);
   setSiteAssets(draft.assets);
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
-  mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, use: useTemplate });
+  onPublishedChange((kept) => {
+    if (kept) save();
+    render();
+  });
+  mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, network: options.network, use: useTemplate });
   render();
   for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));
   $('clear-page').addEventListener('click', () => {
     if (confirm('Throw this site away and start over with a template? This cannot be undone.')) {
       setSiteAssets([]);
-      setPageModel(emptyPageModel(model.theme));
+      setPageModel(keepingComments(emptyPageModel(model.theme)));
     }
   });
   $('reopen-name').addEventListener('input', (event) => delete (event.target as HTMLElement).dataset.suggested);

@@ -100,6 +100,22 @@ html.editing,html.editing body{overflow:hidden}
 .ed-link:disabled{color:var(--muted);cursor:default}
 .ed-note{margin:0;color:var(--muted);font-size:12.5px}
 .ed-error{margin:0;color:var(--bad);font-size:12.5px}
+.ed-modes{display:grid;gap:6px}
+.ed-mode{display:flex;align-items:flex-start;gap:9px;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--field);cursor:pointer;font-size:13.5px}
+.ed-mode:has(input:checked){border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.ed-mode input{margin:3px 0 0;flex:none;accent-color:var(--blue)}
+.ed-mode>span{display:grid;gap:2px;min-width:0}
+.ed-names{display:grid;gap:6px}
+.ed-sub{margin:6px 0 0;font-weight:600;font-size:13px}
+.ed-chips{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.ed-chips li{display:inline-flex;align-items:center;gap:2px;max-width:100%;padding:2px 2px 2px 10px;border:1px solid var(--line);border-radius:99px;background:var(--field);font-size:13px}
+.ed-chips span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;unicode-bidi:isolate}
+.ed-chips button{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.ed-chips button:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.ed-namerow{display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center}
+.ed-addname{border:1px solid var(--line);border-radius:6px;background:var(--field);color:var(--blue);font:600 13px var(--display);padding:7px 12px;cursor:pointer}
+.ed-addname:disabled{opacity:.45;cursor:default}
+.ed-problem{color:var(--bad)}
 .ed-tile{display:flex;align-items:center;gap:10px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);cursor:grab}
 .ed-tile:hover{border-color:var(--blue)}
 .ed-tile-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;background:color-mix(in srgb,var(--blue) 12%,var(--field));color:var(--blue)}

@@ -5,6 +5,7 @@ import {
   describeLinkProblem,
   DEPLOYMENTS,
   formatDash,
+  SOCIAL_DEPLOYMENTS,
   isValidLabel,
   networkConfig,
   normalizeLabel,
@@ -19,6 +20,8 @@ import {
   type SiteFile,
 } from '@dash-sites/core';
 import type { EvoWriter } from '@dash-sites/core/evo';
+import type { Member, Settings, SocialReader, SocialWriter } from '@dash-sites/core/social';
+import type { EvoSDK } from '@dashevo/evo-sdk';
 import { AutoSignOut, type SignOutReason } from './sign-out.js';
 import { allowanceText, clearSession, connectionId, countdown, loadSession, qrShape, quietly, saveSession, type KeyValue } from './wallet.js';
 import { normalizeUpload, previewHtml, unzip, type RawFile } from './files.js';
@@ -26,7 +29,8 @@ import { browserFetchers } from './elsewhere.js';
 import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
-import { mountPageTab, pageFiles, pagePreview, suggestReopen } from './page-tab.js';
+import { adoptModeration, listedNames, mountPageTab, pageEditing, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
+import { lookAtPublished, ModerationConflict, moderationChanges, noteUnlisted, onPublishedChange, pairedPublished, planModeration, unlistedOn, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
 import { describeSource, importSite, ImportError } from './import-url.js';
 
 declare const __GATEWAY_DOMAIN__: string;
@@ -42,6 +46,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string): T => document.getEl
 const message = (error: unknown): string => String((error as Error)?.message ?? error);
 const loadEvo = () => import('@dash-sites/core/evo');
 const loadConnect = () => import('@dash-sites/core/connect');
+const loadSocial = () => import('@dash-sites/core/social');
 const loadFees = async () => (await loadEvo()).loadFeeModel(networkConfig(NETWORK));
 const SVG = 'http://www.w3.org/2000/svg';
 const EXPIRY_MARGIN_MS = 5 * 60_000;
@@ -61,6 +66,8 @@ function expiring(key: EvoWriter): boolean {
 }
 
 let writer: EvoWriter | undefined;
+/** Opens the site's polls and sets who may comment, with a key that can write dash-sites-social documents, when the sign-in gave one. */
+let social: SocialWriter | undefined;
 let names: DomainRecord[] = [];
 let chosen: DomainRecord | undefined;
 let session = 0;
@@ -131,8 +138,9 @@ function refresh(): void {
     const { elsewhere } = bundle.stats;
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
     const next = writer && chosen ? '' : writer ? ' Pick a name in step 3 to publish this.' : ' Sign in and pick a name to publish this. Your draft is kept.';
-    cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${outside}${noIndex}${next}`;
+    cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}${next}`;
   }
+  $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
   button.disabled = !bundle || !chosen || publishing || working > 0;
   button.textContent = chosen ? `Publish to ${label()}.dash` : 'Publish';
@@ -195,6 +203,16 @@ async function choose(domain: DomainRecord): Promise<void> {
   if (!writer) return;
   const resolved = await resolveName(writer, domain.normalizedLabel);
   if (chosen?.id !== domain.id) return;
+  if (socialReady(NETWORK)) lookAtPublished(domain.label);
+  if (socialReady(NETWORK) && !publishedFor(domain.label)) {
+    // What this name's site holds, for the estimate: unknown until read, and then an upper bound.
+    void readPublished(domain, 'site' in resolved ? resolved.site : undefined).then(
+      (known) => {
+        if (chosen?.id === domain.id && !publishedFor(domain.label)) setPublished(known);
+      },
+      () => {},
+    );
+  }
   $('site-status').textContent = 'site' in resolved
     ? `${label()}.dash has a site already (revision ${resolved.site.revision}, ${new Date(resolved.site.updatedAt).toLocaleDateString()}). Publishing replaces it.`
     : `${label()}.dash has no site yet.`;
@@ -206,16 +224,20 @@ function showRegistration(offered: boolean): void {
   $('wallet-names').hidden = offered;
 }
 
-async function enter(connected: EvoWriter, attempt: number): Promise<void> {
+async function enter(connected: EvoWriter, attempt: number, polls?: SocialWriter): Promise<void> {
   const owned = await connected.listOwnedNames(connected.identityId).catch((error: unknown) => {
     connected.forget();
+    polls?.forget();
     throw error;
   });
   if (attempt !== session) {
     connected.forget();
+    polls?.forget();
     return;
   }
   writer = connected;
+  if (social !== polls) social?.forget();
+  social = polls;
   $('signed-out').textContent = '';
   if (AUTO_SIGN_OUT) autoSignOut.signedIn();
   $('who').textContent = connected.identityId;
@@ -261,8 +283,9 @@ async function signIn(identity: string, key: string): Promise<void> {
       connected.forget();
       return;
     }
+    const polls = await socialWriterFor({ identityId, privateKeyWif: key.trim() });
     $<HTMLInputElement>('key').value = '';
-    await enter(connected, attempt);
+    await enter(connected, attempt, polls);
     if (attempt === session) clearSession(storage('sessionStorage'), NETWORK);
   } catch (caught) {
     if (attempt === session) error.textContent = message(caught);
@@ -342,7 +365,8 @@ async function signInWithWallet(): Promise<void> {
     if (clock.protocolVersion < connect.APP_CONNECT_MIN_PROTOCOL) {
       throw new Error(`Wallet sign-in needs Platform protocol ${connect.APP_CONNECT_MIN_PROTOCOL}, and ${NETWORK} runs ${clock.protocolVersion}. Sign in with a private key instead.`);
     }
-    const pending = connect.newWalletRequest(config, { connectionId: connectionId(storage('localStorage'), NETWORK), chainNow: clock.timeMs });
+    const pollKey = wantsPollKey();
+    const pending = connect.newWalletRequest(config, { connectionId: connectionId(storage('localStorage'), NETWORK), chainNow: clock.timeMs, ...(pollKey ? { moreContracts: [pollKey] } : {}) });
     drawCode(pending.uri);
     const link = $<HTMLAnchorElement>('wallet-link');
     link.href = pending.uri;
@@ -391,19 +415,31 @@ async function signInWithWallet(): Promise<void> {
         if (attempt !== session) return;
         throw new Error('The key your wallet approved has run out. Start again.');
       }
+      const pollGrant = grant.more.find((key) => key.contractId === pollKey);
+      const polls = pollGrant ? await socialWriterFor({ identityId: grant.identityId, privateKey: pollGrant.privateKey }, sdk) : undefined;
+      if (attempt !== session) {
+        connected.forget();
+        polls?.forget();
+        return;
+      }
       if (__REMEMBER_WALLET__) {
         saveSession(storage('sessionStorage'), NETWORK, { identityId: grant.identityId, privateKey: grant.privateKey });
+        if (pollGrant) saveSession(storage('sessionStorage'), SOCIAL_SESSION, { identityId: grant.identityId, privateKey: pollGrant.privateKey });
+        else clearSession(storage('sessionStorage'), SOCIAL_SESSION);
         saved = true;
       }
       grant.privateKey.fill(0);
-      await enter(connected, attempt);
+      for (const key of grant.more) key.privateKey.fill(0);
+      await enter(connected, attempt, polls);
       if (attempt === session) cancelWallet();
     } finally {
       grant.privateKey.fill(0);
+      for (const key of grant.more) key.privateKey.fill(0);
     }
   } catch (caught) {
     if (attempt !== session || abort.signal.aborted) return;
     if (saved) clearSession(storage('sessionStorage'), NETWORK);
+    if (saved) clearSession(storage('sessionStorage'), SOCIAL_SESSION);
     cancelWallet();
     error.textContent = message(caught);
   } finally {
@@ -429,12 +465,16 @@ async function resumeWallet(): Promise<void> {
       connected.forget();
       throw new evo.KeyRefused('expired');
     }
-    await enter(connected, attempt);
+    const pollKey = loadSession(storage('sessionStorage'), SOCIAL_SESSION);
+    const polls = pollKey?.identityId === saved.identityId ? await socialWriterFor(pollKey) : undefined;
+    pollKey?.privateKey.fill(0);
+    await enter(connected, attempt, polls);
     if (attempt === session) $('wallet-progress').textContent = '';
   } catch (caught) {
     if (attempt !== session) return;
     const ended = (caught as Error)?.name === 'KeyRefused';
     if (ended) clearSession(storage('sessionStorage'), NETWORK);
+    if (ended) clearSession(storage('sessionStorage'), SOCIAL_SESSION);
     $('wallet-progress').textContent = '';
     $('wallet-error').textContent = ended
       ? 'Your wallet sign-in has ended: its key expired or was removed. Sign in again.'
@@ -449,8 +489,11 @@ function signOut(reason = ''): void {
   session += 1;
   cancelWallet();
   clearSession(storage('sessionStorage'), NETWORK);
+  clearSession(storage('sessionStorage'), SOCIAL_SESSION);
   writer?.forget();
   writer = undefined;
+  social?.forget();
+  social = undefined;
   outsidePanel?.forget();
   names = [];
   chosen = undefined;
@@ -605,14 +648,216 @@ async function importFromUrl(address: string): Promise<void> {
   }
 }
 
+/** Where the poll key from a wallet sign-in is kept for this tab, beside the publishing key. */
+const SOCIAL_SESSION = `${NETWORK}.social`;
+
+/** The social contract to ask the wallet for a second key on, when the site being built has a poll or sets who may comment. */
+function wantsPollKey(): string | undefined {
+  if (mode !== 'write' || !socialReady(NETWORK)) return undefined;
+  const moderation = pageModeration();
+  // Before a name is chosen, any site this builder knows may be the one: a draft that would change one of them needs the key too.
+  const candidates = chosen ? [publishedFor(chosen.label)] : [undefined, ...pairedPublished()];
+  const changes = moderation ? Math.max(...candidates.map((known) => moderationChanges(moderation, known).writes)) : 0;
+  if (pagePolls().length === 0 && changes === 0 && (moderation?.mode ?? 'open') === 'open' && (moderation?.members.length ?? 0) === 0) return undefined;
+  return SOCIAL_DEPLOYMENTS[NETWORK]?.contractId;
+}
+
+/** A writer of polls and hides with these credentials, or nothing when the key cannot write them. */
+async function socialWriterFor(credentials: { identityId: string; privateKey?: Uint8Array; privateKeyWif?: string }, sdk?: EvoSDK): Promise<SocialWriter | undefined> {
+  if (!socialReady(NETWORK)) return undefined;
+  try {
+    const [module, evo] = await Promise.all([loadSocial(), loadEvo()]);
+    return await module.SocialWriter.on(sdk ?? (await evo.connectSdk(networkConfig(NETWORK))), module.socialConfig(NETWORK), credentials);
+  } catch {
+    return undefined;
+  }
+}
+
+async function socialReader(): Promise<SocialReader> {
+  const module = await loadSocial();
+  return social ?? (await module.SocialReader.connect(module.socialConfig(NETWORK)));
+}
+
+/** Which of these polls, by slug, a site record has open on Platform. */
+async function pollsOpen(siteId: string, slugs: string[]): Promise<string[]> {
+  const reader = await socialReader();
+  const open: string[] = [];
+  for (const slug of slugs) if ((await reader.getPoll(siteId, slug)).value) open.push(slug);
+  return open;
+}
+
+/**
+ * Opens the polls the site asks for that it does not have yet. Platform takes a poll only from the
+ * identity that wrote the site record. Says what it did, and returns the slugs open after.
+ */
+async function openPolls(siteId: string, polls: PollSpec[], key: SocialWriter | undefined, say: (text: string) => void): Promise<{ text: string; open: string[] }> {
+  if (polls.length === 0) return { text: '', open: [] };
+  const open = await pollsOpen(
+    siteId,
+    polls.map((poll) => poll.slug),
+  );
+  const missing = polls.filter((poll) => !open.includes(poll.slug));
+  if (missing.length === 0) return { text: '', open };
+  const count = missing.length === 1 ? 'Its poll is' : `${missing.length} of its polls are`;
+  if (!key) {
+    return { text: ` ${count} not open yet: this sign-in can publish sites but cannot open polls. Sign out, sign in with DashPay again and approve both keys it asks for, or sign in with a key that is not limited to one app. Then publish again: only the polls are added, for about ${formatDash(pollsCredits(missing))}.`, open };
+  }
+  for (const [index, poll] of missing.entries()) {
+    say(`Opening poll ${index + 1} of ${missing.length}…`);
+    try {
+      await key.createPoll({ siteId, slug: poll.slug, question: poll.question, options: poll.options, ...(poll.closesAt !== undefined ? { closesAt: poll.closesAt } : {}) });
+    } catch (caught) {
+      const left = missing.length - index;
+      return { text: ` ${left === 1 ? 'One of its polls was' : `${left} of its polls were`} not opened: ${message(caught)} Publish again to try once more.`, open };
+    }
+    open.push(poll.slug);
+  }
+  return { text: ` Opened ${missing.length === 1 ? 'its poll' : `its ${missing.length} polls`}.`, open };
+}
+
+/** The identity each name of the site's comment settings belongs to now, proved, or why one does not resolve. */
+async function resolveMembers(reader: EvoWriter, spec: ModerationSpec): Promise<ResolvedMember[]> {
+  const out: ResolvedMember[] = [];
+  for (const member of spec.members) {
+    const record = (await reader.getName(normalizeLabel(member.name))).value;
+    if (!record) throw new Error(`${member.name}.dash is not a registered name, so it cannot be listed as ${member.role === 'moderator' ? 'a moderator' : 'an invited commenter'}. Fix it in the editor's Design panel, then publish.`);
+    out.push({ ...member, identityId: record.domain.ownerId });
+  }
+  return out;
+}
+
+type Live = LiveModeration<Member, Settings>;
+
+/** Who may comment on a site record as Platform holds it now: the mode, the settings record and every member record, by identity. */
+async function liveModeration(siteId: string): Promise<Live> {
+  const reader = await socialReader();
+  const [settings, members] = await Promise.all([reader.getSettings(siteId), reader.listMembers(siteId)]);
+  return { mode: settings.value?.mode ?? 'open', ...(settings.value ? { settings: settings.value } : {}), records: new Map(members.value.map((member) => [member.identityId, member])) };
+}
+
+/**
+ * Makes Platform hold who may comment as the page asks, before the name points at the new content,
+ * and reads it back. Platform takes these only from the identity that wrote the site record. Throws,
+ * so that nothing goes live, when they cannot be written or are not there after. Says what it did.
+ */
+async function applyModeration(
+  site: { label: string; id: string },
+  spec: ModerationSpec,
+  resolved: ResolvedMember[],
+  base: Published,
+  key: SocialWriter | undefined,
+  say: (text: string) => void,
+): Promise<{ text: string; after: Published; foreign: boolean }> {
+  let live: Live;
+  try {
+    live = await liveModeration(site.id);
+  } catch (error) {
+    if ((error as Error)?.name === 'NewerSocialFormatError') throw new ModerationConflict(`Who may comment on ${site.label}.dash was set by a newer builder. Reload the builder to get the latest version, then publish.`);
+    throw error;
+  }
+  const plan = planModeration(site.label, site.id, spec, resolved, base, live, unlistedOn(site.id));
+  const writes = (plan.mode ? 1 : 0) + plan.put.length + plan.remove.length;
+  if (writes > 0 && !key) {
+    throw new Error('who may comment could not be set: this sign-in cannot write it, so the site was not pointed at the new version. Sign out, sign in with DashPay again and approve both keys it asks for, then publish again.');
+  }
+  if (key && plan.mode) {
+    say('Setting who may comment…');
+    await key.setMode(site.id, plan.mode, live.settings ?? null);
+  }
+  for (const member of plan.put) {
+    say(`Listing ${member.name}.dash as ${member.role === 'moderator' ? 'a moderator' : 'an invited commenter'}…`);
+    // A new role is a delete and a new record. Between the two the identity is off the list, and
+    // a publish that stops there must be able to finish it without taking that for a change made elsewhere.
+    if (member.current) {
+      await key!.removeMember(member.current.id);
+      noteUnlisted(site.id, member.identityId, true);
+    }
+    await key!.putMember(site.id, member.identityId, member.role);
+    noteUnlisted(site.id, member.identityId, false);
+  }
+  for (const { record } of plan.remove) {
+    say('Taking a name off the comment list…');
+    await key!.removeMember(record.id);
+  }
+  if (writes > 0) {
+    say('Checking who may comment on Dash Platform…');
+    const holds = (now: Live): boolean => {
+      const roles = rolesOf(now.records);
+      return now.mode === plan.after.mode && roles.size === plan.after.members.size && [...plan.after.members].every(([identity, role]) => roles.get(identity) === role);
+    };
+    const read = await (await loadEvo()).settled(() => liveModeration(site.id), holds);
+    if (!holds(read)) throw new Error('who may comment was written but Dash Platform does not show it yet, so the site was not pointed at the new version. Publish again in a minute.');
+  }
+  const asked = spec.mode !== 'open' || spec.members.length > 0;
+  const text = writes > 0 ? ` Wrote who may comment (${writes === 1 ? 'one record' : `${writes} records`}).` : asked ? ' Who may comment was already as set on Dash Platform.' : '';
+  return { text, after: plan.after, foreign: plan.foreign };
+}
+
+/** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring `preferred`. */
+async function moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: Array<{ identityId: string; role: Role; name?: string }> }> {
+  const evo = await loadEvo();
+  const reader = await socialReader();
+  const names = writer ?? (await evo.EvoReader.connect(networkConfig(NETWORK)));
+  const [settings, members] = await Promise.all([reader.getSettings(siteId), reader.listMembers(siteId)]);
+  const wanted = new Set(preferred.map(normalizeLabel));
+  const out: Array<{ identityId: string; role: Role; name?: string }> = [];
+  for (const member of members.value) {
+    if (!member.role) continue;
+    const owned = await names.listOwnedNames(member.identityId);
+    const name = owned.find((domain) => wanted.has(domain.normalizedLabel)) ?? owned[0];
+    out.push({ identityId: member.identityId, role: member.role, ...(name ? { name: name.label } : {}) });
+  }
+  return { mode: settings.value?.mode ?? 'open', members: out };
+}
+
+/**
+ * What the site at `domain` holds on Platform, for the estimate and for publishing: its polls and who
+ * may comment, with no member shown in the editor (a draft that did not come from it lists none of them).
+ */
+async function readPublished(domain: DomainRecord, site: { id: string } | undefined): Promise<Published> {
+  const label = normalizeLabel(domain.label);
+  if (!site) return { label, polls: new Set(), mode: 'open', members: new Map(), names: new Map(), unpaired: true };
+  const slugs = pagePolls().map((poll) => poll.slug);
+  const [open, live] = await Promise.all([slugs.length > 0 ? pollsOpen(site.id, slugs) : [], liveModeration(site.id)]);
+  return { label, siteId: site.id, polls: new Set(open), mode: live.mode, members: rolesOf(live.records), names: new Map(), unpaired: true };
+}
+
+/**
+ * After a publish, what Platform holds becomes the editor's and its baseline together. When it held
+ * changes made elsewhere that this publish kept, they are read back with names, as opening the site
+ * does, so that the next publish does not undo them. A read that does not show what the publish
+ * just proved is from a node behind, and is not used. Says what the owner should know.
+ */
+async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec): Promise<string> {
+  if (!foreign || !after.siteId) {
+    setPublished(after);
+    return '';
+  }
+  const spelled = new Map(listedNames().map((name) => [normalizeLabel(name), name]));
+  const known = new Map([...after.names].map(([name, identityId]) => [identityId, spelled.get(name) ?? name]));
+  const proved = { mode: after.mode, members: [...after.members].map(([identityId, role]) => ({ identityId, role, ...(known.has(identityId) ? { name: known.get(identityId) } : {}) })) };
+  const same = (read: typeof proved): boolean => read.mode === after.mode && read.members.length === after.members.size && read.members.every((member) => after.members.get(member.identityId) === member.role);
+  const read = await moderationOpen(after.siteId, listedNames()).catch(() => proved);
+  const edited = JSON.stringify(pageModeration()) !== JSON.stringify(asked);
+  adoptModeration(after.label, after.siteId, after.polls, same(read) ? read : proved);
+  return ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
+}
+
 async function publish(): Promise<void> {
+  // Everything a publish writes is taken now: the name, the files, the polls and who may comment.
   const signer = writer;
-  if (!signer || !chosen || !bundle || publishing || working > 0) return;
+  const destination = chosen;
+  const files = bundle;
+  const key = social;
+  if (!signer || !destination || !files || publishing || working > 0 || pageEditing()) return;
   if (expiring(signer)) {
     $('publish-error').textContent = 'Your wallet sign-in has run out. Sign out, sign in with DashPay again, then publish.';
     return;
   }
-  const published = chosen.label.toLowerCase();
+  const spec = mode === 'write' ? pageModeration() : undefined;
+  const polls = mode === 'write' ? pagePolls() : [];
+  const known = publishedFor(destination.label);
+  const published = destination.label.toLowerCase();
   const url = `https://${published}.${GATEWAY}/`;
   const status = $('publish-status');
   const error = $('publish-error');
@@ -625,16 +870,39 @@ async function publish(): Promise<void> {
   status.textContent = 'Checking what is already stored…';
   refresh();
   try {
-    const result = await publishSite(signer, chosen.label, bundle, (step) => {
-      if (step.step === 'upload') {
-        progress.max = step.total;
-        progress.value = step.done;
-        status.textContent = `Storing part ${step.done} of ${step.total}…`;
-      } else if (step.step === 'record') {
-        status.textContent = `Pointing ${published}.dash at the new site…`;
-      }
-    }, { fees: currentFees() ?? (await loadFees().then((model) => (setFees(model), model), () => undefined)) });
-    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.`;
+    const resolved = spec ? await resolveMembers(signer, spec) : [];
+    if (spec && !key && moderationChanges(spec, known).writes > 0) {
+      throw new Error('who may comment cannot be set with this sign-in, so nothing was published. Sign out, sign in with DashPay again and approve both keys it asks for, then publish.');
+    }
+    let polled = { text: '', open: [] as string[] };
+    let moderation: { text: string; after?: Published; foreign?: boolean } = { text: '' };
+    const result = await publishSite(
+      signer,
+      destination.label,
+      files,
+      (step) => {
+        if (step.step === 'upload') {
+          progress.max = step.total;
+          progress.value = step.done;
+          status.textContent = `Storing part ${step.done} of ${step.total}…`;
+        } else if (step.step === 'record') {
+          status.textContent = `Pointing ${published}.dash at the new site…`;
+        }
+      },
+      {
+        fees: currentFees() ?? (await loadFees().then((model) => (setFees(model), model), () => undefined)),
+        beforeLive: async (record) => {
+          if (!spec) return;
+          const say = (text: string): void => void (status.textContent = text);
+          // Without a baseline, one from who may comment alone: a poll that cannot be read must not stop the publish.
+          const base = known?.siteId === record.id ? known : await liveModeration(record.id).then((live): Published => ({ label: normalizeLabel(destination.label), siteId: record.id, polls: new Set(), mode: live.mode, members: rolesOf(live.records), names: new Map(), unpaired: true }));
+          polled = await openPolls(record.id, polls, key, say).catch((caught: unknown) => ({ text: ` Its polls were not opened: ${message(caught)} Publish again to try once more.`, open: [...base.polls] }));
+          moderation = await applyModeration({ label: published, id: record.id }, spec, resolved, base, key, say);
+        },
+      },
+    );
+    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec) : '';
+    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted}`;
     const link = $<HTMLAnchorElement>('result-link');
     link.href = url;
     link.textContent = `${published}.${GATEWAY}`;
@@ -658,7 +926,9 @@ async function publish(): Promise<void> {
     error.textContent =
       !live
         ? 'Publishing stopped: your wallet sign-in has ended. Its key was removed in the wallet or replaced by a newer sign-in from this browser. Sign out, then sign in with DashPay again; what was stored is kept.'
-        : `Publishing stopped: ${message(caught)} What was stored is kept, so publishing again continues from here.`;
+        : (caught as Error)?.name === 'ModerationConflict'
+          ? `Not published: ${message(caught)} What was stored is kept.`
+          : `Publishing stopped: ${message(caught)} What was stored is kept, so publishing again continues from here.`;
   } finally {
     publishing = false;
     progress.hidden = true;
@@ -710,7 +980,8 @@ function start(): void {
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
-  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, onChange: refresh });
+  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: refresh });
+  onPublishedChange(refresh);
   const price = (file: SiteFile): string | undefined => {
     if (!currentFees()) return 'cost not known yet';
     const costs = platformPrice(file);

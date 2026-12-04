@@ -14,6 +14,8 @@ export interface PublishedPage {
   name: string;
   /** The identity that owns the name, and so published the page. */
   ownerId: string;
+  /** The site record the name shows, which the site's polls and comments hang from. */
+  siteId: string;
   model: PageModel;
   assets: SiteAsset[];
   /** Images the site keeps outside Platform: the hash of each and the places it lists that this version can fetch. */
@@ -77,5 +79,5 @@ export async function readPublishedPage(reader: PlatformReader, input: string, p
       lost.push(path);
     }
   }
-  return { name, ownerId: resolution.ownerId, model, assets, outside, lost, unknownPlaces };
+  return { name, ownerId: resolution.ownerId, siteId: resolution.site.id, model, assets, outside, lost, unknownPlaces };
 }

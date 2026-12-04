@@ -203,29 +203,40 @@ export interface WalletRequestOptions {
   connectionId: Uint8Array;
   chainNow: number;
   now?: number;
+  /** What the wallet shows the request as; `Dash Sites` by default. */
+  label?: string;
+  /** The spending limit proposed for each key, in credits. */
+  totalBudget?: bigint;
+  /** How long each key is proposed to work, from the chain's time; 90 days by default. */
+  lifetimeMs?: number;
+  /**
+   * More contracts, each asked for a key of its own in the same approval. App Connect takes this only
+   * for contracts with the same owner. The wallet may leave these keys out; the first is required.
+   */
+  moreContracts?: string[];
 }
 
 /**
- * Asks a wallet for one key: AUTHENTICATION, HIGH, bound to the dash-sites contract, with a budget
- * and an expiry. Such a key signs site and chunk documents and nothing else.
+ * Asks a wallet for one key: AUTHENTICATION, HIGH, bound to the contract `config` names (the
+ * dash-sites contract, or the social one), with a budget and an expiry. Such a key signs documents of
+ * that contract and nothing else.
  */
 export function newWalletRequest(config: NetworkConfig, options: WalletRequestOptions): WalletRequest {
   const now = options.now ?? Date.now();
   const contract = base58.decode(config.contractId);
   const appEphemeralPriv = secp.utils.randomSecretKey();
+  const binding = (id: Uint8Array) => ({
+    kind: 'singleContract' as const,
+    id,
+    securityLevel: KeySecurityLevel.HIGH,
+    totalBudget: options.totalBudget ?? WALLET_BUDGET_CREDITS,
+    expiresAt: options.chainNow + (options.lifetimeMs ?? WALLET_LIFETIME_MS),
+  });
   const request: AppConnectRequest = {
     appEphemeralPubKey: secp.getPublicKey(appEphemeralPriv, true),
     appId: contract,
-    label: APP_CONNECT_LABEL,
-    authBindings: [
-      {
-        kind: 'singleContract',
-        id: contract,
-        securityLevel: KeySecurityLevel.HIGH,
-        totalBudget: WALLET_BUDGET_CREDITS,
-        expiresAt: options.chainNow + WALLET_LIFETIME_MS,
-      },
-    ],
+    label: options.label ?? APP_CONNECT_LABEL,
+    authBindings: [contract, ...(options.moreContracts ?? []).map((id) => base58.decode(id))].map(binding),
     encBindings: [],
     createdAt: requestCreatedAt(now, options.chainNow),
     connectionId: options.connectionId,
@@ -327,6 +338,8 @@ export interface WalletGrant {
   totalBudget: bigint;
   remainingBudget: bigint;
   expiresAt: number;
+  /** Keys for the request's further contracts that the wallet granted, by contract id. */
+  more: Array<{ contractId: string; privateKey: Uint8Array; keyId: number }>;
 }
 
 export type PollStatus = 'waiting' | 'answered' | 'incomplete-read';
@@ -346,15 +359,19 @@ function opened(reason: AppConnectRejectReason, candidate: AppConnectCandidate):
 }
 
 function grantOf(grant: AppConnectGrant): WalletGrant {
-  const [main, ...others] = grant.authKeys;
+  const main = grant.authKeys.find((key) => key.bindingIndex === 0);
+  const others = grant.authKeys.filter((key) => key !== main);
   const totalBudget = main?.key.totalBudget;
   const expiresAt = main?.key.expiresAt;
   const remainingBudget = main?.remainingBudget;
-  if (main?.role !== 'singleContract' || others.length > 0 || grant.encryptionKeys.length > 0 || totalBudget === undefined || expiresAt === undefined || remainingBudget === undefined) {
+  const contractOf = (key: AppConnectGrant['authKeys'][number]): string | undefined => (key.key.bounds?.kind === 'singleContract' ? key.key.bounds.contractId : undefined);
+  const unbounded = others.some((key) => key.role !== 'singleContract' || contractOf(key) === undefined || key.key.totalBudget === undefined || key.key.expiresAt === undefined);
+  if (main?.role !== 'singleContract' || unbounded || grant.encryptionKeys.length > 0 || totalBudget === undefined || expiresAt === undefined || remainingBudget === undefined) {
     for (const key of [...grant.authKeys, ...grant.encryptionKeys]) key.privateKey.fill(0);
-    throw new WalletGrantRefused(main?.role !== 'singleContract' ? 'key-unmatched' : 'key-limits');
+    throw new WalletGrantRefused(main?.role !== 'singleContract' || unbounded ? 'key-unmatched' : 'key-limits');
   }
-  return { identityId: grant.identityId, privateKey: main.privateKey, keyId: main.key.id, totalBudget, remainingBudget, expiresAt };
+  const more = others.map((key) => ({ contractId: contractOf(key) as string, privateKey: key.privateKey, keyId: key.key.id }));
+  return { identityId: grant.identityId, privateKey: main.privateKey, keyId: main.key.id, totalBudget, remainingBudget, expiresAt, more };
 }
 
 /**
@@ -418,7 +435,11 @@ export async function awaitWalletGrant(port: ConnectPort, pending: WalletRequest
       await trigger.wait(delay, options.signal);
     }
   } catch (error) {
-    for (const answer of answered.values()) if (answer && !(answer instanceof WalletGrantRefused)) answer.privateKey.fill(0);
+    for (const answer of answered.values()) {
+      if (!answer || answer instanceof WalletGrantRefused) continue;
+      answer.privateKey.fill(0);
+      for (const key of answer.more) key.privateKey.fill(0);
+    }
     throw error;
   } finally {
     pending.appEphemeralPriv.fill(0);

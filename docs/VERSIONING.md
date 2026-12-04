@@ -43,10 +43,51 @@ change. It also lists every format version that has been written.
 | Chunk | `v` in the `chunk` document | 1 | The bytes are `d0` then `d1` then `d2`; `hash` is their SHA-256 | `FORMATS.chunk` |
 | Content URI | `dash-manifest:vN:` | 1 | A gzip-compressed manifest split over the listed chunks of the same site record. (`ipfs://<cid>` is a pointer form with no version.) | `FORMATS.contentUri` |
 | Manifest | `v` in the manifest | 1, 2, 3 | 1: files stored in chunks, plain or gzip. 2: adds `enc: "br"` (brotli) and `ext` (a file of a published npm package that the site does not store), from #25. 3: adds `src` (a file kept at places outside Platform, as `https://` and `ipfs://` URIs), from #16, and is [open](#manifest-version-3-is-open) | `FORMATS.manifest` |
-| Page model | `v` in `/dash-site.json` | 1, 2 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §10) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
-| Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1, on `<dash-chain>` only | 1: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net` | the script a site was published with; it leaves a tag with another `v` as published |
+| Page model | `v` in `/dash-site.json` | 1, 2, 3 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block, from #59. 3: adds the `comments`, `poll` and `signin` blocks and, in the site's settings, who may comment (`comments`: `open`, `approve` or `invited`; `moderators` and `invited`, lists of Dash names), from #61 ([below](#page-model-version-3)) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
+| Comment | `v` in the `comment` document of `dash-sites-social` ([SOCIAL.md](SOCIAL.md)) | 1 | A comment on a site record's thread under the author's DPNS name, plain text, with an optional `replyTo` | `SOCIAL_FORMATS.comment` in `packages/core/src/social-limits.ts` |
+| Settings | `v` in the `settings` document | 1 | A site's comment mode: 0 open, 1 approve, 2 invited | `SOCIAL_FORMATS.settings` |
+| Member | `v` in the `member` document | 1 | An identity a site's owner lists, as 1 moderator or 2 commenter; roles 1 and 2 mean this in every version. A record never changes: a new role is a new record, so its `$id` is one appointment | `SOCIAL_FORMATS.member` |
+| Decision | `v` in the `decision` document | 1 | The owner's or a moderator's decision on one comment or on every comment of an author: 1 hide, 2 show, in every version. A moderator's names their member record in `member`; the owner's names none | `SOCIAL_FORMATS.decision` |
+| Poll | `v` in the `poll` document | 1 | A question with 2 to 8 options on a site, under a slug, with an optional `closesAt` | `SOCIAL_FORMATS.poll` |
+| Vote | `v` in the `vote` document | 1 | One identity's choice in a poll, by option index, under its DPNS name; the tally counts each version apart | `SOCIAL_FORMATS.vote` |
+| Builder's baselines | `v` in `dash-sites.page-published`, in the browser | 1 | What the builder knows each of up to eight sites holds on Platform, for the sites whose comment settings the editor took on: `sites`, a list of the name's label, the site record, the open polls' slugs, the mode, every member's role by identity, and the identity behind each name the editor shows, from #61. Written with every save of the draft. A value a builder cannot read counts as nothing known: it reads the site again | `decodePublished` in `packages/builder/src/page/social.ts` |
+| Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1 | `<dash-chain>`: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net`. `<dash-comments>`, `<dash-poll>`, `<dash-login>`: the network in `net`, and `order`, `size`, `thread`, `slug`, `name` as in [SOCIAL.md](SOCIAL.md) §9; their content is the loading state, which the script replaces | the script a site was published with; it leaves a tag with another `v` as published |
 
 Taken and not yet written: none.
+
+The six `dash-sites-social` formats are read by `@dash-sites/core/social`.
+The contract is on testnet only, and **read-only**: nobody can update it,
+so its schema lets `v` go up to 255 rather than capping it at the newest
+version, and readers deal with what they do not know
+([SOCIAL.md](SOCIAL.md) §1.3). The schema forbids properties it does not
+name, forever, so a newer version can only give the same properties another
+meaning. Comments, which anyone with a name writes, are left out and counted
+when newer. Votes are not counted when newer: the tally index holds `v`, and
+a reader asks for the versions it reads. Settings and polls, which only a
+site's owner writes, are refused as a whole when newer (settings also when
+their mode is unknown). Role 1 and 2 of a member and state 1 and 2 of a
+decision are read in every version, since Platform grants a moderator's
+powers whatever `v` says; a role or state a reader does not know gives no one
+powers, and its record is still seen, so that a writer does not take its
+place on the list for free.
+
+Two read-only testnet registrations of version 2 of the design are
+superseded and unused: `7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y`,
+whose tally index counted votes of every version, which readers could not
+fix ([SOCIAL.md](SOCIAL.md) §1.5), and
+`5UjzXEJ5sAUesdwPKYi2u7zasGvh8JD6sJ74PxCUB23v`, which dated a moderator's
+term by a timestamp the owner could move ([SOCIAL.md](SOCIAL.md) §1.6). Neither
+left testnet, so each time the contract was registered again with the
+corrected schema under the same file name, `contract/dash-sites-social.v2.json`,
+rather than versioned, and the version 1 formats above are those of the
+current registration. Nothing reads the old ones.
+
+Version 1 of the `dash-sites-social` design (types `comment`, `hide`,
+`poll`, `vote`, an updatable contract capping `v` at 1, and a write site with
+its own message protocol) was registered only on testnet and was never on a
+merged branch. It was deleted, with its fixture `social-v1.json` and the
+"Widget messages" row, rather than kept as a version to read: no reader that
+reached anyone ever read it.
 
 A document without `v` counts as version 1. No contract that is read holds
 any: the testnet contract `zVqSAuc1…`, registered before `v` existed, was
@@ -227,6 +268,30 @@ show "needs a newer version" until the next deploy. `shell.json` lists the
 build's files and the format versions it reads (`formats`). Compare that with
 the live `https://dash.site/shell.json` before a rollback.
 
+## Page model version 3
+
+Version 2 shipped with #59 without the `comments`, `poll` and `signin`
+blocks, so they and the settings for who may comment are version 3 (rule 6).
+A version 2 model with one of those blocks or keys is refused as version 2
+would refuse it.
+
+Writers write the lowest version that holds what they store (rule 4): a model
+with none of the version 3 blocks and the default settings (`open`, nobody
+listed) is still written as version 2, byte for byte as a version 2 builder
+writes it, so the builders already released keep opening it.
+
+The names in `moderators` and `invited` are what the owner typed; what
+counts is what Platform holds. Publishing writes the settings and members;
+opening a published site for editing reads them back from Platform and puts
+them in the model, so that a later publish does not undo a change made from
+another browser.
+
+A builder for a network without the social contract (mainnet today) still
+reads, opens and republishes a model with these blocks: it does not offer
+them, draws a quiet note in their place in the editor, leaves them out of the
+published pages and does not show the settings, so they come back as they
+were when that network has the contract.
+
 ## What the builder saves
 
 The builder stores what it needs to open a page again in the site
@@ -235,8 +300,9 @@ itself, as `/dash-site.json`, with its own `v` (the page model version):
 - A builder opens every version up to its own and saves in its own.
 - A page saved by a newer builder is refused with a message to reload. It is
   never half-read.
-- Widgets a site embeds carry a version on each tag. The write endpoint keeps
-  answering every widget version it ever shipped.
+- Widgets a site embeds carry a version on each tag, and the site carries
+  the script that reads them, so a site keeps working with what it was
+  published with.
 
 [VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.1.1 has the details. Its versions
 go in the registry above like any other format.
@@ -257,15 +323,28 @@ format version, with the chunk bytes as they were written:
   places. It fixes what version 3 being open means: the reader serves the
   files it lists as served, refuses the others one by one, and marks the
   manifest partial.
+- `social-docs-v1.json` holds version 1 documents of all six
+  `dash-sites-social` types as the social client wrote them to the read-only
+  testnet contract, read back from Platform. It was replaced twice, each time
+  the contract was registered again before anything outside testnet had read
+  it: once when a decision lost its `thread`, and once when a member record
+  became immutable and a moderator's decision gained `member`. It never
+  reached `main`.
+  `packages/core/test/social.test.ts` decodes each.
 
 - `page-model-v1.json` and `page-model-v2.json` are page models as each
-  version of the builder wrote them. The second uses every kind of block,
-  three pages and two posts.
+  version of the builder wrote them. The second uses every kind of block the
+  builder had when it was written, three pages and two posts.
+- `page-model-v3.json` is a version 3 model with the three widget blocks
+  (comments, two polls, sign-in) on a page and a post, and who may comment
+  (approve, two moderators, one invited). Together the version 2 and 3
+  fixtures use every kind of block.
 
 The fixture tests:
 
 - `packages/builder/test/page.test.ts` opens each page model with the
-  current builder, and checks that version 2 is written back byte for byte.
+  current builder, and checks that versions 2 and 3 are written back byte for
+  byte.
 - `packages/core/test/formats.test.ts` loads each fixture with the current
   core, file by file against the recorded SHA-256s.
 - `packages/shell/test/host.test.ts` serves each fixture through the
@@ -279,8 +358,10 @@ that stops loading means a reader broke.
 
 ## Pending decisions
 
-- **Whether the mainnet contract is registered updatable (Platform's default)
-  or read-only.**
+- **Whether the mainnet `dash-sites` contract is registered updatable
+  (Platform's default) or read-only.** (The `dash-sites-social` contract is
+  read-only by pasta's decision of 2026-12-03; its mainnet registration is
+  not approved yet, [SOCIAL.md](SOCIAL.md) §8.)
   - Read-only means nobody, its owner included, can ever change it. Every
     future feature that needs the contract would then need a new contract
     and the transition above.

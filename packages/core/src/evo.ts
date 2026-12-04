@@ -24,14 +24,14 @@ import { LOCAL_QUORUM_URL, withLocalQuorums, type SnapshotSource } from './chain
 const PAGE = 100;
 const PROTOCOL_VERSION = 14;
 
-type Where = [string, string, unknown];
+export type Where = [string, string, unknown];
 
-interface ProvedDocuments {
+export interface ProvedDocuments {
   data: Map<string, Document | undefined>;
   metadata: { toJSON(): Record<string, unknown> };
 }
 
-function toMeta(metadata: ProvedDocuments['metadata']): ProofMeta {
+export function toMeta(metadata: ProvedDocuments['metadata']): ProofMeta {
   const json = metadata.toJSON();
   return {
     height: Number(json.height),
@@ -354,7 +354,7 @@ export interface Credentials {
   privateKey?: Uint8Array;
 }
 
-interface SigningKey {
+export interface SigningKey {
   identityKey: IdentityPublicKey;
   signer: IdentitySigner;
 }
@@ -399,7 +399,11 @@ function quietlyFree(value: { free(): void }): void {
   }
 }
 
-async function signingKey(sdk: EvoSDK, config: NetworkConfig, credentials: Credentials, levels: string[]): Promise<SigningKey> {
+/**
+ * The identity's AUTHENTICATION key of one of `levels` that `credentials` holds the private key of. A key
+ * bound to a contract is taken only when it is bound to `config.contractId`; `use` says what it is for.
+ */
+export async function signingKey(sdk: EvoSDK, config: NetworkConfig, credentials: Credentials, levels: string[], use = 'publish sites'): Promise<SigningKey> {
   const identity = await sdk.identities.fetch(credentials.identityId);
   if (!identity) throw new KeyRefused(`identity ${credentials.identityId} does not exist`);
   let privateKey: PrivateKey;
@@ -424,7 +428,7 @@ async function signingKey(sdk: EvoSDK, config: NetworkConfig, credentials: Crede
       throw new KeyRefused(`this key is ${found}; an AUTHENTICATION key of level ${levels.join(' or ')} is needed`);
     }
     const bound = boundContract(usable);
-    if (bound !== undefined && bound !== config.contractId) throw new KeyRefused('this key is limited to another app, so it cannot publish sites');
+    if (bound !== undefined && bound !== config.contractId) throw new KeyRefused(`this key is limited to another app, so it cannot ${use}`);
     const signer = new IdentitySigner();
     signer.addKey(privateKey);
     return { identityKey: usable, signer };
@@ -434,7 +438,7 @@ async function signingKey(sdk: EvoSDK, config: NetworkConfig, credentials: Crede
 }
 
 /** Reads until `done` accepts the answer: a node can answer from the block before a write. */
-async function settled<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
+export async function settled<T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> {
   let value = await read();
   for (let attempt = 0; attempt < 12 && !done(value); attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -663,24 +667,25 @@ function contractIdFor(ownerId: string, nonce: bigint): string {
  * The contract as it is registered: version 1, with no `config`, so Platform's defaults apply.
  * Throws when Platform's rules for the protocol version refuse the schemas.
  */
-export function parseContract(ownerId: string, id: string, documentSchemas: unknown): DataContract {
-  const json = { $formatVersion: '1', id, ownerId, version: 1, documentSchemas };
+/** `readonly`: Platform refuses every update of the contract, its owner's included, for good. */
+export function parseContract(ownerId: string, id: string, documentSchemas: unknown, settings: { readonly?: boolean } = {}): DataContract {
+  const json = { $formatVersion: '1', id, ownerId, version: 1, documentSchemas, ...(settings.readonly ? { config: { $formatVersion: '1', readonly: true } } : {}) };
   return DataContract.fromJSON(json as never, true, PROTOCOL_VERSION as never);
 }
 
-/** Registers the dash-sites contract and returns its id. Needs a CRITICAL authentication key. */
+/** Registers a contract and returns its id. Needs a CRITICAL authentication key. */
 export async function registerContract(
   network: NetworkConfig['network'],
   credentials: Credentials,
   documentSchemas: unknown,
-  options?: ConnectOptions,
+  options?: ConnectOptions & { readonly?: boolean },
 ): Promise<string> {
   const config = { network, contractId: '' };
   const sdk = await connectSdk(config, options);
   const key = await signingKey(sdk, config, credentials, ['CRITICAL']);
   const nonce = (BigInt((await sdk.identities.nonce(credentials.identityId)) ?? 0n) & 0xffffffffffn) + 1n;
   const id = contractIdFor(credentials.identityId, nonce);
-  const dataContract = parseContract(credentials.identityId, id, documentSchemas);
+  const dataContract = parseContract(credentials.identityId, id, documentSchemas, { readonly: options?.readonly === true });
   await sdk.contracts.publish({ dataContract, ...key });
   return id;
 }

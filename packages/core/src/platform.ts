@@ -7,7 +7,10 @@ export interface ProofMeta {
 
 export interface Proved<T> {
   value: T;
+  /** The proof the answer rests on; the oldest one when it was put together from several reads. */
   meta: ProofMeta;
+  /** The newest block a part of the answer was proved at, when it was put together from several reads. */
+  top?: number;
 }
 
 export interface DomainRecord {
