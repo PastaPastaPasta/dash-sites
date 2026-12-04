@@ -224,16 +224,20 @@ function showRegistration(offered: boolean): void {
   $('wallet-names').hidden = offered;
 }
 
-async function enter(connected: EvoWriter, attempt: number): Promise<void> {
+async function enter(connected: EvoWriter, attempt: number, polls?: SocialWriter): Promise<void> {
   const owned = await connected.listOwnedNames(connected.identityId).catch((error: unknown) => {
     connected.forget();
+    polls?.forget();
     throw error;
   });
   if (attempt !== session) {
     connected.forget();
+    polls?.forget();
     return;
   }
   writer = connected;
+  if (social !== polls) social?.forget();
+  social = polls;
   $('signed-out').textContent = '';
   if (AUTO_SIGN_OUT) autoSignOut.signedIn();
   $('who').textContent = connected.identityId;
@@ -279,9 +283,9 @@ async function signIn(identity: string, key: string): Promise<void> {
       connected.forget();
       return;
     }
-    social = await socialWriterFor({ identityId, privateKeyWif: key.trim() });
+    const polls = await socialWriterFor({ identityId, privateKeyWif: key.trim() });
     $<HTMLInputElement>('key').value = '';
-    await enter(connected, attempt);
+    await enter(connected, attempt, polls);
     if (attempt === session) clearSession(storage('sessionStorage'), NETWORK);
   } catch (caught) {
     if (attempt === session) error.textContent = message(caught);
@@ -412,7 +416,12 @@ async function signInWithWallet(): Promise<void> {
         throw new Error('The key your wallet approved has run out. Start again.');
       }
       const pollGrant = grant.more.find((key) => key.contractId === pollKey);
-      social = pollGrant ? await socialWriterFor({ identityId: grant.identityId, privateKey: pollGrant.privateKey }, sdk) : undefined;
+      const polls = pollGrant ? await socialWriterFor({ identityId: grant.identityId, privateKey: pollGrant.privateKey }, sdk) : undefined;
+      if (attempt !== session) {
+        connected.forget();
+        polls?.forget();
+        return;
+      }
       if (__REMEMBER_WALLET__) {
         saveSession(storage('sessionStorage'), NETWORK, { identityId: grant.identityId, privateKey: grant.privateKey });
         if (pollGrant) saveSession(storage('sessionStorage'), SOCIAL_SESSION, { identityId: grant.identityId, privateKey: pollGrant.privateKey });
@@ -420,7 +429,7 @@ async function signInWithWallet(): Promise<void> {
       }
       grant.privateKey.fill(0);
       for (const key of grant.more) key.privateKey.fill(0);
-      await enter(connected, attempt);
+      await enter(connected, attempt, polls);
       if (attempt === session) cancelWallet();
     } finally {
       grant.privateKey.fill(0);
@@ -456,9 +465,9 @@ async function resumeWallet(): Promise<void> {
       throw new evo.KeyRefused('expired');
     }
     const pollKey = loadSession(storage('sessionStorage'), SOCIAL_SESSION);
-    if (pollKey?.identityId === saved.identityId) social = await socialWriterFor(pollKey);
+    const polls = pollKey?.identityId === saved.identityId ? await socialWriterFor(pollKey) : undefined;
     pollKey?.privateKey.fill(0);
-    await enter(connected, attempt);
+    await enter(connected, attempt, polls);
     if (attempt === session) $('wallet-progress').textContent = '';
   } catch (caught) {
     if (attempt !== session) return;
