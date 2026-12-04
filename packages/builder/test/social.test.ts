@@ -6,7 +6,7 @@ import { toHtml } from '../src/page/markup.js';
 import { loadPageDraft, savePageDraft } from '../src/page/draft.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, publishedIsNewer, savePublished, ModerationConflict, moderationChanges, moderationOfModel, newPolls, onPublishedChange, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
+import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, publishedIsNewer, savePublished, ModerationConflict, moderationChanges, moderationOfModel, newPolls, noteUnlisted, onPublishedChange, pairedPublished, planModeration, unlistedOn, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -294,6 +294,20 @@ describe('who may comment, at publish', () => {
     expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, gone)).toThrow(/changed on Dash Platform/);
   });
 
+  it('remembers a half-done role change until the editor takes on what the site holds, not when a read of it merely starts', () => {
+    forgetPublished();
+    noteUnlisted('site', 'B', true);
+    noteUnlisted('site', 'C', true);
+    noteUnlisted('site', 'C', false);
+    expect([...unlistedOn('site')]).toEqual(['B']);
+    setPublished({ label: 'dave', polls: new Set(), mode: 'open', members: new Map(), names: new Map(), unpaired: true });
+    expect([...unlistedOn('site')]).toEqual(['B']);
+    setPublished(base());
+    expect([...unlistedOn('site')]).toEqual([]);
+    expect(pairedPublished()).toEqual([base()]);
+    forgetPublished();
+  });
+
   it('estimates every name as new and the settings as first written while what the site holds is not known', () => {
     const asked = spec([['Bob', 'moderator']], 'invited');
     expect(moderationChanges(asked, undefined)).toMatchObject({ writes: 2, credits: 44_900_000n + 49_900_000n });
@@ -310,6 +324,13 @@ describe('the widget views', () => {
   it('put each reply under the comment it answers, oldest first, and flag one whose parent is not shown', () => {
     const order = threadOrder([comment('a'), comment('b', { replyTo: 'a', createdAt: now - 1000 }), comment('c', { replyTo: 'a', createdAt: now - 5000 }), comment('d', { replyTo: 'gone' })]);
     expect(order.map((entry) => `${entry.comment.id}${entry.depth}${entry.orphan ? '!' : ''}`)).toEqual(['a0', 'c1', 'b1', 'd0!']);
+  });
+
+  it('order a chain of thirty thousand replies, each to the one before, without running out of stack', () => {
+    const chain = Array.from({ length: 30_000 }, (_, index) => comment(`c${index}`, index ? { replyTo: `c${index - 1}`, createdAt: now - 60_000 + index } : {}));
+    const order = threadOrder(chain);
+    expect(order).toHaveLength(30_000);
+    expect(order.slice(0, 3).map((entry) => `${entry.comment.id}${entry.depth}`)).toEqual(['c00', 'c11', 'c21']);
   });
 
   it('show replies that answer each other in a ring, and one that answers itself, once each', () => {

@@ -30,7 +30,7 @@ import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
 import { adoptModeration, listedNames, mountPageTab, pageEditing, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
-import { lookAtPublished, ModerationConflict, moderationChanges, onPublishedChange, planModeration, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
+import { lookAtPublished, ModerationConflict, moderationChanges, noteUnlisted, onPublishedChange, pairedPublished, planModeration, unlistedOn, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
 import { describeSource, importSite, ImportError } from './import-url.js';
 
 declare const __GATEWAY_DOMAIN__: string;
@@ -425,6 +425,7 @@ async function signInWithWallet(): Promise<void> {
       if (__REMEMBER_WALLET__) {
         saveSession(storage('sessionStorage'), NETWORK, { identityId: grant.identityId, privateKey: grant.privateKey });
         if (pollGrant) saveSession(storage('sessionStorage'), SOCIAL_SESSION, { identityId: grant.identityId, privateKey: pollGrant.privateKey });
+        else clearSession(storage('sessionStorage'), SOCIAL_SESSION);
         saved = true;
       }
       grant.privateKey.fill(0);
@@ -473,6 +474,7 @@ async function resumeWallet(): Promise<void> {
     if (attempt !== session) return;
     const ended = (caught as Error)?.name === 'KeyRefused';
     if (ended) clearSession(storage('sessionStorage'), NETWORK);
+    if (ended) clearSession(storage('sessionStorage'), SOCIAL_SESSION);
     $('wallet-progress').textContent = '';
     $('wallet-error').textContent = ended
       ? 'Your wallet sign-in has ended: its key expired or was removed. Sign in again.'
@@ -653,7 +655,9 @@ const SOCIAL_SESSION = `${NETWORK}.social`;
 function wantsPollKey(): string | undefined {
   if (mode !== 'write' || !socialReady(NETWORK)) return undefined;
   const moderation = pageModeration();
-  const changes = moderation ? moderationChanges(moderation, publishedFor(chosen?.label)).writes : 0;
+  // Before a name is chosen, any site this builder knows may be the one: a draft that would change one of them needs the key too.
+  const candidates = chosen ? [publishedFor(chosen.label)] : [undefined, ...pairedPublished()];
+  const changes = moderation ? Math.max(...candidates.map((known) => moderationChanges(moderation, known).writes)) : 0;
   if (pagePolls().length === 0 && changes === 0 && (moderation?.mode ?? 'open') === 'open' && (moderation?.members.length ?? 0) === 0) return undefined;
   return SOCIAL_DEPLOYMENTS[NETWORK]?.contractId;
 }
@@ -700,7 +704,12 @@ async function openPolls(siteId: string, polls: PollSpec[], key: SocialWriter | 
   }
   for (const [index, poll] of missing.entries()) {
     say(`Opening poll ${index + 1} of ${missing.length}…`);
-    await key.createPoll({ siteId, slug: poll.slug, question: poll.question, options: poll.options, ...(poll.closesAt !== undefined ? { closesAt: poll.closesAt } : {}) });
+    try {
+      await key.createPoll({ siteId, slug: poll.slug, question: poll.question, options: poll.options, ...(poll.closesAt !== undefined ? { closesAt: poll.closesAt } : {}) });
+    } catch (caught) {
+      const left = missing.length - index;
+      return { text: ` ${left === 1 ? 'One of its polls was' : `${left} of its polls were`} not opened: ${message(caught)} Publish again to try once more.`, open };
+    }
     open.push(poll.slug);
   }
   return { text: ` Opened ${missing.length === 1 ? 'its poll' : `its ${missing.length} polls`}.`, open };
@@ -718,9 +727,6 @@ async function resolveMembers(reader: EvoWriter, spec: ModerationSpec): Promise<
 }
 
 type Live = LiveModeration<Member, Settings>;
-
-/** By site record: the identities whose member record this tab deleted for a new role it has not written yet. */
-const unlisted = new Map<string, Set<string>>();
 
 /** Who may comment on a site record as Platform holds it now: the mode, the settings record and every member record, by identity. */
 async function liveModeration(siteId: string): Promise<Live> {
@@ -749,7 +755,7 @@ async function applyModeration(
     if ((error as Error)?.name === 'NewerSocialFormatError') throw new ModerationConflict(`Who may comment on ${site.label}.dash was set by a newer builder. Reload the builder to get the latest version, then publish.`);
     throw error;
   }
-  const plan = planModeration(site.label, site.id, spec, resolved, base, live, unlisted.get(site.id));
+  const plan = planModeration(site.label, site.id, spec, resolved, base, live, unlistedOn(site.id));
   const writes = (plan.mode ? 1 : 0) + plan.put.length + plan.remove.length;
   if (writes > 0 && !key) {
     throw new Error('who may comment could not be set: this sign-in cannot write it, so the site was not pointed at the new version. Sign out, sign in with DashPay again and approve both keys it asks for, then publish again.');
@@ -764,10 +770,10 @@ async function applyModeration(
     // a publish that stops there must be able to finish it without taking that for a change made elsewhere.
     if (member.current) {
       await key!.removeMember(member.current.id);
-      unlisted.set(site.id, new Set([...(unlisted.get(site.id) ?? []), member.identityId]));
+      noteUnlisted(site.id, member.identityId, true);
     }
     await key!.putMember(site.id, member.identityId, member.role);
-    unlisted.get(site.id)?.delete(member.identityId);
+    noteUnlisted(site.id, member.identityId, false);
   }
   for (const { record } of plan.remove) {
     say('Taking a name off the comment list…');
@@ -789,8 +795,6 @@ async function applyModeration(
 
 /** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring `preferred`. */
 async function moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: Array<{ identityId: string; role: Role; name?: string }> }> {
-  // The editor takes on what the site holds: a role change left half done is no longer this tab's to finish.
-  unlisted.delete(siteId);
   const evo = await loadEvo();
   const reader = await socialReader();
   const names = writer ?? (await evo.EvoReader.connect(networkConfig(NETWORK)));
@@ -890,7 +894,8 @@ async function publish(): Promise<void> {
         beforeLive: async (record) => {
           if (!spec) return;
           const say = (text: string): void => void (status.textContent = text);
-          const base = known?.siteId === record.id ? known : { ...(await readPublished(destination, { id: record.id })), polls: new Set<string>() };
+          // Without a baseline, one from who may comment alone: a poll that cannot be read must not stop the publish.
+          const base = known?.siteId === record.id ? known : await liveModeration(record.id).then((live): Published => ({ label: normalizeLabel(destination.label), siteId: record.id, polls: new Set(), mode: live.mode, members: rolesOf(live.records), names: new Map(), unpaired: true }));
           polled = await openPolls(record.id, polls, key, say).catch((caught: unknown) => ({ text: ` Its polls were not opened: ${message(caught)} Publish again to try once more.`, open: [...base.polls] }));
           moderation = await applyModeration({ label: published, id: record.id }, spec, resolved, base, key, say);
         },

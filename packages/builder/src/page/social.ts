@@ -98,6 +98,19 @@ let shown: string | undefined;
 let store: KeyValue | undefined;
 const listeners = new Set<(kept: boolean) => void>();
 const KEPT = 8;
+/** By site record: the identities whose member record this tab deleted for a new role it has not written yet. */
+const unlisted = new Map<string, Set<string>>();
+
+/** The identities this tab took off a site's list to give them a new role, and has not listed again yet. */
+export const unlistedOn = (siteId: string): ReadonlySet<string> => unlisted.get(siteId) ?? new Set();
+
+/** Between the delete and the new record of a role change, `gone` is true: a publish that stops there can finish it. */
+export function noteUnlisted(siteId: string, identityId: string, gone: boolean): void {
+  const set = unlisted.get(siteId) ?? new Set<string>();
+  if (gone) set.add(identityId);
+  else set.delete(identityId);
+  unlisted.set(siteId, set);
+}
 
 /**
  * Where the builder keeps what it knows its sites hold, beside the draft and written with it: a
@@ -115,6 +128,9 @@ export function publishedFor(label: string | undefined): Published | undefined {
 
 /** What the site at the name the builder looks at holds, as far as it knows. */
 export const currentPublished = (): Published | undefined => publishedFor(shown);
+
+/** Every site whose settings the editor took on. */
+export const pairedPublished = (): Published[] => [...paired.values()];
 
 const ROLES: ReadonlySet<unknown> = new Set(['moderator', 'commenter']);
 const MODES: ReadonlySet<unknown> = new Set(['open', 'approve', 'invited']);
@@ -210,8 +226,10 @@ export function setPublished(next: Published): void {
     paired.set(next.label, next);
     for (const label of [...paired.keys()].slice(0, Math.max(0, paired.size - KEPT))) paired.delete(label);
     if (read?.label === next.label) read = undefined;
+    // The editor takes on what the site holds: a role change left half done is no longer this tab's to finish.
+    if (next.siteId) unlisted.delete(next.siteId);
   }
-  shown = next.label;
+  shown ??= next.label;
   changed(!next.unpaired);
 }
 
@@ -375,7 +393,7 @@ export function planModeration<R extends MemberRecord>(
   for (const member of resolved) {
     const shown = base.names.get(normalizeLabel(member.name));
     if (shown !== undefined && shown !== member.identityId) {
-      throw new ModerationConflict(`${member.name}.dash belongs to another identity than when ${site} was opened here, so it was not listed. If you mean its new owner, take the name off in the Design panel, add it again, then publish.`);
+      throw new ModerationConflict(`${member.name}.dash belongs to another identity than when ${site} was opened here, so it was not listed. If you mean its new owner, take the name off in the Design panel and publish, then add it again and publish once more.`);
     }
     const had = wanted.get(member.identityId);
     if (!had || (had.role === 'commenter' && member.role === 'moderator')) wanted.set(member.identityId, member);

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { createUsePuck, Puck, useGetPuck, type Config, type Data, type Fields } from '@puckeditor/core';
 import puckCss from '@puckeditor/core/no-external.css';
-import { formatDash } from '@dash-sites/core';
+import { formatDash, normalizeLabel } from '@dash-sites/core';
 import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
@@ -399,13 +399,16 @@ const MODES: Array<{ value: PageModel['site']['comments']; label: string; note: 
 ];
 
 /** Dash names, added one at a time and checked as names; publishing finds whose each one is. */
-function NamesField({ label, note, names, max, set }: { label: string; note: string; names: Array<{ name: string }>; max: number; set: (names: Array<{ name: string }>) => void }) {
+function NamesField({ label, note, names, others, max, set }: { label: string; note: string; names: Array<{ name: string }>; others: Array<{ name: string }>; max: number; set: (names: Array<{ name: string }>) => void }) {
   const [typed, setTyped] = useState('');
   const [problem, setProblem] = useState('');
   const add = (): void => {
     const name = dashName(typed);
     if (!name) return setProblem('Enter a Dash name such as alice or alice.dash.');
-    if (names.some((entry) => entry.name.toLowerCase() === name.toLowerCase())) return setProblem(`${name}.dash is already listed.`);
+    if (names.length >= max) return setProblem(`This list holds at most ${max} names.`);
+    const same = (entry: { name: string }): boolean => normalizeLabel(entry.name) === normalizeLabel(name);
+    if (names.some(same)) return setProblem(`${name}.dash is already listed.`);
+    if (others.some(same)) return setProblem(`${name}.dash is already on the other list. Take it off there first.`);
     set([...names, { name }]);
     setTyped('');
     setProblem('');
@@ -474,11 +477,12 @@ function CommentSettings({ model, set }: { model: PageModel; set: (patch: Partia
           </label>
         ))}
       </div>
-      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided, and listing them again does not bring it back." names={model.site.moderators} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
+      <NamesField label="Moderators" note="They can hide, mute and approve comments here, as you can. Taking someone off the list undoes what they decided, and listing them again does not bring it back." names={model.site.moderators} others={model.site.invited} max={MAX_MODERATORS} set={(moderators) => set({ moderators })} />
       <NamesField
         label="Invited commenters"
         note={model.site.comments === 'invited' ? 'Only they, your moderators and you can comment.' : 'Their comments show without waiting for approval. They are the ones invited if you choose "Only people you invite".'}
         names={model.site.invited}
+        others={model.site.moderators}
         max={MAX_INVITED}
         set={(invited) => set({ invited })}
       />
