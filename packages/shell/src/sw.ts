@@ -15,7 +15,7 @@ import {
 import { setX11, x11FromWasm, type ChainSnapshot } from '@dash-sites/core/chain';
 import { cacheStorage, ChainKeeper } from './chain.js';
 import { hostedDenylist } from './hosted-denylist.js';
-import { parseSaved, resetLocation, SiteHost, type Reply } from './host.js';
+import { parseSaved, RESET_PATH, resetLocation, SiteHost, type Reply } from './host.js';
 import { BrowserStore, SHELL_CACHE } from './store.js';
 import type { Inflater } from './inflate.js';
 import { NODE_GEO } from './node-geo.js';
@@ -429,7 +429,9 @@ async function pruneShellCache(): Promise<void> {
 
 async function resetClients(): Promise<void> {
   for (const client of await self.clients.matchAll({ type: 'window' })) {
-    await client.navigate(resetLocation(new URL(client.url))).catch(() => undefined);
+    const url = new URL(client.url);
+    if (url.pathname === RESET_PATH) continue;
+    await client.navigate(resetLocation(url)).catch(() => undefined);
   }
 }
 

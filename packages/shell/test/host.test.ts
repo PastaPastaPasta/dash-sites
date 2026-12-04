@@ -242,6 +242,32 @@ describe('site host', () => {
     expect(body(await h.get('/'))).toContain('bob');
   });
 
+  it('gives the new owner\'s files to no page until the previous owner\'s data is cleared, and resets pages left open across a restart', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    expect((await h.get('/app.js')).status).toBe(200);
+    h.platform.transferName('alice', 'bob-id');
+    await h.publish('bob-id', 'bob');
+    h.start();
+    expect((await h.get('/app.js')).status).toBe(503);
+    expect(h.ownerChanges).toBe(1);
+    expect((await h.get('/index.html', { navigation: false })).status).toBe(503);
+    expect((await h.get('/.well-known/dash/site.json')).status).toBe(200);
+    await h.reset(await h.get('/'));
+    expect((await h.get('/app.js')).status).toBe(200);
+    expect(body(await h.get('/'))).toContain('bob');
+  });
+
+  it('resets no page on a first visit', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    expect((await h.get('/app.js')).status).toBe(503);
+    await h.open();
+    expect(h.ownerChanges).toBe(0);
+    expect((await h.get('/app.js')).status).toBe(200);
+  });
+
   it('treats saved state it cannot read as a change of owner, whatever a site wrote there', async () => {
     for (const forged of [undefined, null, 'x', { resolution: null }, { epoch: 7, resetPending: false }, { epoch: 'alice-id.1', resetPending: 'no' }, { resolution: { status: 'invalid' }, resetPending: false }]) {
       const h = new Harness();
@@ -271,6 +297,7 @@ describe('site host', () => {
     expect(h.ownerChanges).toBe(1);
     expect(h.store.wipes).toBe(2);
     expect(h.store.chunks.size).toBe(0);
+    expect((await h.get('/app.js')).status).toBe(503);
     await h.reset(await h.get('/blog/?x=1'));
     expect(body(await h.get('/'))).toContain('has no site yet');
   });
@@ -389,6 +416,55 @@ describe('site host', () => {
     expect(h.ownerChanges).toBe(0);
   });
 
+  it('keeps the reset pending after it was told not to trust what it read, whatever a page writes into the saved state', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    await h.get('/');
+    await h.settle();
+    const trusted = h.store.state;
+    await h.host.distrust();
+    h.store.state = trusted;
+    expect((await h.get('/app.js')).status).toBe(503);
+    await h.reset(await h.get('/'));
+    expect((await h.get('/app.js')).status).toBe(200);
+  });
+
+  it('reads the saved state once, so a state written after a failed first check does not stand in for one it never found', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    const written = h.store.state;
+    h.store.state = undefined;
+    h.start();
+    h.down = true;
+    expect((await h.get('/')).status).toBe(503);
+    h.store.state = written;
+    h.down = false;
+    await h.reset(await h.get('/'));
+    expect(body(await h.get('/'))).toContain('one');
+  });
+
+  it('serves nothing it was told not to trust while its stored data is still being removed', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    await h.get('/');
+    await h.settle();
+    let release!: () => void;
+    const wipe = h.store.wipe;
+    h.store.wipe = async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      await wipe();
+    };
+    const distrusting = h.host.distrust();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const during = h.get('/app.js');
+    release();
+    await distrusting;
+    expect((await during).status).toBe(503);
+  });
+
   it('does not keep an answer read before it was told not to trust it', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');
@@ -465,6 +541,7 @@ describe('site host', () => {
   it('serves byte ranges', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');
+    await h.open();
     const part = await h.get('/app.js', { range: 'bytes=0-6' });
     expect(part.status).toBe(206);
     expect(part.headers['Content-Range']).toBe('bytes 0-6/14');
