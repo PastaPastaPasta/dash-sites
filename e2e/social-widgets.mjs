@@ -235,6 +235,16 @@ async function confirmWrite(page, trigger, { shotsAs, expectRefusal } = {}) {
     return { review, refused, confirmable };
   }
   await dialog(page).locator('[data-act=confirm]').click();
+  // An answer that never came: "Try again" asks Platform for the very write before sending anything.
+  const settledOrRetry = () => page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]') || document.querySelector('dialog.dw-dlg[open] [data-act=retry-write]'), undefined, { timeout: 240000 });
+  for (let retries = 0; retries < 2; retries++) {
+    await settledOrRetry();
+    if ((await dialog(page).locator('[data-act=retry-write]').count()) === 0) break;
+    console.log(`     the write's answer did not come (${(await dialog(page).innerText()).replace(/\s+/g, ' ').slice(0, 200)}); Try again`);
+    await dialog(page).locator('[data-act=retry-write]').click();
+    await page.waitForTimeout(500);
+    if ((await dialog(page).locator('[data-act=confirm]').count()) > 0) await dialog(page).locator('[data-act=confirm]').click();
+  }
   await page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]'), undefined, { timeout: 240000 }).catch(async (error) => {
     console.log(`     the dialog shows: ${(await dialog(page).innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`);
     throw error;
