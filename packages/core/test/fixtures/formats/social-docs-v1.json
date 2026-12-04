@@ -1,36 +1,37 @@
 {
-  "about": "Version 1 documents of all six dash-sites-social types, as the widgets and the builder wrote them to the read-only testnet contract 5UjzXEJ5sAUesdwPKYi2u7zasGvh8JD6sJ74PxCUB23v for comments-demo-2612.dash in the run of e2e/social-widgets.mjs on 2026-12-04, read back with the SDK. Identifier properties are base58. It replaces the documents of the superseded registration 7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y, which never left testnet. Never regenerate or edit.",
+  "about": "Version 1 documents of all six dash-sites-social types, as the client wrote them to the read-only testnet contract FqC3fwcXH3qCJ7NNCUDGLUMfcMjdzUeGAwsCwTTLZVwB for comments-demo-2612.dash on 2026-12-04, read back with the SDK: the comment, settings, decision, poll and vote from the run of e2e/social-widgets.mjs through the widgets and the builder, and the member listed afterwards by the same client the builder uses, since the run ends with none. The decision is a moderator's and names the member record it was made under. Identifier properties are base58. It replaces the documents of the superseded registrations 5UjzXEJ5sAUesdwPKYi2u7zasGvh8JD6sJ74PxCUB23v and 7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y, which never left testnet. Never regenerate or edit.",
   "identifierProperties": [
     "site",
     "replyTo",
     "comment",
     "author",
     "poll",
-    "identity"
+    "identity",
+    "member"
   ],
   "documents": [
     {
       "type": "comment",
-      "id": "8YKDjEVkGwAcoivKLSKyEnJXXrsphy64A31kfzhbs4jG",
+      "id": "6McxD8VJQzBt53vTjNnXbe2ib7zneXJCaBbQjEgtjGPo",
       "ownerId": "592FwjVgd3N7xE9BSnSKF1tMxLLhPhAbhfNuUk2FxmZg",
-      "createdAt": 1796344697442,
+      "createdAt": 1796353185700,
       "revision": 1,
       "properties": {
         "label": "rawpath2026",
         "normalizedLabel": "rawpath2026",
         "normalizedParentDomainName": "dash",
         "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
-        "text": "A comment from the end-to-end run of 2026-12-04 00:37. ¿Qué tal? مرحبا",
+        "text": "A comment from the end-to-end run of 2026-12-04 02:58. ¿Qué tal? مرحبا",
         "thread": "/",
         "v": 1
       }
     },
     {
       "type": "settings",
-      "id": "A94T3TDdg9GH3nt7HQiiMSxJzy7v2W537asKzYbhxpau",
+      "id": "Fyoy7RWTnLWRJcXMqrwWVSMesXRYz8y2J2UfEEjQXSjD",
       "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
-      "createdAt": 1796344137816,
-      "updatedAt": 1796344970976,
+      "createdAt": 1796353145882,
+      "updatedAt": 1796355132173,
       "revision": 2,
       "properties": {
         "mode": 2,
@@ -40,10 +41,9 @@
     },
     {
       "type": "member",
-      "id": "FWqBEZJEzd1fyy5YcgZCU4xuNduNWeQTBzbnPQ4tof3G",
+      "id": "25DizBzs4x3vN2Lau9kNY6geCJvoedP6JGy47cAinPkB",
       "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
-      "createdAt": 1796344139778,
-      "updatedAt": 1796344139778,
+      "createdAt": 1796355309206,
       "revision": 1,
       "properties": {
         "identity": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
@@ -54,13 +54,14 @@
     },
     {
       "type": "decision",
-      "id": "3Gehgcyiu9SRGXMojb8DWsFuzRynzeis1mdzutcA8VmP",
+      "id": "Gee7JK4YNhyzSWQgEVC5o4kEJgifpqgPnyNLXqqGTmux",
       "ownerId": "AkhihKhRLGjKB1WTdUG7BWrGnTaTTHcMzdSBsKSJ5GNm",
-      "createdAt": 1796344740975,
-      "updatedAt": 1796344796747,
+      "createdAt": 1796354818068,
+      "updatedAt": 1796354877422,
       "revision": 2,
       "properties": {
-        "comment": "8YKDjEVkGwAcoivKLSKyEnJXXrsphy64A31kfzhbs4jG",
+        "comment": "4SLyvh9TN5UbcnRx1dWK1si2d8AvZubitk6v7skdTzQc",
+        "member": "y2JsiLNhSbYFYWfBR9nE3HDiBMFshoih844os1bvz8J",
         "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
         "state": 1,
         "v": 1
@@ -68,9 +69,9 @@
     },
     {
       "type": "poll",
-      "id": "4ijDkLVitgKYdqcSNWUdWdjGguhihU1TnaPPcsRfY2fk",
+      "id": "HxJSqUYaofGp6AgDuicqS3GEeqQxf93D3yMfDbM8mfaZ",
       "ownerId": "Cvtw2vyj7MKeXPtq11oAqbBxYvWjc28bLAQRF5PNNkrq",
-      "createdAt": 1796344658100,
+      "createdAt": 1796354723707,
       "revision": 1,
       "properties": {
         "options": [
@@ -78,24 +79,24 @@
           "Running a masternode",
           "Paying with Dash in shops"
         ],
-        "question": "Which talk should open the meetup? (2026-12-04 00:37)",
+        "question": "Which talk should open the meetup? (2026-12-04 03:24)",
         "site": "5937zp5CdQiwYb6PAuAK3v8BDhtZBYb2w6RnnmYW3ehK",
-        "slug": "p-ad468a0d5476",
+        "slug": "p-0c03e4bffd4a",
         "v": 1
       }
     },
     {
       "type": "vote",
-      "id": "9AAhyuyQcSKSmXwUBf6XHqMch5wqbncCLSSD2FznyiCL",
+      "id": "HCYTFNPVJUEw3uon1rtaVSMqeE1BbcsipZzFVaVZKbhh",
       "ownerId": "592FwjVgd3N7xE9BSnSKF1tMxLLhPhAbhfNuUk2FxmZg",
-      "createdAt": 1796344771143,
+      "createdAt": 1796354849173,
       "revision": 1,
       "properties": {
         "choice": 1,
         "label": "rawpath2026",
         "normalizedLabel": "rawpath2026",
         "normalizedParentDomainName": "dash",
-        "poll": "4ijDkLVitgKYdqcSNWUdWdjGguhihU1TnaPPcsRfY2fk",
+        "poll": "HxJSqUYaofGp6AgDuicqS3GEeqQxf93D3yMfDbM8mfaZ",
         "v": 1
       }
     }
