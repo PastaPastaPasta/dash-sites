@@ -356,11 +356,11 @@ stay on system stacks until it is made.
 | Its page model, for later editing | owner, once | under 0.0002 DASH |
 | A 60 KB photo | owner, once | 0.020 DASH |
 | A 200 KB photo | owner, once | 0.064 DASH |
-| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0244 DASH the first time, with its poll and who may comment, most of it the four widget scripts (169 KB, 57 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0029 to 0.0149 |
+| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0198 to 0.0254 DASH, with its poll and who may comment, most of it the four widget scripts (176 KB, 59 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0032 to 0.0065 |
 | A comment or a vote | the commenter or voter | measured: a comment 0.0006 to 0.0009 DASH, a vote 0.0004 to 0.00056 ([SOCIAL.md](SOCIAL.md) §4) |
-| Moderation | the owner or a moderator | measured: about 0.00025 to 0.00045 DASH for a first decision on a target, 0.00003 to change it; settings 0.00045 and a member 0.00056 at publish |
-| Registering the social contract | Pasta, once per network | 0.345791 DASH on testnet, read-only |
-| Opening a poll | owner, once per poll | about 0.0003 DASH, at publish; the meter counts 0.00035 |
+| Moderation | the owner or a moderator | measured: about 0.00025 to 0.00046 DASH for a first decision on a target, 0.00003 to 0.00004 to change it; settings 0.00045, a member 0.0005 and a new role 0.0003 at publish |
+| Registering the social contract | Pasta, once per network | 0.345978 DASH on testnet, read-only |
+| Opening a poll | owner, once per poll | about 0.00024 to 0.00031 DASH, at publish; the meter says about what each costs from its question and options |
 | The SDK | nobody | named by hash, fetched from npm mirrors |
 | The editor | nobody | static files of the builder, not on Platform |
 
@@ -574,22 +574,31 @@ Comments, Poll and Sign in with Dash.
   only then points the name at the new version; a sign-in without that key,
   or a write that does not show, stops the publish there. Opening a site for
   editing reads them back from Platform, with each member's identity, and a
-  publish applies only the owner's edits since: a name that now belongs to
-  another identity, or a list changed from another browser since, stops it
-  with the reason; one identity under two names is listed once, as
-  moderator if either says so; members the editor does not show (no name,
-  or past its 16 moderators and 100 invited) stay listed. What the site at
-  the chosen name holds is read when the name is chosen, and the meter and
-  the line beside Publish count the polls and records it would write, as an
-  upper bound until it is read.
+  publish applies only the owner's edits since, each on its own: an edit
+  already on Platform (a publish that stopped half way) is not written
+  again; a name that now belongs to another identity, or a record the owner
+  edited that was changed from another browser since, stops it with the
+  reason; changes from another browser to what the owner did not edit are
+  kept, and after the publish the editor shows them, so that a later publish
+  does not undo them. Writes name what they read: the settings record at its
+  revision, a member's record to delete before a new role is written. Whose
+  each listed name was is kept beside the draft, so a reload does not forget
+  it and a name that changed hands is not listed for its new owner. One
+  identity under two names is listed once, as moderator if either says so;
+  members the editor does not show (no name, a role a newer builder wrote, or
+  past its 16 moderators and 100 invited) stay listed. A template or a fresh
+  start keeps who may comment, which is a setting of the site. What the site
+  at the chosen name holds is read when the name is chosen, and the meter and
+  the line beside Publish say about what the polls and records it would
+  write cost, counting every name as new until it is read.
 - **Poll** asks a question with 2 to 8 options and an optional last day to
   vote, and shows the proved tally with bars, how long it stays open, and the
   visitor's own vote. A poll on Platform never changes, so its slug comes
   from its question, options and closing time: editing any of them makes a
   new poll, which the editor says beside the fields. Publishing opens the
   polls the site does not have yet, before the name points at the new
-  version; the meter counts 0.00035 DASH for each, above the 0.000315
-  measured. That needs a key for `dash-sites-social`, so when the site has a poll
+  version; the meter counts about what each costs from its question and
+  options ([SOCIAL.md](SOCIAL.md) §4). That needs a key for `dash-sites-social`, so when the site has a poll
   the wallet sign-in asks for both keys in one approval. A sign-in that
   cannot write polls (a wallet that granted only the publishing key) gets the
   site published and a sentence saying how to open the poll.

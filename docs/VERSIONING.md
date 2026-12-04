@@ -46,8 +46,8 @@ change. It also lists every format version that has been written.
 | Page model | `v` in `/dash-site.json` | 1, 2, 3 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block, from #59. 3: adds the `comments`, `poll` and `signin` blocks and, in the site's settings, who may comment (`comments`: `open`, `approve` or `invited`; `moderators` and `invited`, lists of Dash names), from #61 ([below](#page-model-version-3)) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
 | Comment | `v` in the `comment` document of `dash-sites-social` ([SOCIAL.md](SOCIAL.md)) | 1 | A comment on a site record's thread under the author's DPNS name, plain text, with an optional `replyTo` | `SOCIAL_FORMATS.comment` in `packages/core/src/social-limits.ts` |
 | Settings | `v` in the `settings` document | 1 | A site's comment mode: 0 open, 1 approve, 2 invited | `SOCIAL_FORMATS.settings` |
-| Member | `v` in the `member` document | 1 | An identity a site's owner lists, as 1 moderator or 2 commenter; roles 1 and 2 mean this in every version | `SOCIAL_FORMATS.member` |
-| Decision | `v` in the `decision` document | 1 | The owner's or a moderator's decision on one comment or on every comment of an author: 1 hide, 2 show, in every version | `SOCIAL_FORMATS.decision` |
+| Member | `v` in the `member` document | 1 | An identity a site's owner lists, as 1 moderator or 2 commenter; roles 1 and 2 mean this in every version. A record never changes: a new role is a new record, so its `$id` is one appointment | `SOCIAL_FORMATS.member` |
+| Decision | `v` in the `decision` document | 1 | The owner's or a moderator's decision on one comment or on every comment of an author: 1 hide, 2 show, in every version. A moderator's names their member record in `member`; the owner's names none | `SOCIAL_FORMATS.decision` |
 | Poll | `v` in the `poll` document | 1 | A question with 2 to 8 options on a site, under a slug, with an optional `closesAt` | `SOCIAL_FORMATS.poll` |
 | Vote | `v` in the `vote` document | 1 | One identity's choice in a poll, by option index, under its DPNS name; the tally counts each version apart | `SOCIAL_FORMATS.vote` |
 | Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1 | `<dash-chain>`: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net`. `<dash-comments>`, `<dash-poll>`, `<dash-login>`: the network in `net`, and `order`, `size`, `thread`, `slug`, `name` as in [SOCIAL.md](SOCIAL.md) §9; their content is the loading state, which the script replaces | the script a site was published with; it leaves a tag with another `v` as published |
@@ -69,13 +69,16 @@ decision are read in every version, since Platform grants a moderator's
 powers whatever `v` says; a role or state a reader does not know is skipped,
 so that it gives no one powers.
 
-The first read-only testnet registration of version 2 of the design,
-`7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y`, is superseded: its tally
-index counted votes of every version, which readers could not fix. It never
-left testnet, so the contract was registered again with the corrected schema
-under the same file name, `contract/dash-sites-social.v2.json`, rather than
-versioned, and the version 1 formats above are those of the new
-registration. Nothing reads the old one ([SOCIAL.md](SOCIAL.md) §1.5).
+Two read-only testnet registrations of version 2 of the design are
+superseded and unused: `7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y`,
+whose tally index counted votes of every version, which readers could not
+fix ([SOCIAL.md](SOCIAL.md) §1.5), and
+`5UjzXEJ5sAUesdwPKYi2u7zasGvh8JD6sJ74PxCUB23v`, which dated a moderator's
+term by a timestamp the owner could move ([SOCIAL.md](SOCIAL.md) §1.6). Neither
+left testnet, so each time the contract was registered again with the
+corrected schema under the same file name, `contract/dash-sites-social.v2.json`,
+rather than versioned, and the version 1 formats above are those of the
+current registration. Nothing reads the old ones.
 
 Version 1 of the `dash-sites-social` design (types `comment`, `hide`,
 `poll`, `vote`, an updatable contract capping `v` at 1, and a write site with
@@ -320,9 +323,11 @@ format version, with the chunk bytes as they were written:
   manifest partial.
 - `social-docs-v1.json` holds version 1 documents of all six
   `dash-sites-social` types as the social client wrote them to the read-only
-  testnet contract, read back from Platform. It was replaced once, when the
-  contract was registered again before anything outside testnet had read it
-  (a decision no longer has a `thread`).
+  testnet contract, read back from Platform. It was replaced twice, each time
+  the contract was registered again before anything outside testnet had read
+  it: once when a decision lost its `thread`, and once when a member record
+  became immutable and a moderator's decision gained `member`. It never
+  reached `main`.
   `packages/core/test/social.test.ts` decodes each.
 
 - `page-model-v1.json` and `page-model-v2.json` are page models as each
