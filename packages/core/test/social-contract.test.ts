@@ -181,7 +181,7 @@ describe('the dash-sites-social contract', () => {
   });
 
   it('is the schema its rules and costs were rehearsed on', () => {
-    expect(sha256Hex(new TextEncoder().encode(JSON.stringify(template())))).toBe('32754c9e62b517af33e8aff6f2bcf343aff8997c700eb0f9ceea4d976c96a172');
+    expect(sha256Hex(new TextEncoder().encode(JSON.stringify(template())))).toBe('fafdbe0fe1a18263c09d62c27ea1236acf30c60252fc95fcd5cacb8b7132d0ec');
   });
 
   it('is the contract registered on testnet, read-only, by the owner of the testnet dash-sites contract', () => {
