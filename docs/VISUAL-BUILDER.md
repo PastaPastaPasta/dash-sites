@@ -356,7 +356,7 @@ stay on system stacks until it is made.
 | Its page model, for later editing | owner, once | under 0.0002 DASH |
 | A 60 KB photo | owner, once | 0.020 DASH |
 | A 200 KB photo | owner, once | 0.064 DASH |
-| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0198 to 0.0254 DASH, with its poll and who may comment, most of it the four widget scripts (176 KB, 59 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0032 to 0.0065 |
+| Widgets on a site | owner, once per site | measured on testnet: the Community template with a Comments block published for 0.0198 to 0.0254 DASH, with its poll and who may comment, most of it the four widget scripts (177 KB, 60 KB with brotli; 68 KB and 25 KB before signing moved into the site); the SDK is named by hash and stores nothing. Republishing with a change cost 0.0032 to 0.0065 |
 | A comment or a vote | the commenter or voter | measured: a comment 0.0006 to 0.0009 DASH, a vote 0.0004 to 0.00056 ([SOCIAL.md](SOCIAL.md) §4) |
 | Moderation | the owner or a moderator | measured: about 0.00025 to 0.00046 DASH for a first decision on a target, 0.00003 to 0.00004 to change it; settings 0.00045, a member 0.0005 and a new role 0.0003 at publish |
 | Registering the social contract | Pasta, once per network | 0.345978 DASH on testnet, read-only |

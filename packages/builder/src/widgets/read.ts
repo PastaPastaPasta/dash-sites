@@ -120,7 +120,10 @@ export interface Heights {
   top: number;
 }
 
-const heightsOf = (heights: number[]): Heights => ({ height: Math.min(...heights), top: Math.max(...heights) });
+const heightsOf = (reads: ReadonlyArray<{ meta: { height: number }; top?: number }>): Heights => ({
+  height: Math.min(...reads.map((read) => read.meta.height)),
+  top: Math.max(...reads.map((read) => read.top ?? read.meta.height)),
+});
 
 export interface ThreadPage extends Heights {
   /** In the order asked for, every comment of the page, whatever its status. */
@@ -140,7 +143,7 @@ export async function readThread(network: Network, site: SiteOnPlatform, thread:
       social.listComments(site.siteId, thread, { order: options.order, limit: options.limit, ...(options.startAfter ? { startAfter: options.startAfter } : {}) }),
       first ? social.countComments(site.siteId, thread) : undefined,
     ]);
-    const heights = heightsOf([page.meta.height, ...(count ? [count.meta.height] : [])]);
+    const heights = heightsOf([page, ...(count ? [count] : [])]);
     if (heights.height < floor) throw new Behind('the thread', heights.height, floor);
     return { comments: page.value.items, newer: page.value.newer, ...(page.value.next ? { next: page.value.next } : {}), ...(count ? { count: count.value } : {}), ...heights };
   });
@@ -156,15 +159,20 @@ export interface Moderated extends Heights {
 /** Read again until no part of it is older than block `floor`: what was hidden at a block already shown stays hidden. */
 export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[], floor = site.height): Promise<Moderated> {
   const { social } = await connect(network);
-  return again(async () => {
-    const [moderation, decisions] = await Promise.all([
-      social.moderation({ id: site.siteId, ownerId: site.ownerId }),
-      social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
-    ]);
-    const heights = heightsOf([moderation.meta.height, ...(comments.length > 0 ? [decisions.meta.height] : [])]);
-    if (heights.height < floor) throw new Behind('who may comment', heights.height, floor);
-    return { moderation: moderation.value, decisions: decisions.value, ...heights };
-  });
+  const read = (least: number): Promise<Moderated> =>
+    again(async () => {
+      const [moderation, decisions] = await Promise.all([
+        social.moderation({ id: site.siteId, ownerId: site.ownerId }),
+        social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
+      ]);
+      const heights = heightsOf([moderation, ...(comments.length > 0 ? [decisions] : [])]);
+      if (heights.height < least) throw new Behind('who may comment', heights.height, least);
+      return { moderation: moderation.value, decisions: decisions.value, ...heights };
+    });
+  const first = await read(floor);
+  // Parts proved at different blocks can miss a decision that moved between them, such as a hide on one
+  // comment followed by its author's unmuting: read once more, none of it older than the newest part.
+  return first.top > first.height ? read(first.top) : first;
 }
 
 /** The comments of the pages read so far that `viewerId` sees, each with its status. */
@@ -180,9 +188,9 @@ export async function readPoll(network: Network, site: SiteOnPlatform, slug: str
     const found = await social.getPoll(site.siteId, slug);
     if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
     const poll = found.value;
-    if (!poll) return heightsOf([found.meta.height]);
+    if (!poll) return heightsOf([found]);
     const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
-    const heights = heightsOf([found.meta.height, tally.meta.height, ...(vote ? [vote.meta.height] : []), ...(voted ? [voted.meta.height] : [])]);
+    const heights = heightsOf([found, tally, ...(vote ? [vote] : []), ...(voted ? [voted] : [])]);
     if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
     return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
   });

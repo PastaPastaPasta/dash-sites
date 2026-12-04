@@ -361,8 +361,13 @@ for every comment read so far again. The widget keeps the newest block any
 read it has shown was proved at, starting from the block the page's own
 name was proved at, and reads again (up to three times) any answer of which
 some part is older: a hide proved at block 105 can never be undone by a
-"Show more" answered from block 102. It reads everything again when the tab
-comes back into view and when the visitor signs in or out. The writers of
+"Show more" answered from block 102. The settings, the members and the
+decisions are separate queries, and their answers can come from different
+blocks; a decision that moved between two of them (a hide on one comment,
+then its author unmuted) could be missed by both. When the parts differ, the
+widget reads them once more, none older than the newest of the first pass.
+It reads everything again when the tab comes back into view and when the
+visitor signs in or out. The writers of
 decisions are the owner and those who are or were moderators, so a comment
 has a few decisions at most, and `countedDecisions` keeps those that count.
 
@@ -774,7 +779,7 @@ Mainnet registration is not approved. These have to be decided first:
    read-only is a deliberate change to `scripts/social-rehearsal.mjs`, which
    works on testnet only; the printed id then goes into
    `SOCIAL_DEPLOYMENTS.mainnet`.
-7. **What a site stores** for the widgets grew to about 176 KB (59 KB with
+7. **What a site stores** for the widgets grew to about 177 KB (60 KB with
    brotli) from 68 KB (25 KB), because signing moved into the site (§9.1).
 8. **The meanings pinned at registration** (§1.3, §1.5, §1.6): roles 1 and 2,
    states 1 and 2 and mode 2 mean the same in every version, a member record
@@ -808,9 +813,9 @@ gone.
 
 | File | Kept | Size (brotli) | When it loads |
 | --- | --- | --- | --- |
-| `/dash-widgets.js` | in the site | 5.8 KB (1.9 KB) | every page with a Dash block |
-| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 49.1 KB (15.4 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
-| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.4 KB (17.8 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
+| `/dash-widgets.js` | in the site | 6.3 KB (2.0 KB) | every page with a Dash block |
+| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 49.2 KB (15.5 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
+| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.6 KB (17.9 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
 | `/dash-social-write.js`: App Connect sign-in, the QR code, the checks before paying, signing | in the site | 69.9 KB (24.2 KB); was 67.5 KB; new with the end of the write site | when the visitor signs in or writes |
 | `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size and hashes (`ext`), stored nowhere | 15.0 MB (10.8 MB) | with the reader |
 

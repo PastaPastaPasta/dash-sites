@@ -182,6 +182,7 @@ export interface StoredDocument {
 }
 
 const oldestOf = (metas: readonly ProofMeta[]): ProofMeta | undefined => metas.reduce<ProofMeta | undefined>((oldest, meta) => (!oldest || meta.height < oldest.height ? meta : oldest), undefined);
+const newestOf = (reads: readonly { meta: ProofMeta; top?: number }[]): number => reads.reduce((newest, read) => Math.max(newest, read.top ?? read.meta.height), 0);
 
 /** Runs `tasks`, at most `limit` at a time, and resolves with their results in order. */
 async function bounded<T>(tasks: ReadonlyArray<() => Promise<T>>, limit: number): Promise<T[]> {
@@ -648,16 +649,16 @@ export class SocialReader {
   /** Every document of a query, read a page at a time, each page starting after the last value of `field` read. */
   private async every<T>(type: SocialType, where: Where[], field: string, decode: (document: StoredDocument) => T, valueOf: (document: StoredDocument) => string): Promise<Proved<T[]>> {
     const out: T[] = [];
-    let oldest: ProofMeta | undefined;
+    const pages: Array<{ meta: ProofMeta }> = [];
     let after = ZERO_ID;
     for (;;) {
       const page = await this.fetch(type, [...where, [field, '>', after]], [[field, 'asc']], decode, PAGE);
       out.push(...page.items);
-      if (!oldest || page.meta.height < oldest.height) oldest = page.meta;
+      pages.push(page);
       if (page.returned < PAGE || !page.last) break;
       after = valueOf(page.last);
     }
-    return { value: out, meta: oldest as ProofMeta };
+    return { value: out, meta: oldestOf(pages.map((page) => page.meta)) as ProofMeta, top: newestOf(pages) };
   }
 
   /**
@@ -755,7 +756,7 @@ export class SocialReader {
   /** A site's settings and members as one moderation context, proved at the oldest of the reads. */
   async moderation(site: { id: string; ownerId: string }): Promise<Proved<SiteModeration>> {
     const [settings, members] = await Promise.all([this.getSettings(site.id), this.listMembers(site.id)]);
-    return { value: moderationOf(site, settings.value, members.value), meta: oldestOf([settings.meta, members.meta]) as ProofMeta };
+    return { value: moderationOf(site, settings.value, members.value), meta: oldestOf([settings.meta, members.meta]) as ProofMeta, top: newestOf([settings, members]) };
   }
 
   /**
@@ -773,21 +774,21 @@ export class SocialReader {
       for (let i = 0; i < unique.length; i += TARGETS) reads.push(() => this.decisionsOn(siteId, field, unique.slice(i, i + TARGETS)));
     }
     const all = await bounded(reads, READS_AT_ONCE);
-    return { value: all.flatMap((read) => read.value), meta: oldestOf(all.map((read) => read.meta)) ?? NOTHING_READ };
+    return { value: all.flatMap((read) => read.value), meta: oldestOf(all.map((read) => read.meta)) ?? NOTHING_READ, top: newestOf(all) };
   }
 
   private async decisionsOn(siteId: string, field: 'comment' | 'author', ids: string[]): Promise<Proved<Decision[]>> {
     const out: Decision[] = [];
-    const metas: ProofMeta[] = [];
+    const pages: Array<{ meta: ProofMeta }> = [];
     let after: string | undefined;
     for (;;) {
       const page = await this.fetch('decision', [['site', '==', siteId], [field, 'in', ids]], [[field, 'asc']], decodeDecision, PAGE, after);
       out.push(...page.items);
-      metas.push(page.meta);
+      pages.push(page);
       if (page.returned < PAGE || !page.last) break;
       after = page.last.id;
     }
-    return { value: out, meta: oldestOf(metas) as ProofMeta };
+    return { value: out, meta: oldestOf(pages.map((page) => page.meta)) as ProofMeta, top: newestOf(pages) };
   }
 
   /** The decision `writerId` made on one comment or author, if any. */
@@ -836,7 +837,7 @@ export class SocialReader {
     const counts = new Map<string, bigint>();
     for (const read of reads) for (const [key, count] of read.value) counts.set(key, (counts.get(key) ?? 0n) + count);
     const meta = oldestOf(reads.map((read) => read.meta)) as ProofMeta;
-    return { value: tallyFrom(poll, counts, meta.timeMs), meta };
+    return { value: tallyFrom(poll, counts, meta.timeMs), meta, top: newestOf(reads) };
   }
 
   /** The vote `voterId` cast in `pollId`, if any and in a format this code reads: there is at most one. */
