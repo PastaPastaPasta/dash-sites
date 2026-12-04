@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { SOCIAL_DEPLOYMENTS } from '../core/dist/config.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -42,20 +43,25 @@ const sdkFromSite = {
     build.onResolve({ filter: /^@dashevo\/evo-sdk$/ }, () => ({ path: SDK_PATH, external: true }));
   },
 };
-const socialScript = await socialBuild('social.ts');
-const readScript = await socialBuild('read.ts', [sdkFromSite]);
-const writeScript = await socialBuild('write.ts', [sdkFromSite]);
-// The same four scripts as files, for an uploaded site to carry and for the end-to-end tests.
-const widgetsOut = join(root, 'dist-widgets');
+// Comments, polls and signing in exist only on a network with the social contract: a builder for
+// any other network carries none of their scripts.
+const social = SOCIAL_DEPLOYMENTS[network] !== undefined;
+const socialScript = social ? await socialBuild('social.ts') : undefined;
+const readScript = social ? await socialBuild('read.ts', [sdkFromSite]) : undefined;
+const writeScript = social ? await socialBuild('write.ts', [sdkFromSite]) : undefined;
+// The same scripts as files, one folder a network, for an uploaded site to carry.
+const widgetsOut = join(root, 'dist-widgets', network);
 rmSync(widgetsOut, { recursive: true, force: true });
 mkdirSync(widgetsOut, { recursive: true });
 writeFileSync(join(widgetsOut, 'dash-widgets.js'), widgetScript);
-writeFileSync(join(widgetsOut, 'dash-social.js'), socialScript);
-writeFileSync(join(widgetsOut, 'dash-social-read.js'), readScript);
-writeFileSync(join(widgetsOut, 'dash-social-write.js'), writeScript);
-if (/@dashevo\/evo-sdk|evo-sdk\.module/.test(socialScript)) throw new Error('builder: the widget script that draws must not bring in the SDK');
-if (writeScript.includes(`from"${SDK_PATH}"`) || writeScript.includes(`import("${SDK_PATH}")`)) throw new Error('builder: the widget script that signs must use the reader\'s connection, not import the SDK');
-if (!readScript.includes(`from"${SDK_PATH}"`)) throw new Error(`builder: the widget reader no longer imports the SDK from ${SDK_PATH}`);
+if (social) {
+  writeFileSync(join(widgetsOut, 'dash-social.js'), socialScript);
+  writeFileSync(join(widgetsOut, 'dash-social-read.js'), readScript);
+  writeFileSync(join(widgetsOut, 'dash-social-write.js'), writeScript);
+  if (/@dashevo\/evo-sdk|evo-sdk\.module/.test(socialScript)) throw new Error('builder: the widget script that draws must not bring in the SDK');
+  if (writeScript.includes(`from"${SDK_PATH}"`) || writeScript.includes(`import("${SDK_PATH}")`)) throw new Error('builder: the widget script that signs must use the reader\'s connection, not import the SDK');
+  if (!readScript.includes(`from"${SDK_PATH}"`)) throw new Error(`builder: the widget reader no longer imports the SDK from ${SDK_PATH}`);
+}
 
 const result = await build({
   entryPoints: { app: join(root, 'src', 'main.ts') },
@@ -79,9 +85,9 @@ const result = await build({
     __ONLY_NETWORK__: JSON.stringify(network),
     __REMEMBER_WALLET__: JSON.stringify(!site),
     __WIDGETS_JS__: JSON.stringify(widgetScript),
-    __SOCIAL_JS__: JSON.stringify(socialScript),
-    __SOCIAL_READ_JS__: JSON.stringify(readScript),
-    __SOCIAL_WRITE_JS__: JSON.stringify(writeScript),
+    __SOCIAL_JS__: social ? JSON.stringify(socialScript) : 'undefined',
+    __SOCIAL_READ_JS__: social ? JSON.stringify(readScript) : 'undefined',
+    __SOCIAL_WRITE_JS__: social ? JSON.stringify(writeScript) : 'undefined',
   },
   logLevel: 'warning',
 });
@@ -150,4 +156,7 @@ if (site) {
   writeFileSync(join(out, '.nojekyll'), '');
   if (process.env.BUILDER_CNAME) writeFileSync(join(out, 'CNAME'), `${process.env.BUILDER_CNAME}\n`);
 }
-console.log(out, { 'dash-widgets.js': widgetScript.length, 'dash-social.js': socialScript.length, 'dash-social-read.js': readScript.length, 'dash-social-write.js': writeScript.length });
+const appBytes = Object.entries(result.metafile.outputs).reduce((sum, [, output]) => sum + output.bytes, 0);
+const carried = Object.keys(result.metafile.outputs).filter((file) => file.endsWith('.js') && /Comments and votes, kept by|dash:signin/.test(readFileSync(join(root, file), 'utf8')));
+if (!social && carried.length > 0) throw new Error(`builder: the ${network} builder carries the comment and poll scripts (${carried.join(', ')})`);
+console.log(out, { network, 'dash-widgets.js': widgetScript.length, ...(social ? { 'dash-social.js': socialScript.length, 'dash-social-read.js': readScript.length, 'dash-social-write.js': writeScript.length } : {}), app: appBytes });
