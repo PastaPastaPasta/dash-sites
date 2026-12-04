@@ -20,3 +20,4 @@ export * from './publish.js';
 export * from './reader.js';
 export * from './resolve.js';
 export * from './serve.js';
+export * from './social-costs.js';
