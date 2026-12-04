@@ -554,6 +554,7 @@ try {
         break;
       } catch (error) {
         console.log(`     could not disable keys ${keyIds.join(', ')} of ${identity} (try ${attempt}): ${String(error?.message ?? error).slice(0, 200)}`);
+        if (attempt === 3) check(false, `the test keys ${keyIds.join(', ')} of ${identity} may still be enabled: disable them by hand`);
         await new Promise((resolve) => setTimeout(resolve, 5000));
       }
     }

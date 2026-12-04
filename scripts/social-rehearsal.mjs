@@ -177,9 +177,10 @@ async function run() {
     for (let attempt = 0; ; attempt++) {
       const { data, metadata } = await sdk.identities.balanceWithProof(identityId);
       const height = Number(metadata.toJSON().height);
-      if ((height >= highest && height > after) || attempt >= 20) {
+      const later = height >= highest && height > after;
+      if (later || attempt >= 20) {
         highest = Math.max(highest, height);
-        return { credits: BigInt(data ?? 0n), height };
+        return { credits: BigInt(data ?? 0n), height, later };
       }
       await sleep(1000);
     }
@@ -204,10 +205,11 @@ async function run() {
     // Two blocks after the write, so a fee booked a block late is still this step's.
     const written = await balance(payer.identityId, before.height);
     const after = await balance(payer.identityId, written.height);
-    const credits = before.credits - after.credits;
+    // No block after the write was read: the balance may be the one from before it.
+    const credits = written.later ? before.credits - after.credits : undefined;
     const row = { rule, expected: expected === 'accepted' ? expected : `refused, ${expected}`, outcome: typeof outcome === 'number' ? `refused, ${outcome}` : outcome, ok: outcome === expected, credits, detail };
     rows.push(row);
-    console.log(`${row.ok ? 'ok  ' : 'FAIL'} ${rule}: ${row.outcome}${detail ? ` (${detail})` : ''}, ${dash(credits)} DASH`);
+    console.log(`${row.ok ? 'ok  ' : 'FAIL'} ${rule}: ${row.outcome}${detail ? ` (${detail})` : ''}, ${credits === undefined ? 'cost not measured' : `${dash(credits)} DASH`}`);
     return value;
   }
 
@@ -326,7 +328,7 @@ async function run() {
     for (const writer of [owner, other, stranger]) writer.forget();
     for (const { privateKey } of Object.values(rawKeys)) privateKey.free();
     console.log('\n| # | Write or read | Expected | Platform or reader | DASH | Detail |\n| --- | --- | --- | --- | --- | --- |');
-    rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${row.credits === 0n && row.outcome === 'as expected' ? '' : dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
+    rows.forEach((row, index) => console.log(`| ${index + 1} | ${row.rule} | ${row.expected} | ${row.outcome}${row.ok ? '' : ' (UNEXPECTED)'} | ${row.credits === undefined ? 'not measured' : row.credits === 0n && row.outcome === 'as expected' ? '' : dash(row.credits)} | ${row.detail.replace(/\|/g, '\\|')} |`));
     const failed = rows.filter((row) => !row.ok);
     console.log(failed.length === 0 ? '\nEvery rule held, and every viewer saw what they should.' : `\n${failed.length} row(s) did not hold.`);
     process.exit(failed.length === 0 ? 0 : 1);
