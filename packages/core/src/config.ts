@@ -28,7 +28,7 @@ export const DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
  */
 export const SOCIAL_DEPLOYMENTS: Partial<Record<Network, NetworkConfig>> = {
   ...((typeof __ONLY_NETWORK__ === 'undefined' || __ONLY_NETWORK__ === 'testnet') && {
-    testnet: { network: 'testnet', contractId: '7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y' },
+    testnet: { network: 'testnet', contractId: '5UjzXEJ5sAUesdwPKYi2u7zasGvh8JD6sJ74PxCUB23v' },
   }),
 };
 
