@@ -112,21 +112,24 @@ async function update() {
   const reader = await EvoReader.connect({ network: NETWORK, contractId: sitesContractId });
   const before = await reader.identityBalance(owner.identityId);
   console.log(`contract ${values.contract}, version ${json.version}, readonly ${json.config?.readonly}; sending an update to version ${next.version} with one optional property, at protocol ${protocol}`);
+  let refused;
   try {
     const nonce = (((await sdk.identities.contractNonce(owner.identityId, values.contract)) ?? 0n) & 0xffffffffffn) + 1n;
     const transition = new DataContractUpdateTransition(DataContract.fromJSON(next, true, protocol), nonce, protocol).toStateTransition();
     transition.sign(privateKey, identityKey);
     await sdk.stateTransitions.broadcastStateTransition(transition, { retries: 0 });
-    await sdk.stateTransitions.waitForResponse(transition);
-    console.log('accepted: the contract was updated');
+    // The SDK's strict wait refuses a contract update's result as the wrong family, so the stored
+    // version, read after the balance settles, says whether it was taken.
+    await sdk.stateTransitions.waitForResponse(transition).catch((error) => (refused = reason(error)));
   } catch (error) {
-    console.log(`refused, ${reason(error)}`);
+    refused = reason(error);
   } finally {
     privateKey.free();
   }
   const after = await settledBalance(reader, owner.identityId, before);
-  const now = await sdk.contracts.fetch(values.contract);
-  console.log(`version now ${now.toJSON().version}; the attempt cost ${dash(before - after)} DASH`);
+  const now = Number((await sdk.contracts.fetch(values.contract)).toJSON().version);
+  console.log(now > Number(json.version) ? `accepted: the contract is now at version ${now}` : `refused, ${refused}`);
+  console.log(`version now ${now}; the attempt cost ${dash(before - after)} DASH`);
 }
 
 async function run() {
@@ -384,6 +387,12 @@ async function run() {
     await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
     return finish();
   }
+
+  // A copy rehearsed before still holds what the last run left: the site starts with no settings and no members.
+  const left = await owner.getSettings(siteId);
+  if (left.value) await remove(owner, 'settings', left.value.id);
+  for (const member of (await owner.listMembers(siteId)).value) await owner.removeMember(member.id);
+  if (left.value) console.log('  cleared the settings a run before left\n');
 
   // Comments, with no settings: the site is open.
   const c1 = tag('c1', await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' })));

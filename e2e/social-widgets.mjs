@@ -488,16 +488,15 @@ try {
   await closeEditor(make);
   await make.locator('#page-cost').filter({ hasText: /who may comment/ }).waitFor({ timeout: 60000 });
   const secondLive = watchGoingLive();
-  await cost('publish again with "only people you invite"', owner, async () => {
-    await make.click('#publish');
-    await make.waitForFunction(() => /Wrote who may comment|stopped|not/.test(document.querySelector('#publish-status')?.textContent ?? '') || (document.querySelector('#publish-error')?.textContent ?? '') !== '', undefined, { timeout: 600000 });
-  });
-  check(/Wrote who may comment/.test(await make.textContent('#publish-status')), `published again: ${await make.textContent('#publish-status')}`);
+  const invited = await cost('publish again with "only people you invite"', owner, () => publishFrom(make).catch((error) => String(error?.message ?? error)));
+  check(/Wrote who may comment/.test(invited), `published again: ${invited}`);
   const invitedLive = await Promise.race([secondLive.done, new Promise((resolve) => setTimeout(resolve, 120000))]);
   secondLive.stop();
   check(invitedLive?.mode === 'invited', `when the name pointed at the version for invited commenters only (revision ${invitedLive?.revision}, block ${invitedLive?.height}), Platform already took comments only from those invited: ${invitedLive?.mode}`);
 
   step('another browser takes the moderator off; two unrelated publishes from the first browser do not bring them back');
+  await fresh.keyboard.press('Escape');
+  await closeEditor(fresh);
   await signInBuilder(fresh);
   await fresh.click('#edit-page');
   await fresh.waitForSelector('.ed .dsp', { timeout: 60000 });

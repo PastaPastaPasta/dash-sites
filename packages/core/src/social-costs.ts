@@ -23,7 +23,7 @@ export const SOCIAL_MEASURED = {
   /** A reply names its comment, 32 bytes more, which Platform reads. */
   reply: credits(0.000035),
   poll: { credits: credits(0.00031), fieldBytes: 24 + 4 + 3 + 18 },
-  vote: { first: credits(0.000558), later: credits(0.000456) },
+  vote: { first: credits(0.000563), later: credits(0.000458) },
   /** A decision on a comment or an author: the first one, a change of one's own, and what withdrawing refunds. */
   decision: { first: credits(0.000456), mute: credits(0.000403), change: credits(0.000041), refund: credits(0.000335) },
   settings: { first: credits(0.000449), change: credits(0.000035) },
