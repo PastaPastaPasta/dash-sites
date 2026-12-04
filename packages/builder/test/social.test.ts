@@ -208,6 +208,11 @@ describe('the widget views', () => {
     expect(order.map((entry) => `${entry.comment.id}${entry.depth}${entry.orphan ? '!' : ''}`)).toEqual(['a0', 'c1', 'b1', 'd0!']);
   });
 
+  it('show replies that answer each other in a ring, and one that answers itself, once each', () => {
+    const order = threadOrder([comment('a'), comment('x', { replyTo: 'y' }), comment('y', { replyTo: 'x' }), comment('z', { replyTo: 'z' })]);
+    expect(order.map((entry) => entry.comment.id).sort()).toEqual(['a', 'x', 'y', 'z']);
+  });
+
   it('show Platform text as text, in isolated runs', () => {
     const html = toHtml(commentsParts(state({ comments: [comment('x', { text: '<img src=x onerror=alert(1)>\u202Eevil', name: '<b>Eve</b>.dash' })] })));
     expect(html).not.toContain('<img');

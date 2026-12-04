@@ -650,6 +650,7 @@ class PollWidget {
   private site?: Read.SiteOnPlatform;
   /** The newest block any read shown here was proved at. */
   private floor = 0;
+  private generation = 0;
 
   constructor(private readonly element: HTMLElement) {
     this.place = placeOf(element);
@@ -674,21 +675,25 @@ class PollWidget {
 
   async load(quiet = false): Promise<boolean> {
     if (!quiet) this.draw({ status: 'loading' });
+    const generation = ++this.generation;
+    const asked = viewer;
     try {
       const read = await loadRead();
       this.site ??= await read.siteOf(NETWORK, this.place.label as string);
-      const found = await read.readPoll(NETWORK, this.site, this.slug, viewer?.identityId, Math.max(this.floor, this.site.height));
+      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, Math.max(this.floor, this.site.height));
       this.floor = Math.max(this.floor, this.site.height, found.top);
       note(this.element, this.floor);
+      // A read begun for an earlier viewer, or passed by a later read, would show that viewer's vote.
+      if (generation !== this.generation) return false;
       if (!found.poll || !found.tally) {
         this.draw({ status: 'missing' });
         return false;
       }
-      this.draw({ status: 'ready', question: found.poll.question, options: found.poll.options, counts: found.tally.counts, closesAt: found.poll.closesAt, closed: found.tally.closed, mine: found.mine, voted: found.voted, viewer });
+      this.draw({ status: 'ready', question: found.poll.question, options: found.poll.options, counts: found.tally.counts, closesAt: found.poll.closesAt, closed: found.tally.closed, mine: found.mine, voted: found.voted, viewer: asked });
       return true;
     } catch (error) {
       note(this.element, this.floor, error);
-      if (!quiet) this.draw(failure(error, 'The poll'));
+      if (!quiet && generation === this.generation) this.draw(failure(error, 'The poll'));
       return false;
     }
   }

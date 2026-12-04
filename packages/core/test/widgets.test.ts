@@ -90,6 +90,9 @@ describe('polls', () => {
     expect(closingTime('2026-02-28')).toBe(Date.UTC(2026, 2, 1));
     expect(closingTime('')).toBeUndefined();
     expect(closingTime('tomorrow')).toBeUndefined();
+    expect(closingTime('2026-02-30')).toBeUndefined();
+    expect(closingTime('2026-13-01')).toBeUndefined();
+    expect(closingTime('2028-02-29')).toBe(Date.UTC(2028, 2, 1));
   });
 });
 

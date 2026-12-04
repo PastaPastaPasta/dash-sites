@@ -156,11 +156,16 @@ export function threadOrder(comments: CommentItem[]): Array<{ comment: CommentIt
     }
   }
   const out: Array<{ comment: CommentItem; depth: 0 | 1; orphan: boolean }> = [];
+  const seen = new Set<string>();
   const visit = (comment: CommentItem, depth: 0 | 1): void => {
+    if (seen.has(comment.id)) return;
+    seen.add(comment.id);
     out.push({ comment, depth, orphan: depth === 0 && comment.replyTo !== undefined });
     for (const reply of [...(replies.get(comment.id) ?? [])].sort((a, b) => a.createdAt - b.createdAt)) visit(reply, 1);
   };
   for (const comment of comments) if (!(comment.replyTo && ids.has(comment.replyTo))) visit(comment, 0);
+  // Replies that answer each other in a ring have no top-level comment to hang from.
+  for (const comment of comments) visit(comment, 0);
   return out;
 }
 

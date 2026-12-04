@@ -364,6 +364,7 @@ export function memberProperties(siteId: string, identityId: string, role: Membe
 export function decisionProperties(siteId: string, target: DecisionTarget, state: DecisionState, memberId?: string): Record<string, unknown> {
   const index = DECISION_STATES.indexOf(state);
   if (index < 0) throw new SocialInputError(`${String(state)} is not a decision`);
+  if ('commentId' in target && 'authorId' in target) throw new SocialInputError('a decision is on one comment or on one author, not both');
   const which = 'commentId' in target ? { comment: checkId(target.commentId, 'the comment') } : { author: checkId(target.authorId, 'the author') };
   return { site: checkId(siteId, 'the site'), ...which, state: index + 1, v: SOCIAL_FORMATS.decision, ...(memberId ? { member: checkId(memberId, 'the member record') } : {}) };
 }

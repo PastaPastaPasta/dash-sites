@@ -98,8 +98,10 @@ export function pollSlug(question: string, options: readonly string[], closesAt?
 export function closingTime(lastDay: string): number | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(lastDay);
   if (!match) return undefined;
-  const time = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1);
-  return Number.isFinite(time) ? time : undefined;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return undefined;
+  return Date.UTC(year, month - 1, day + 1);
 }
 
 const characters = (value: string): number => [...value].length;

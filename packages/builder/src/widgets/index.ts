@@ -39,7 +39,25 @@ function start(element: Element): void {
 
 for (const element of document.querySelectorAll('dash-chain')) start(element);
 
-if (document.querySelector('dash-comments[v="1"],dash-poll[v="1"],dash-login[v="1"]')) {
+const SOCIAL = 'dash-comments[v="1"],dash-poll[v="1"],dash-login[v="1"]';
+
+/** The script that draws these blocks did not load: say so in place of a loading state that would never end. */
+function unloaded(): void {
+  for (const element of document.querySelectorAll(SOCIAL)) {
+    const note = document.createElement('p');
+    note.className = 'dw-bad';
+    note.setAttribute('role', 'alert');
+    note.style.margin = '.8em 0 0';
+    note.textContent = 'This part of the page could not be loaded. Reload the page to try again.';
+    const reading = element.querySelector('.dw-wait,.dw-meta');
+    if (reading) reading.replaceWith(note);
+    else element.append(note);
+    for (const waiting of element.querySelectorAll('.dw-sk')) waiting.remove();
+    for (const busy of element.querySelectorAll('[aria-busy]')) busy.removeAttribute('aria-busy');
+  }
+}
+
+if (document.querySelector(SOCIAL)) {
   const social = WIDGET_PATHS.social;
-  import(social).catch(() => undefined);
+  import(social).catch(unloaded);
 }

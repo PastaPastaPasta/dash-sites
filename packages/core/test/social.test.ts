@@ -100,6 +100,7 @@ describe('writing social documents', () => {
     expect(decisionProperties(SITE, { commentId: id(4) }, 'hide')).toEqual({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision });
     expect(decisionProperties(SITE, { authorId: AUTHOR }, 'show')).toEqual({ site: base58.decode(SITE), author: base58.decode(AUTHOR), state: 2, v: SOCIAL_FORMATS.decision });
     expect(() => decisionProperties(SITE, { commentId: 'nothing' }, 'hide')).toThrow(SocialInputError);
+    expect(() => decisionProperties(SITE, { commentId: id(4), authorId: AUTHOR }, 'hide')).toThrow(SocialInputError);
     expect(decisionProperties(SITE, { commentId: id(4) }, 'hide', id(6))).toEqual({ site: base58.decode(SITE), comment: base58.decode(id(4)), state: 1, v: SOCIAL_FORMATS.decision, member: base58.decode(id(6)) });
   });
 
