@@ -2,7 +2,7 @@
 // draws the widgets and the dialog, reads through `/dash-social-read.js` (loaded with the SDK when a
 // widget comes into view) and signs through `/dash-social-write.js` (loaded when the visitor acts).
 import { SOCIAL_DEPLOYMENTS, type Network } from '@dash-sites/core';
-import { dashSiteOfHost, explainWriteError, isCommentText, threadKey, walletLabel, WIDGET_PATHS, WIDGET_VERSION } from '@dash-sites/core/widgets';
+import { dashSiteOfHost, explainWriteError, isCommentText, writeOutcomeUnknown, threadKey, walletLabel, WIDGET_PATHS, WIDGET_VERSION } from '@dash-sites/core/widgets';
 import type { WriteAction } from './flow.js';
 import { Reads } from './reads.js';
 import { keyStorageName, viewerOf, type Viewer } from './session.js';
@@ -66,11 +66,18 @@ function viewerChanged(): void {
   document.dispatchEvent(new CustomEvent(viewer ? 'dash:signin' : 'dash:signout', { detail: viewer ? { name: viewer.name, identityId: viewer.identityId } : null }));
 }
 
+let expiry: ReturnType<typeof setTimeout> | undefined;
+
 function setViewer(next: Viewer | undefined): void {
   const changed = next?.identityId !== viewer?.identityId || next?.name !== viewer?.name || next?.keyId !== viewer?.keyId;
   viewer = next;
+  // A key that runs out changes nothing in storage: look again when it does, so the page stops saying "signed in".
+  clearTimeout(expiry);
+  if (next?.expiresAt !== undefined) expiry = setTimeout(() => setViewer(readViewer()), Math.min(Math.max(0, next.expiresAt - Date.now()) + 1000, 2 ** 31 - 1));
   if (changed) viewerChanged();
 }
+setViewer(viewer);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && setViewer(readViewer()));
 
 window.addEventListener('storage', (event) => {
   // A null key is the whole storage cleared.
@@ -156,8 +163,17 @@ class Dialog {
   show(state: DialogState): void {
     const element = this.ensure();
     element.setAttribute('aria-label', 'title' in state ? state.title : 'Sign in with Dash');
+    // A redraw replaces every control: the one that had the focus gets it back, by what it does.
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const same = focused?.getAttribute('data-act') ? `[data-act="${focused.getAttribute('data-act')}"]` : focused?.tagName === 'A' ? 'a[href]' : focused?.tagName === 'SELECT' ? 'select' : undefined;
+    const chosen = focused instanceof HTMLSelectElement ? focused.value : undefined;
     element.replaceChildren(...toDom(dialogParts(state)));
     if (!element.open) element.showModal();
+    else if (same) {
+      const again = element.querySelector<HTMLElement>(same);
+      if (again instanceof HTMLSelectElement && chosen !== undefined && [...again.options].some((option) => option.value === chosen)) again.value = chosen;
+      again?.focus({ preventScroll: true });
+    }
   }
 
   /** Resolves with the first of `actions` pressed, or `close` when the dialog is closed. */
@@ -216,6 +232,8 @@ function signIn(): Promise<Viewer | undefined> {
         status: (text) => draw({ status: text }),
         answered: async (answer) => {
           clearInterval(timer);
+          // Closed while the names were looked up: the answer is not shown, and the key is dropped.
+          if (controller.signal.aborted) return null;
           dialog.onClose = undefined;
           dialog.show({ kind: 'answered', ...answer, site: siteName, origin: location.origin });
           const choice = await dialog.choose(['keep', 'not-me']);
@@ -275,7 +293,15 @@ interface Outcome {
  * costs, refuses before paying what cannot succeed, and writes on confirm. A sign-in that changes
  * meanwhile, in another tab, ends it unwritten. `siteId` is the site record the widget shows.
  */
-async function perform(siteLabel: string, action: WriteAction, context: { siteId?: string; threadCount?: number } = {}): Promise<Outcome> {
+function perform(siteLabel: string, action: WriteAction, context: { siteId?: string; threadCount?: number } = {}): Promise<Outcome> {
+  // The widgets share one dialog: a write begun while another is under way waits for it to end.
+  const next = turn.then(() => performNow(siteLabel, action, context));
+  turn = next.catch(() => undefined);
+  return next;
+}
+let turn: Promise<unknown> = Promise.resolve();
+
+async function performNow(siteLabel: string, action: WriteAction, context: { siteId?: string; threadCount?: number }): Promise<Outcome> {
   if (framed()) throw new Error(FRAMED);
   if (!viewer && !(await signIn())) return { written: false };
   const write = await loadWrite();
@@ -289,10 +315,19 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
     const id = review?.writtenId();
     return { written: value, ...(id ? { id } : {}) };
   };
+  /** The visitor closed the dialog while nothing in it could be pressed: the flow ends as soon as it can, and does not open it again. */
+  let closed = false;
+  const unattended = (): void => {
+    closed = false;
+    dialog.onClose = (pressed) => {
+      if (pressed === 'close') closed = true;
+    };
+  };
   /** Stops here. Once something was sent it may still land, so the outcome is unknown, not unwritten. */
   const end = async (title: string, text: string): Promise<Outcome> => {
     const outcome = sent ? written('unknown') : { written: false as const };
     review?.cancel();
+    if (closed) return outcome;
     dialog.show({ kind: 'failed', title: sent ? 'Not known yet' : title, text: sent ? STOPPED_AFTER_SENDING : text, retry: false });
     await dialog.choose([]);
     dialog.hide();
@@ -312,7 +347,12 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
       }
     };
     dialog.show({ kind: 'checking', title: titles[action.kind] });
+    unattended();
     const first = await newReview();
+    if (closed) {
+      if (typeof first !== 'string') first.cancel();
+      return { written: false };
+    }
     if (typeof first === 'string') return await end('Nothing was written', first);
     review = first;
     for (;;) {
@@ -327,6 +367,7 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
         return sent ? written('unknown') : { written: false };
       }
       dialog.show({ kind: 'working', title, text: 'Writing to Dash Platform… This takes a few seconds.' });
+      unattended();
       try {
         await review.run();
         dialog.hide();
@@ -334,7 +375,8 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
       } catch (error) {
         if ((error as Error)?.name === 'Stopped') return await end('Not written', plain(error));
         sent = true;
-        dialog.show({ kind: 'failed', title: 'Not written', text: explainWriteError(error, true), retry: true });
+        if (closed) return await end('', '');
+        dialog.show({ kind: 'failed', title: writeOutcomeUnknown(error) ? 'Not known yet' : 'Not written', text: explainWriteError(error, true), retry: true });
       }
       // An answer that never came: ask Platform what it holds before anything is sent again. Closed
       // now, it may still land: the widget keeps looking for it.
@@ -345,6 +387,7 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
           return written('unknown');
         }
         dialog.show({ kind: 'working', title, text: 'Checking what Dash Platform holds…' });
+        unattended();
         const landed = await review.landed().then(
           (yes) => (yes ? 'yes' : 'no'),
           () => 'unknown',
@@ -354,13 +397,19 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
           dialog.hide();
           return written(true);
         }
+        if (closed) return await end('', '');
         if (landed === 'no') break;
         dialog.show({ kind: 'failed', title: 'Not known yet', text: 'Dash Platform could not be asked whether it was written, so nothing more was sent. Try again to ask again.', retry: true });
       }
       if (review.resend) continue;
       review.cancel();
       dialog.show({ kind: 'checking', title });
+      unattended();
       const next = await newReview();
+      if (closed) {
+        if (typeof next !== 'string') next.cancel();
+        return await end('', '');
+      }
       if (typeof next === 'string') return await end('Nothing was written', next);
       review = next;
     }
@@ -584,7 +633,8 @@ class CommentsWidget {
       case 'cancel-reply':
         return this.update({ replyingTo: undefined });
       case 'delete':
-        return void this.write({ kind: 'delete', comment: id }, item((entry) => entry === undefined), 'Deleted.');
+        // By the comment itself: one from a further page is absent from the first page whether or not it was deleted.
+        return void this.write({ kind: 'delete', comment: id }, async () => (await this.read?.readComment(NETWORK, id).then((found) => found === undefined, () => false)) ?? false, 'Deleted.');
       case 'approve':
         return void this.write({ kind: 'approve', comment: id }, item((entry) => entry?.status === undefined), 'Approved. This site shows it to everyone now.');
       case 'hide':

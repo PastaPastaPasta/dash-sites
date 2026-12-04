@@ -95,7 +95,8 @@ export function siteOf(network: Network, label: string, fresh = false): Promise<
       throw new NoSite(`${label}.dash is not a registered name on ${network}.`);
     });
     sites.set(key, found);
-    found.catch(() => sites.delete(key));
+    const mine = found;
+    found.catch(() => sites.get(key) === mine && sites.delete(key));
   }
   return found;
 }
@@ -195,16 +196,30 @@ export const seen = (moderation: SiteModeration, comments: Comment[], decisions:
  */
 export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height): Promise<PollRead & Heights> {
   const { social } = await connect(network);
-  return again(async () => {
-    const found = await social.getPoll(site.siteId, slug);
-    if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
-    const poll = found.value;
-    if (!poll) return heightsOf([found]);
-    const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
-    const heights = heightsOf([found, tally, ...(vote ? [vote] : []), ...(voted ? [voted] : [])]);
-    if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
-    return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
-  });
+  let mixed: (PollRead & Heights) | undefined;
+  try {
+    return await again(async () => {
+      const found = await social.getPoll(site.siteId, slug);
+      if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
+      const poll = found.value;
+      if (!poll) return heightsOf([found]);
+      const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
+      const counted = [tally, ...(vote ? [vote] : []), ...(voted ? [voted] : [])];
+      const heights = heightsOf([found, ...counted]);
+      if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
+      const read = { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
+      // The count and the viewer's vote from different blocks can show "your vote" beside a count
+      // without it, or a vote that one read saw and the other did not: read them again as one block's.
+      const { height, top } = heightsOf(counted);
+      if (top === height) return read;
+      mixed = read;
+      throw new Behind('part of the votes', height, top);
+    });
+  } catch (error) {
+    // Nodes that keep answering from different blocks: the last answer is drawn, and the next read corrects it.
+    if (mixed && error instanceof Behind) return mixed;
+    throw error;
+  }
 }
 
 /** A writer for the visitor's key, over the same connection. */

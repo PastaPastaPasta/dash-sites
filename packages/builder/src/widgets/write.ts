@@ -61,7 +61,10 @@ export interface SignInUi {
 }
 
 /** The wallet flow: one key, limited to the social contract and to this site's storage, then "answered as …, keep it?". `host` is the page's host name, which the wallet is told keeps the key. */
+const NOT_KEPT = 'This browser does not let this site keep anything, so it cannot keep you signed in. Allow this site to store data, then sign in again.';
+
 export async function signIn(network: Network, host: string, ui: SignInUi): Promise<Viewer> {
+  if (!storage()) throw new Stopped(NOT_KEPT);
   ui.status('Connecting to Dash Platform…');
   const { connect } = await read();
   const { sdk, names } = await connect(network);
@@ -98,9 +101,14 @@ export async function signIn(network: Network, host: string, ui: SignInUi): Prom
   }
   const key: StoredKey = { network, contractId: contractOf(network), identityId: grant.identityId, privateKey: grant.privateKey.slice(), keyId: grant.keyId, expiresAt: grant.expiresAt, ...(chosen ? { name: chosen } : {}) };
   grant.privateKey.fill(0);
-  saveKey(key);
-  key.privateKey.fill(0);
-  return viewerOf(storage()?.getItem(keyStorageName(network)) ?? null, network, contractOf(network)) ?? { name: chosen ? `${chosen}.dash` : grant.identityId, identityId: grant.identityId, keyId: grant.keyId, expiresAt: grant.expiresAt };
+  try {
+    saveKey(key);
+  } finally {
+    key.privateKey.fill(0);
+  }
+  const kept = viewerOf(storage()?.getItem(keyStorageName(network)) ?? null, network, contractOf(network));
+  if (kept?.identityId !== grant.identityId || kept.keyId !== grant.keyId) throw new Stopped(NOT_KEPT);
+  return kept;
 }
 
 /** Deletes the key from this browser. The wallet still lists it until it expires or its owner removes it there. */
@@ -129,7 +137,10 @@ async function writer(network: Network): Promise<{ writer: SocialWriter; key: St
     return { writer: await writerFor(network, { identityId: key.identityId, privateKey: key.privateKey }, { guard }), key };
   } catch (error) {
     if ((error as Error)?.name !== 'KeyRefused') throw error;
-    signOut(network);
+    // Only the sign-in that was refused: another tab may have put a new one in its place meanwhile.
+    const now = loadKey(network);
+    now?.privateKey.fill(0);
+    if (now?.identityId === key.identityId && now.keyId === key.keyId) signOut(network);
     throw new Stopped('Your wallet no longer lets this sign-in write: it was removed or replaced. Sign in again.');
   } finally {
     key.privateKey.fill(0);
@@ -232,8 +243,9 @@ export async function review(network: Network, siteLabel: string, action: WriteA
       shown.push(['Your comment', action.text]);
       shown.push(['Public', 'Anyone can read it on Dash Platform as soon as it is written, whatever this site shows.']);
       if (moderation.mode !== 'open' && !facts.listed) shown.push(['On this site', `${siteName} shows it once its owner or a moderator approves it.`]);
+      // An empty thread may be the first on the site, which costs most: nothing here says the site has others.
       const first = context.threadCount === 0;
-      cost = `About ${aboutDash(commentCredits({ text: action.text, thread: action.thread, label, reply: action.replyTo !== undefined }, first ? 'firstInThread' : 'later'))}, paid once from your identity${first ? ', as the first comment of this thread' : ''}.`;
+      cost = `About ${aboutDash(commentCredits({ text: action.text, thread: action.thread, label, reply: action.replyTo !== undefined }, first ? 'firstOnSite' : 'later'))}, paid once from your identity${first ? ', as the first comment of this thread' : ''}.`;
       let signed: SignedWrite | undefined;
       run = async () => {
         signed ??= await signer.signComment({ siteId: site.siteId, thread: action.thread, label, text: action.text, ...(action.replyTo ? { replyTo: action.replyTo } : {}) });
@@ -286,7 +298,7 @@ export async function review(network: Network, siteLabel: string, action: WriteA
         facts.voted = (await social.hasVoted(poll.id, key.identityId)).value;
         shown.push(['Question', poll.question], ['Your choice', poll.options[action.choice] ?? '']);
         run = () => signer.vote(poll, action.choice, label);
-        landed = async () => (await social.hasVoted(poll.id, key.identityId)).value;
+        landed = async () => (await social.voteOf(poll.id, key.identityId)).value?.choice === action.choice;
       }
       break;
     }

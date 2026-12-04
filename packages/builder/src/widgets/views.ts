@@ -157,11 +157,17 @@ export function threadOrder(comments: CommentItem[]): Array<{ comment: CommentIt
   }
   const out: Array<{ comment: CommentItem; depth: 0 | 1; orphan: boolean }> = [];
   const seen = new Set<string>();
-  const visit = (comment: CommentItem, depth: 0 | 1): void => {
-    if (seen.has(comment.id)) return;
-    seen.add(comment.id);
-    out.push({ comment, depth, orphan: depth === 0 && comment.replyTo !== undefined });
-    for (const reply of [...(replies.get(comment.id) ?? [])].sort((a, b) => a.createdAt - b.createdAt)) visit(reply, 1);
+  // A stack of its own: a long chain of replies to replies must not run the call stack out.
+  const visit = (root: CommentItem, rootDepth: 0 | 1): void => {
+    const stack: Array<{ comment: CommentItem; depth: 0 | 1 }> = [{ comment: root, depth: rootDepth }];
+    for (let next = stack.pop(); next; next = stack.pop()) {
+      const { comment, depth } = next;
+      if (seen.has(comment.id)) continue;
+      seen.add(comment.id);
+      out.push({ comment, depth, orphan: depth === 0 && comment.replyTo !== undefined });
+      const answers = [...(replies.get(comment.id) ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+      for (const reply of answers) stack.push({ comment: reply, depth: 1 });
+    }
   };
   for (const comment of comments) if (!(comment.replyTo && ids.has(comment.replyTo))) visit(comment, 0);
   // Replies that answer each other in a ring have no top-level comment to hang from.
