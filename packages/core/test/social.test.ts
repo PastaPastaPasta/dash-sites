@@ -164,7 +164,8 @@ describe('reading social documents', () => {
       if (type === 'comment') expect(value).toMatchObject({ siteId: source.properties.site, thread: source.properties.thread, text: source.properties.text, name: { label: source.properties.label } });
       if (type === 'settings') expect(['open', 'approve', 'invited']).toContain(value.mode);
       if (type === 'member') expect(value).toMatchObject({ identityId: source.properties.identity, role: ['moderator', 'commenter'][(source.properties.role as number) - 1] });
-      if (type === 'decision') expect(value).toMatchObject({ writerId: source.ownerId, state: ['hide', 'show'][(source.properties.state as number) - 1] });
+      if (type === 'decision') expect(value).toMatchObject({ writerId: source.ownerId, commentId: source.properties.comment, state: ['hide', 'show'][(source.properties.state as number) - 1] });
+      if (type === 'decision') expect(source.properties).not.toHaveProperty('thread');
       if (type === 'poll') expect(value).toMatchObject({ slug: source.properties.slug, options: source.properties.options });
       if (type === 'vote') expect(value).toMatchObject({ pollId: source.properties.poll, choice: source.properties.choice });
     }
