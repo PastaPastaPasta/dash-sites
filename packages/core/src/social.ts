@@ -977,6 +977,7 @@ export class SocialWriter extends SocialReader {
     const base = new Document({ properties: {}, documentTypeName: 'comment', dataContractId: this.config.contractId, ownerId: this.identityId } as never);
     const object = { ...(base.toObject() as object), ...properties };
     const signAt = (nonce: bigint): { id: string; bytes: Uint8Array } => {
+      this.options.guard?.();
       const document = Document.fromObject(object as never, this.sdk.wasm.version() as never);
       const create = new DocumentCreateTransition({ document, identityContractNonce: nonce });
       const transition = BatchTransition.fromBatchedTransitions([new BatchedTransition(create.toDocumentTransition())], this.identityId, 0).toStateTransition();

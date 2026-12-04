@@ -100,6 +100,7 @@ describe('a comment signed once', () => {
     signedOut = true;
     await expect(signed.send()).rejects.toThrow(/signed out/);
     await expect(writer.removeMember(SITE)).rejects.toThrow(/signed out/);
+    await expect(writer.signComment({ siteId: SITE, thread: '/', label: 'Alice', text: 'Signed after signing out' })).rejects.toThrow(/signed out/);
     expect(sent).toHaveLength(0);
     writer.forget();
   });

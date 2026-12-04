@@ -145,5 +145,10 @@ export function explainWriteError(error: unknown, sent = false): string {
   if (says(/disabled/i)) return 'Your wallet has removed this sign-in. Sign out, then sign in again.';
   if (says(/insufficient|not enough|balance/i)) return 'Your identity does not have enough credit for this. Top it up in your wallet, then try again.';
   if (says(/timed? ?out|no answer|network|fetch|expired|deadline/i)) return sent ? 'Dash Platform did not answer in time, so this may or may not have been written. Trying again checks first.' : 'Dash Platform could not be reached. Nothing was written. Try again in a moment.';
+  // Without a Platform code after a send, the error is not a refusal: it does not say what became of the write.
+  if (sent && !code) return `Dash Platform did not say whether this was written (${message.slice(0, 160)}). Trying again checks first.`;
   return `Dash Platform did not take this: ${message.slice(0, 200)}`;
 }
+
+/** After a send: the error says nothing certain about the write, so it may have been written. */
+export const writeOutcomeUnknown = (error: unknown): boolean => /may or may not|did not say whether/.test(explainWriteError(error, true));

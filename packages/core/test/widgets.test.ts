@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { base58 } from '@scure/base';
 import { buildSite, decodeManifest, encodeManifest, integrityOf } from '../src/index.js';
-import { closingTime, explainWriteError, fitThread, isCommentText, isIdentifier, KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, pollSlug, siteOfHost, dashSiteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_SDK } from '../src/widgets.js';
+import { closingTime, explainWriteError, writeOutcomeUnknown, fitThread, isCommentText, isIdentifier, KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, pollSlug, siteOfHost, dashSiteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_SDK } from '../src/widgets.js';
 
 const id = (fill: number): string => base58.encode(new Uint8Array(32).fill(fill));
 
@@ -115,6 +115,10 @@ describe('refused writes', () => {
   it('are said in plain words, with the code kept', () => {
     expect(explainWriteError(new Error('10422: A document of type "vote" breaks its propertyConstraints rule "pollOpen": it does not hold'))).toBe('This poll has closed, so no more votes are taken. (Platform code 10422)');
     expect(explainWriteError(new Error('40105: Document x has duplicate unique properties ["poll", "$ownerId"] with other documents'))).toMatch(/^You have already voted/);
+    expect(explainWriteError(new Error('connection closed'), true)).toMatch(/^Dash Platform did not say whether this was written/);
+    expect(explainWriteError(new Error('connection closed'))).toMatch(/^Dash Platform did not take this/);
+    expect(explainWriteError(new Error('40500: something this page does not know'), true)).toMatch(/^Dash Platform did not take this/);
+    expect([new Error('connection closed'), new Error('timed out'), new Error('40105: Document x has duplicate unique properties ["poll", "$ownerId"] with other documents')].map(writeOutcomeUnknown)).toEqual([true, true, false]);
     expect(explainWriteError(new Error('40127: the document\'s $ownerId does not agree (where on site)'))).toMatch(/^Only the owner of this site, or a moderator/);
     expect(explainWriteError(new Error('40120: referenced deletable document (own contract, document type member) x not found for path site'))).toMatch(/^Only the owner of this site, or a moderator/);
     expect(explainWriteError(new Error('10422: A document of type "comment" breaks its propertyConstraints rule "invitedOnly": it does not hold'))).toBe('This site takes comments only from people its owner invited. (Platform code 10422)');

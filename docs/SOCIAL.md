@@ -420,9 +420,8 @@ for it, and the shell keeps the checked file for a returning visitor.
 
 Measured on testnet at protocol 15 in the rehearsal of §5, from the payer's
 proved balance two blocks after each write. A write Platform refuses inside a
-block costs its writer about 0.000012 to 0.000016 DASH (0.0001 for a refused
-settings record, which reads the other contract's site record first); one
-refused before a block costs nothing.
+block costs its writer about 0.000012 to 0.000016 DASH; one refused before a
+block costs nothing.
 
 | What | Who pays | DASH |
 | --- | --- | --- |
@@ -783,7 +782,7 @@ Mainnet registration is not approved. These have to be decided first:
    read-only is a deliberate change to `scripts/social-rehearsal.mjs`, which
    works on testnet only; the printed id then goes into
    `SOCIAL_DEPLOYMENTS.mainnet`.
-7. **What a site stores** for the widgets grew to about 177 KB (60 KB with
+7. **What a site stores** for the widgets grew to about 179 KB (60 KB with
    brotli) from 68 KB (25 KB), because signing moved into the site (§9.1).
 8. **The meanings pinned at registration** (§1.3, §1.5, §1.6): roles 1 and 2,
    states 1 and 2 and mode 2 mean the same in every version, a member record
@@ -818,9 +817,9 @@ gone.
 | File | Kept | Size (brotli) | When it loads |
 | --- | --- | --- | --- |
 | `/dash-widgets.js` | in the site | 6.3 KB (2.0 KB) | every page with a Dash block |
-| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 49.5 KB (15.6 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
-| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.6 KB (18.0 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
-| `/dash-social-write.js`: App Connect sign-in, the QR code, the checks before paying, signing | in the site | 69.9 KB (24.2 KB); was 67.5 KB; new with the end of the write site | when the visitor signs in or writes |
+| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 50.9 KB (16.1 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
+| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.9 KB (18.0 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
+| `/dash-social-write.js`: App Connect sign-in, the QR code, the checks before paying, signing | in the site | 70.2 KB (24.3 KB); was 67.5 KB; new with the end of the write site | when the visitor signs in or writes |
 | `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size and hashes (`ext`), stored nowhere | 15.0 MB (10.8 MB) | with the reader |
 
 Measured from the testnet build of this branch. The writer's largest parts
