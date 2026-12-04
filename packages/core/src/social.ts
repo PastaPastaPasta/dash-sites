@@ -901,8 +901,7 @@ export class SocialWriter extends SocialReader {
   }
 
   /**
-   * As `connectAs`, over a connection that is already open. `settings` go with every write, e.g.
-   * `identityNonceStaleTimeS: 0` when something else writes as the same identity meanwhile.
+   * As `connectAs`, over a connection that is already open. `settings` go with every write.
    */
   static async on(sdk: EvoSDK, config: SocialConfig, credentials: Credentials, settings?: PutSettings, options?: WriterOptions): Promise<SocialWriter> {
     const key = await signingKey(sdk, { network: config.network, contractId: config.contractId }, credentials, ['HIGH', 'CRITICAL'], 'comment or vote');
@@ -921,8 +920,13 @@ export class SocialWriter extends SocialReader {
     }
   }
 
-  private put(): { settings: PutSettings } | Record<string, never> {
-    return this.settings ? { settings: this.settings } : {};
+  /**
+   * One identity writes here from several places at once (the builder, its own site's page, other
+   * sites), so each write asks Platform for the identity's nonce rather than trusting a count this
+   * connection kept, which another page may have used meanwhile.
+   */
+  private put(): { settings: PutSettings } {
+    return { settings: { identityNonceStaleTimeS: 0, ...this.settings } };
   }
 
   private async create(type: SocialType, properties: Record<string, unknown>): Promise<string> {
