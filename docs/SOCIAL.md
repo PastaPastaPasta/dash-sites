@@ -203,8 +203,8 @@ Consequences, written down because they follow from the rules:
   decisions or polls. Everything of the previous owner stays with the
   previous record. A visitor's key for that site was kept in the browser
   under the name's address, and the shell deletes that storage when the
-  name's owner changes, before the new owner's script runs
-  (`packages/shell/src/host.ts`).
+  name's owner changes, before it answers any file of the new owner's site
+  (§9.4).
 - **Counts** come from the thread index, which holds every comment, waiting,
   hidden and newer ones included. Until a widget has read the whole thread its
   header says so ("12 comments on Dash Platform"); once it has, it counts
@@ -939,10 +939,16 @@ days) passes, or the visitor removes it in their wallet.
 - **Other sites cannot read it.** Each name is its own origin under the
   shell (`alice.dash.site`, `alice.localhost`), and only the site's own
   files, checked against its record, run there.
-- **A new owner of the name** does not get it: the shell clears the name's
-  storage when the owner changes, before the new owner's script runs. Under
-  a host that does not, a new owner would inherit their predecessor's
-  visitors' keys until they expire.
+- **A new owner of the name** does not get it. When the owner changes, the
+  shell answers no file of the site in that browser until the name's storage
+  there has been cleared, so the new owner's script cannot run while the key
+  is still stored (`docs/DESIGN.md`, "A name that changes hands"). This rests
+  on the shell: a page of the previous owner's site left open must not be
+  given the new owner's files first, and a shell that served them would hand
+  over the key. A page left open keeps what its scripts hold in memory; that
+  is the previous owner's script and a key it already had. Under a host that
+  does not clear storage at all, a new owner would inherit their
+  predecessor's visitors' keys until they expire.
 - **Comment text, names, questions and options** are only ever text nodes,
   in isolated runs. Script in a comment would steal every visitor's key on
   that site, which is why this matters more now than with a write site.
