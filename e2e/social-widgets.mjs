@@ -94,7 +94,16 @@ await new Promise((resolve) => builder.listen(0, '127.0.0.1', resolve));
 const builderUrl = `http://127.0.0.1:${builder.address().port}/`;
 const shellPort = await free();
 const shell = spawn(process.execPath, [join(repo, 'packages/shell/serve.mjs'), String(shellPort)], { stdio: ['ignore', 'pipe', 'inherit'] });
-await new Promise((resolve) => shell.stdout.once('data', resolve));
+await new Promise((resolve, reject) => {
+  const late = setTimeout(() => reject(new Error('the local shell did not start within 30 s')), 30000);
+  shell.stdout.once('data', () => (clearTimeout(late), resolve()));
+  shell.once('error', reject);
+  shell.once('exit', (code) => reject(new Error(`the local shell stopped before it started (exit ${code})`)));
+}).catch((error) => {
+  builder.close();
+  shell.kill();
+  throw error;
+});
 const site = `http://${label}.localhost:${shellPort}/`;
 
 const browser = await chromium.launch();
@@ -161,7 +170,8 @@ async function openSite(page) {
       await settled(page);
       const revealed = Date.now();
       await reveal(page);
-      await loaded(page, 'dash-comments .dw-list, dash-comments .dw-empty');
+      // A thread that was read, with comments or without: a read that failed shows the same empty state.
+      await loaded(page, 'dash-comments[data-height]:not([data-failed]) .dw-list, dash-comments[data-height]:not([data-failed]) .dw-empty');
       return Date.now() - revealed;
     } catch (error) {
       console.log(`     try ${tries + 1}: the page shows ${(await page.innerText('dash-comments').catch(() => page.title())).replace(/\s+/g, ' ').slice(0, 160)}`);
@@ -246,7 +256,7 @@ async function confirmWrite(page, trigger, { shotsAs, expectRefusal } = {}) {
     if ((await dialog(page).locator('[data-act=retry-write]').count()) === 0) break;
     console.log(`     the write's answer did not come (${(await dialog(page).innerText()).replace(/\s+/g, ' ').slice(0, 200)}); Try again`);
     await dialog(page).locator('[data-act=retry-write]').click();
-    await page.waitForTimeout(500);
+    await page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]') || document.querySelector('dialog.dw-dlg[open] [data-act=confirm], dialog.dw-dlg[open] [data-act=retry-write]'), undefined, { timeout: 240000 });
     if ((await dialog(page).locator('[data-act=confirm]').count()) > 0) await dialog(page).locator('[data-act=confirm]').click();
   }
   await page.waitForFunction(() => !document.querySelector('dialog.dw-dlg[open]'), undefined, { timeout: 240000 }).catch(async (error) => {
@@ -437,8 +447,16 @@ try {
   const hideRead = await social.decisionOf((await heldOnPlatform()).siteId, moderator, { commentId });
   const floorBefore = Number(await pager.getAttribute('dash-comments', 'data-height'));
   await pager.waitForTimeout(30000);
-  await pager.locator('dash-comments [data-act=more]').click();
-  await pager.waitForFunction(() => !document.querySelector('dash-comments [aria-busy=true]') && !document.querySelector('dash-comments [data-act=more]'), undefined, { timeout: 120000 }).catch(() => undefined);
+  // The read "Show more" starts must come back, and as a read, not as "could not be read": up to three clicks.
+  for (let tries = 1; ; tries++) {
+    await pager.locator('dash-comments [data-act=more]').click();
+    await pager.waitForFunction(() => !document.querySelector('dash-comments [aria-busy=true]') && !document.querySelector('dash-comments [data-act=more][disabled]'), undefined, { timeout: 120000 });
+    const failed = await pager.getAttribute('dash-comments', 'data-failed');
+    if (!failed) break;
+    if (tries === 3) throw new Error(`"Show more" could not be read three times: ${failed}`);
+    console.log(`     "Show more" could not be read (try ${tries}): ${failed}`);
+    await pager.waitForTimeout(3000);
+  }
   const paged = await pager.locator('dash-comments .dw-t').allInnerTexts();
   const floorAfter = Number(await pager.getAttribute('dash-comments', 'data-height'));
   check(!paged.includes(text) && paged.includes(modNote), `"Show more", clicked after the hide on a page read before it, does not show the hidden comment: the page shows ${JSON.stringify(paged)}`);
@@ -543,7 +561,7 @@ try {
 } catch (error) {
   check(false, `stopped: ${String(error?.stack ?? error).split('\n').slice(0, 6).join(' | ')}`);
 } finally {
-  await browser.close();
+  await browser.close().catch((error) => check(false, `the browser did not close: ${String(error?.message ?? error)}`));
   builder.close();
   shell.kill();
   for (const [identity, keyIds] of Object.entries(granted)) {

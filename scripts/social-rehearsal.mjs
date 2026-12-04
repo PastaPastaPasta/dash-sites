@@ -348,6 +348,12 @@ async function run() {
     await step('second vote by the same identity, in another version', 40105, other, () => raw(other, 'vote', { poll: bytes(poll.id), choice: 1, ...name(otherLabel), v: 1 }));
   }
 
+  // A copy rehearsed before still holds what the last run left: the site starts with no settings and no members.
+  const left = await owner.getSettings(siteId);
+  if (left.value) await remove(owner, 'settings', left.value.id);
+  for (const member of (await owner.listMembers(siteId)).value) await owner.removeMember(member.id);
+  if (left.value) console.log('  cleared the settings a run before left\n');
+
   if (values.part === 'rest') {
     // On the read-only contract: one write of every kind, and the rules a reader relies on most, so
     // that the locked contract is shown to behave as the updatable copy did, with costs.
@@ -389,12 +395,6 @@ async function run() {
     await step('delete own comment', 'accepted', stranger, () => stranger.deleteComment(c1));
     return finish();
   }
-
-  // A copy rehearsed before still holds what the last run left: the site starts with no settings and no members.
-  const left = await owner.getSettings(siteId);
-  if (left.value) await remove(owner, 'settings', left.value.id);
-  for (const member of (await owner.listMembers(siteId)).value) await owner.removeMember(member.id);
-  if (left.value) console.log('  cleared the settings a run before left\n');
 
   // Comments, with no settings: the site is open.
   const c1 = tag('c1', await step('comment by a stranger on a site record that exists, under their own name', 'accepted', stranger, () => stranger.postComment({ siteId, thread, label: strangerLabel, text: 'A stranger comments.' })));
