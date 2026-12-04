@@ -1,7 +1,8 @@
-import { SOCIAL_DEPLOYMENTS, type Network } from '@dash-sites/core';
+import { pollCredits, SOCIAL_DEPLOYMENTS, SOCIAL_MEASURED, type Network } from '@dash-sites/core';
 import { closingTime, pollSlug } from '@dash-sites/core/widgets';
 import { normalizeLabel } from '@dash-sites/core';
-import type { BlockProps, PageModel } from './model.js';
+import type { KeyValue } from '../wallet.js';
+import { tidyPageModel, type BlockProps, type PageModel } from './model.js';
 
 /** Comments, polls and signing in work on a network that has the social contract. */
 export const socialReady = (network: Network): boolean => SOCIAL_DEPLOYMENTS[network] !== undefined;
@@ -85,7 +86,11 @@ export interface Published {
 }
 
 let published: Published | undefined;
+let store: KeyValue | undefined;
 const listeners = new Set<() => void>();
+
+/** Where the builder keeps what it knows a site holds, beside the draft: a reload keeps whose each listed name was. */
+export const PUBLISHED_KEY = 'dash-sites.page-published';
 
 /** What this builder knows the site at `label` holds on Platform, or nothing while it does not know. */
 export const publishedFor = (label: string | undefined): Published | undefined => (label !== undefined && published?.label === normalizeLabel(label) ? published : undefined);
@@ -93,8 +98,53 @@ export const publishedFor = (label: string | undefined): Published | undefined =
 /** What the builder last read or wrote, for whichever name. */
 export const currentPublished = (): Published | undefined => published;
 
+const ROLES: ReadonlySet<unknown> = new Set(['moderator', 'commenter']);
+const MODES: ReadonlySet<unknown> = new Set(['open', 'approve', 'invited']);
+const isId = (value: unknown): value is string => typeof value === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
+
+export function encodePublished(value: Published): string {
+  return JSON.stringify({ v: 1, label: value.label, ...(value.siteId ? { siteId: value.siteId } : {}), polls: [...value.polls], mode: value.mode, members: [...value.members], names: [...value.names] });
+}
+
+/** A baseline as `encodePublished` wrote it, or nothing when it does not read as one. */
+export function decodePublished(text: string | null): Published | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text ?? 'null');
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== 'object' || value === null) return undefined;
+  const saved = value as Record<string, unknown>;
+  const pairs = (list: unknown, ok: (pair: unknown[]) => boolean): Array<[string, string]> | undefined => (Array.isArray(list) && list.every((pair) => Array.isArray(pair) && pair.length === 2 && ok(pair)) ? (list as Array<[string, string]>) : undefined);
+  const members = pairs(saved.members, ([identity, role]) => isId(identity) && ROLES.has(role));
+  const names = pairs(saved.names, ([name, identity]) => typeof name === 'string' && isId(identity));
+  const polls = Array.isArray(saved.polls) && saved.polls.every((slug) => typeof slug === 'string') ? (saved.polls as string[]) : undefined;
+  if (saved.v !== 1 || typeof saved.label !== 'string' || !MODES.has(saved.mode) || !members || !names || !polls || (saved.siteId !== undefined && !isId(saved.siteId))) return undefined;
+  return { label: saved.label, ...(saved.siteId ? { siteId: saved.siteId as string } : {}), polls: new Set(polls), mode: saved.mode as Published['mode'], members: new Map(members as Array<[string, Role]>), names: new Map(names) };
+}
+
+/** Keeps the baseline in `given` from now on, and takes the one kept there before. */
+export function keepPublishedIn(given: KeyValue | undefined): void {
+  store = given;
+  let saved: string | null = null;
+  try {
+    saved = given?.getItem(PUBLISHED_KEY) ?? null;
+  } catch {
+    saved = null;
+  }
+  const restored = decodePublished(saved);
+  if (restored) setPublished(restored);
+}
+
 export function setPublished(next: Published | undefined): void {
   published = next;
+  try {
+    if (next) store?.setItem(PUBLISHED_KEY, encodePublished(next));
+    else store?.removeItem(PUBLISHED_KEY);
+  } catch {
+    // this browser keeps nothing more; the baseline lasts until the page is closed
+  }
   for (const listener of listeners) listener();
 }
 
@@ -103,23 +153,23 @@ export function onPublishedChange(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-/** What opening one poll costs its site's owner: 0.000315 DASH on testnet (docs/SOCIAL.md §4), rounded up. */
-export const POLL_CREDITS = 35_000_000n;
+/** About what opening these polls costs the site's owner, from their questions and options. */
+export const pollsCredits = (polls: readonly PollSpec[]): bigint => polls.reduce((sum, poll) => sum + pollCredits(poll), 0n);
 
 /**
- * What one write of each kind costs the site's owner, rounded up from the testnet measurements in
- * docs/SOCIAL.md §4: settings, a member, and a change to either.
+ * About what one write of each kind costs the site's owner, from the testnet measurements in
+ * docs/SOCIAL.md §4: the settings, a change of mode, a member, and a member's new role, which is
+ * a delete (refunded) and a new record.
  */
-export const SETTINGS_CREDITS = 50_000_000n;
-export const MEMBER_CREDITS = 60_000_000n;
-export const CHANGE_CREDITS = 30_000_000n;
+const { settings: SETTINGS, member: MEMBER } = SOCIAL_MEASURED;
+const ROLE_CHANGE = MEMBER.add - MEMBER.refund;
 
 /** The polls a publish would open: those the site asks for that `known` does not hold, all of them while it is not known. */
 export const newPolls = (model: PageModel, known: Published | undefined): PollSpec[] => sitePolls(model).filter((poll) => !known?.polls.has(poll.slug));
 
 /**
  * The writes a publish would make so that Platform holds who may comment as the model asks, and
- * roughly what they cost. While what the site holds is not known, every name counts as new: an upper bound.
+ * about what they cost. While what the site holds is not known, every name counts as new.
  */
 export function moderationChanges(spec: ModerationSpec, known: Published | undefined): { writes: number; credits: bigint; removals: number } {
   let writes = 0;
@@ -127,7 +177,7 @@ export function moderationChanges(spec: ModerationSpec, known: Published | undef
   const mode = known?.mode ?? 'open';
   if (spec.mode !== mode) {
     writes++;
-    credits += known?.siteId === undefined || mode === 'open' ? SETTINGS_CREDITS : CHANGE_CREDITS;
+    credits += known?.siteId === undefined || mode === 'open' ? SETTINGS.first : SETTINGS.change;
   }
   const wanted = new Set<string>();
   for (const member of spec.members) {
@@ -136,10 +186,40 @@ export function moderationChanges(spec: ModerationSpec, known: Published | undef
     const had = identity ? known?.members.get(identity) : undefined;
     if (had === member.role) continue;
     writes++;
-    credits += had ? CHANGE_CREDITS : MEMBER_CREDITS;
+    credits += had ? ROLE_CHANGE : MEMBER.add;
   }
   const removals = known ? [...new Set(known.names.values())].filter((identity) => !wanted.has(identity)).length : 0;
   return { writes: writes + removals, credits, removals };
+}
+
+/** Who may comment as Platform holds it, each member under a name its identity owns, when it has one. */
+export interface HeldModeration {
+  mode: ModerationSpec['mode'];
+  members: Array<{ identityId: string; role: Role; name?: string }>;
+}
+
+/**
+ * The model showing who may comment as Platform holds it, and the baseline that goes with it: the
+ * two change together, so that a later publish writes only what the owner edits after this. Also
+ * how many listed identities the editor does not show (no name, or past its limits).
+ */
+export function adopt(model: PageModel, siteLabel: string, siteId: string, polls: ReadonlySet<string>, held: HeldModeration): { model: PageModel; published: Published; unshown: number } {
+  const named = (role: Role) => held.members.filter((member) => member.role === role && member.name).map(({ name }) => ({ name: name as string }));
+  const next = tidyPageModel({ ...model, site: { ...model.site, comments: held.mode, moderators: named('moderator'), invited: named('commenter') } });
+  const shown = new Set([...next.site.moderators, ...next.site.invited].map(({ name }) => normalizeLabel(name)));
+  const isShown = (member: HeldModeration['members'][number]): boolean => member.name !== undefined && shown.has(normalizeLabel(member.name));
+  return {
+    model: next,
+    published: {
+      label: normalizeLabel(siteLabel),
+      siteId,
+      polls,
+      mode: held.mode,
+      members: new Map(held.members.map((member) => [member.identityId, member.role])),
+      names: new Map(held.members.filter(isShown).map((member) => [normalizeLabel(member.name as string), member.identityId])),
+    },
+    unshown: held.members.filter((member) => !isShown(member)).length,
+  };
 }
 
 export interface ResolvedMember {
@@ -149,14 +229,35 @@ export interface ResolvedMember {
   identityId: string;
 }
 
+/** A member record as Platform holds it: `role` is absent for a role this builder does not know. */
+export interface MemberRecord {
+  id: string;
+  role?: Role;
+}
+
+/** Who may comment on a site record as Platform holds it now, with the records a write must name. */
+export interface LiveModeration<R extends MemberRecord = MemberRecord, S = unknown> {
+  mode: ModerationSpec['mode'];
+  /** The settings record, written over at the revision read; absent while the site has none. */
+  settings?: S;
+  /** Every member record, by identity. */
+  records: ReadonlyMap<string, R>;
+}
+
+/** The roles a live read gives, for those this builder knows. */
+export const rolesOf = (records: ReadonlyMap<string, MemberRecord>): Map<string, Role> => new Map([...records].flatMap(([identity, record]) => (record.role ? [[identity, record.role] as [string, Role]] : [])));
+
 /** What a publish writes so that Platform holds who may comment as the page asks, and what Platform holds after. */
-export interface ModerationPlan {
+export interface ModerationPlan<R extends MemberRecord = MemberRecord> {
   /** The mode to write, when it is to change. */
   mode?: ModerationSpec['mode'];
-  put: ResolvedMember[];
-  /** Identities to take off the list. */
-  remove: string[];
+  /** Each with the record it replaces, as read. */
+  put: Array<ResolvedMember & { current?: R }>;
+  /** Records to delete. */
+  remove: Array<{ identityId: string; record: R }>;
   after: Published;
+  /** Platform held changes from elsewhere that this publish keeps: the editor takes them on. */
+  foreign: boolean;
 }
 
 /** Why a publish cannot write who may comment as the page asks: the owner must look first. */
@@ -167,17 +268,18 @@ export class ModerationConflict extends Error {
   }
 }
 
-const sameMembers = (a: ReadonlyMap<string, Role>, b: ReadonlyMap<string, Role>): boolean => a.size === b.size && [...a].every(([identity, role]) => b.get(identity) === role);
-
 /**
  * The writes that apply the owner's edits since `base` (what the builder read or wrote when the
- * page was opened or last published) to what Platform holds now (`live`). Names are resolved to
- * identities; one identity listed under two names is listed once, as moderator if either says so.
- * Members the editor does not show are kept. Throws `ModerationConflict` when a name now belongs to
- * another identity than in `base`, or when what the owner edited was changed on Platform since `base`.
+ * page was opened or last published) to what Platform holds now (`live`). Each edit is checked on
+ * its own: one already on Platform is not written again, one whose record changed elsewhere since
+ * `base` stops the publish, and changes made elsewhere to what the owner did not edit are kept.
+ * Names are resolved to identities; one identity listed under two names is listed once, as moderator
+ * if either says so. Members the editor does not show are kept. Throws `ModerationConflict`.
  */
-export function planModeration(siteLabel: string, siteId: string, spec: ModerationSpec, resolved: readonly ResolvedMember[], base: Published, live: { mode: ModerationSpec['mode']; members: ReadonlyMap<string, Role> }): ModerationPlan {
+export function planModeration<R extends MemberRecord>(siteLabel: string, siteId: string, spec: ModerationSpec, resolved: readonly ResolvedMember[], base: Published, live: LiveModeration<R>): ModerationPlan<R> {
   const site = `${siteLabel}.dash`;
+  const changedElsewhere = (what: string): ModerationConflict =>
+    new ModerationConflict(`${what} on ${site} was changed on Dash Platform since this builder read it, from another tab or browser. Open the site again to see what it holds now, make your changes, then publish.`);
   const wanted = new Map<string, ResolvedMember>();
   for (const member of resolved) {
     const shown = base.names.get(normalizeLabel(member.name));
@@ -187,28 +289,41 @@ export function planModeration(siteLabel: string, siteId: string, spec: Moderati
     const had = wanted.get(member.identityId);
     if (!had || (had.role === 'commenter' && member.role === 'moderator')) wanted.set(member.identityId, member);
   }
-  const shownIdentities = new Set(base.names.values());
-  const removed = [...shownIdentities].filter((identity) => !wanted.has(identity));
-  const changed = [...wanted.values()].filter((member) => base.members.get(member.identityId) !== member.role);
+  const put: ModerationPlan<R>['put'] = [];
+  for (const member of wanted.values()) {
+    const before = base.members.get(member.identityId);
+    const now = live.records.get(member.identityId);
+    if (before === member.role || now?.role === member.role) continue;
+    if (now && now.role === undefined) throw new ModerationConflict(`${member.name}.dash is listed on ${site} in a way a newer builder wrote. Reload the builder to get the latest version, then publish.`);
+    if (now?.role !== before) throw changedElsewhere(`Whether ${member.name}.dash may comment`);
+    put.push({ ...member, ...(now ? { current: now } : {}) });
+  }
+  const remove: ModerationPlan<R>['remove'] = [];
+  for (const identityId of new Set(base.names.values())) {
+    if (wanted.has(identityId)) continue;
+    const now = live.records.get(identityId);
+    if (!now) continue;
+    if (now.role !== base.members.get(identityId)) throw changedElsewhere('Who may comment');
+    remove.push({ identityId, record: now });
+  }
   const modeEdited = spec.mode !== base.mode;
-  if ((removed.length > 0 || changed.length > 0) && !sameMembers(base.members, live.members)) {
-    throw new ModerationConflict(`Who may comment on ${site} was changed on Dash Platform since this builder read it, from another tab or browser. Open the site again to see what it holds now, make your changes, then publish.`);
-  }
-  if (modeEdited && live.mode !== base.mode) {
-    throw new ModerationConflict(`Who may comment on ${site} was changed on Dash Platform since this builder read it, from another tab or browser. Open the site again to see what it holds now, make your changes, then publish.`);
-  }
-  const put = changed.filter((member) => live.members.get(member.identityId) !== member.role);
-  const remove = removed.filter((identity) => live.members.has(identity));
-  const members = new Map(live.members);
-  for (const identity of remove) members.delete(identity);
-  for (const member of put) members.set(member.identityId, member.role);
+  if (modeEdited && live.mode !== spec.mode && live.mode !== base.mode) throw changedElsewhere('Who may comment');
   const mode = modeEdited && spec.mode !== live.mode ? spec.mode : undefined;
+  const members = rolesOf(live.records);
+  for (const { identityId } of remove) members.delete(identityId);
+  for (const member of put) members.set(member.identityId, member.role);
   const names = new Map<string, string>();
   for (const member of resolved) if (wanted.has(member.identityId)) names.set(normalizeLabel(member.name), member.identityId);
+  const touched = new Set([...put.map((member) => member.identityId), ...remove.map((entry) => entry.identityId)]);
+  const liveRoles = rolesOf(live.records);
+  const foreign =
+    (!modeEdited && live.mode !== base.mode) ||
+    [...new Set([...liveRoles.keys(), ...base.members.keys()])].some((identity) => !touched.has(identity) && liveRoles.get(identity) !== base.members.get(identity) && wanted.get(identity)?.role !== liveRoles.get(identity));
   return {
     ...(mode ? { mode } : {}),
     put,
     remove,
     after: { label: normalizeLabel(siteLabel), siteId, polls: base.polls, mode: modeEdited ? spec.mode : live.mode, members, names },
+    foreign,
   };
 }

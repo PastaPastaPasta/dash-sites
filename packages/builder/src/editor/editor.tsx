@@ -7,7 +7,7 @@ import { formatDash } from '@dash-sites/core';
 import { BLOCKS, CATEGORIES, type Category, type ViewContext } from '../page/blocks.js';
 import type { DashNetwork } from '../page/dash.js';
 import { addPage, addPost, entryAt, movePage, removeEntry, withEntry, type At } from '../page/edit.js';
-import { currentPublished, newPolls, onPublishedChange, POLL_CREDITS, publishedFor, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
+import { currentPublished, moderationChanges, moderationOfModel, newPolls, onPublishedChange, pollsCredits, publishedFor, SOCIAL_BLOCKS, socialReady } from '../page/social.js';
 import { BLOCK_TYPES, dashName, MAX_BLOCKS, MAX_INVITED, MAX_MODERATORS, MAX_PAGES, MAX_POSTS, tidyPageModel, type Block, type BlockType, type Page, type PageModel, type Post } from '../page/model.js';
 import { pageChrome, pageStylesheet, renderPreview, renderSite, siteView, viewBlock, type SocialScripts } from '../page/render.js';
 import { FONT_LABELS, swatch, THEMES, type Font, type Theme } from '../page/theme.js';
@@ -159,14 +159,20 @@ function Meter({ model, siteName, network, widgetScript, socialScripts }: { mode
   const fees = useSyncExternalStore(onFeesChange, feesVersion);
   const published = useSyncExternalStore(onPublishedChange, currentPublished);
   const settled = useDeferredValue(model);
-  const polls = useMemo(() => (socialReady(network) ? newPolls(settled, publishedFor(siteName.replace(/\.dash$/, ''))).length : 0), [settled, network, published, siteName]);
+  const social = useMemo(() => {
+    if (!socialReady(network)) return { polls: 0, credits: 0n };
+    const known = publishedFor(siteName.replace(/\.dash$/, ''));
+    const fresh = newPolls(settled, known);
+    return { polls: fresh.length, credits: pollsCredits(fresh) + moderationChanges(moderationOfModel(settled), known).credits };
+  }, [settled, network, published, siteName]);
+  const polls = social.polls;
   const split = useMemo(() => {
     const files = costSplit(keepOutside(renderSite(settled, siteName, assets, { network, widgetScript, socialScripts })));
-    return files && { ...files, total: files.total + BigInt(polls) * POLL_CREDITS };
-  }, [settled, siteName, assets, network, widgetScript, socialScripts, fees, polls]);
+    return files && { ...files, total: files.total + social.credits };
+  }, [settled, siteName, assets, network, widgetScript, socialScripts, fees, social]);
   if (!split) return <span className="ed-cost">{currentFees() ? 'Nothing to publish yet' : pendingCostText()}</span>;
   return (
-    <span className="ed-cost" aria-live="polite" title="Upper estimate for publishing this site from scratch. You pay it once.">
+    <span className="ed-cost" aria-live="polite" title="Upper estimate for storing this site from scratch, plus about what its new polls and who may comment add. You pay it once.">
       <b>{formatDash(split.total)}</b>
       <span className="ed-split">{polls > 0 ? `with ${polls === 1 ? 'a new poll' : `${polls} new polls`}` : split.imageCount === 0 ? 'to publish, paid once' : `pictures ${formatDash(split.images)}`}</span>
     </span>

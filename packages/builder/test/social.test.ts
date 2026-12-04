@@ -4,7 +4,7 @@ import { pollSlug, WIDGET_PATHS, WIDGET_SDK } from '@dash-sites/core/widgets';
 import { toHtml } from '../src/page/markup.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { ModerationConflict, moderationChanges, newPolls, planModeration, pollOfBlock, POLL_CREDITS, sitePolls, type Published } from '../src/page/social.js';
+import { adopt, decodePublished, keepPublishedIn, ModerationConflict, moderationChanges, moderationOfModel, newPolls, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -83,52 +83,116 @@ describe('polls in the builder', () => {
   });
 
   it('estimate a poll at no less than its measured cost', () => {
-    expect(POLL_CREDITS).toBeGreaterThanOrEqual(31_500_000n);
+    expect(pollsCredits([{ slug: 'p-1', question: 'Does the rehearsal pass?', options: ['yes', 'no'] }])).toBeGreaterThanOrEqual(31_000_000n);
   });
 });
 
 describe('who may comment, at publish', () => {
+  type Role = 'moderator' | 'commenter';
   const base = (more: Partial<Published> = {}): Published => ({ label: 'alice', siteId: 'site', polls: new Set(), mode: 'approve', members: new Map(), names: new Map(), ...more });
-  const live = (published: Published) => ({ mode: published.mode, members: new Map(published.members) });
-  const spec = (members: Array<[string, 'moderator' | 'commenter']>, mode: Published['mode'] = 'approve') => ({ mode, members: members.map(([name, role]) => ({ name, role })) });
-  const resolved = (members: Array<[string, 'moderator' | 'commenter', string]>) => members.map(([name, role, identityId]) => ({ name, role, identityId }));
+  const records = (members: Array<[string, Role | undefined]>): Map<string, MemberRecord> => new Map(members.map(([identity, role]) => [identity, { id: `${identity}-record`, ...(role ? { role } : {}) }]));
+  const live = (published: Published): LiveModeration => ({ mode: published.mode, records: records([...published.members]) });
+  const spec = (members: Array<[string, Role]>, mode: Published['mode'] = 'approve') => ({ mode, members: members.map(([name, role]) => ({ name, role })) });
+  const resolved = (members: Array<[string, Role, string]>) => members.map(([name, role, identityId]) => ({ name, role, identityId }));
+  const writes = (plan: ReturnType<typeof planModeration>) => [...(plan.mode ? [`mode:${plan.mode}`] : []), ...plan.put.map((member) => `put ${member.identityId}:${member.role}`), ...plan.remove.map((entry) => `remove ${entry.identityId}`)];
 
   it('lists one identity once, as moderator when either of its names says so', () => {
     const plan = planModeration('alice', 'site', spec([]), resolved([['Bob', 'commenter', 'B'], ['bobby', 'moderator', 'B'], ['Carol', 'commenter', 'C']]), base(), live(base()));
-    expect(plan.put.map((member) => `${member.identityId}:${member.role}`)).toEqual(['B:moderator', 'C:commenter']);
+    expect(writes(plan)).toEqual(['put B:moderator', 'put C:commenter']);
     expect([...plan.after.members]).toEqual([
       ['B', 'moderator'],
       ['C', 'commenter'],
     ]);
   });
 
-  it('refuses to list a name that changed hands since the site was opened, and an edit to a list changed elsewhere', () => {
+  it('refuses to list a name that changed hands since the site was opened, and an edit of a record changed elsewhere', () => {
     const opened = base({ members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
     expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'MALLORY']]), opened, live(opened))).toThrow(ModerationConflict);
-    const elsewhere = { mode: 'approve' as const, members: new Map<string, 'moderator' | 'commenter'>() };
-    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator'], ['Carol', 'commenter']]), resolved([['Bob', 'moderator', 'B'], ['Carol', 'commenter', 'C']]), opened, elsewhere)).toThrow(/changed on Dash Platform/);
+    const madeCommenter = { mode: 'approve' as const, records: records([['B', 'commenter']]) };
+    expect(() => planModeration('alice', 'site', spec([]), resolved([]), opened, madeCommenter)).toThrow(/changed on Dash Platform/);
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'commenter']]), resolved([['Bob', 'commenter', 'B']]), opened, { mode: 'approve', records: records([['B', 'moderator']]) })).not.toThrow();
     expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']], 'invited'), resolved([['Bob', 'moderator', 'B']]), opened, { ...live(opened), mode: 'open' })).toThrow(/changed on Dash Platform/);
+  });
+
+  it('applies an edit next to a change made elsewhere to something else, and keeps that change', () => {
+    const opened = base({ members: new Map([['A', 'moderator']]), names: new Map([['a11ce', 'A']]) });
+    const plan = planModeration('alice', 'site', spec([['Alice', 'moderator'], ['Carol', 'commenter']]), resolved([['Alice', 'moderator', 'A'], ['Carol', 'commenter', 'C']]), opened, { mode: 'approve', records: records([['D', 'moderator']]) });
+    expect(writes(plan)).toEqual(['put C:commenter']);
+    expect([...plan.after.members].sort()).toEqual([
+      ['C', 'commenter'],
+      ['D', 'moderator'],
+    ]);
+    expect(plan.foreign).toBe(true);
+  });
+
+  it('accepts what a publish that stopped half way already wrote, and writes only the rest on the next try', () => {
+    const opened = base({ mode: 'open' });
+    const asked = spec([['Bob', 'commenter'], ['Carol', 'commenter']], 'invited');
+    const names = resolved([['Bob', 'commenter', 'B'], ['Carol', 'commenter', 'C']]);
+    expect(writes(planModeration('alice', 'site', asked, names, opened, live(opened)))).toEqual(['mode:invited', 'put B:commenter', 'put C:commenter']);
+    const halfWay = { mode: 'invited' as const, records: records([['B', 'commenter']]) };
+    const retry = planModeration('alice', 'site', asked, names, opened, halfWay);
+    expect(writes(retry)).toEqual(['put C:commenter']);
+    expect(retry.foreign).toBe(false);
+  });
+
+  it('changes a role with the record it read, and refuses a role a newer builder wrote', () => {
+    const opened = base({ members: new Map([['B', 'commenter']]), names: new Map([['b0b', 'B']]) });
+    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, live(opened));
+    expect(plan.put).toEqual([{ name: 'Bob', role: 'moderator', identityId: 'B', current: { id: 'B-record', role: 'commenter' } }]);
+    const fresh = base();
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), fresh, { mode: 'approve', records: records([['B', undefined]]) })).toThrow(/newer builder/);
   });
 
   it('writes nothing for an unrelated edit, and never restores a moderator removed elsewhere', () => {
     const opened = base({ members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
-    const removedElsewhere = { mode: 'approve' as const, members: new Map<string, 'moderator' | 'commenter'>() };
+    const removedElsewhere = { mode: 'approve' as const, records: records([]) };
     const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, removedElsewhere);
-    expect(plan.put).toEqual([]);
-    expect(plan.remove).toEqual([]);
-    expect(plan.mode).toBeUndefined();
+    expect(writes(plan)).toEqual([]);
+    expect(plan.foreign).toBe(true);
   });
 
-  it('keeps members the editor does not show, and takes off only those it shows', () => {
-    const opened = base({ members: new Map([['B', 'moderator'], ['HIDDEN', 'commenter'], ['C', 'commenter']]), names: new Map([['b0b', 'B'], ['car0l', 'C']]) });
-    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, live(opened));
-    expect(plan.remove).toEqual(['C']);
-    expect([...plan.after.members.keys()].sort()).toEqual(['B', 'HIDDEN']);
+  it('does not reopen a site or bring back a moderator on the second of two unrelated publishes after another browser changed them', () => {
+    let model = tidyPageModel({ theme: 'auto', site: { comments: 'open', moderators: [{ name: 'Alice' }] }, pages: [newPage('/', '', [newBlock('heading', { text: 'One' })])] });
+    let known = base({ mode: 'open', members: new Map([['A', 'moderator']]), names: new Map([['a11ce', 'A']]) });
+    const platform = { mode: 'invited' as const, records: records([]) };
+    for (const heading of ['Two', 'Three']) {
+      model = { ...model, pages: [newPage('/', '', [newBlock('heading', { text: heading })])] };
+      const asked = moderationOfModel(model);
+      const plan = planModeration('alice', 'site', asked, asked.members.map((member) => ({ ...member, identityId: 'A' })), known, platform);
+      expect(writes(plan)).toEqual([]);
+      if (plan.foreign) {
+        const adopted = adopt(model, 'alice', 'site', new Set(), { mode: plan.after.mode, members: [...plan.after.members].map(([identityId, role]) => ({ identityId, role })) });
+        model = adopted.model;
+        known = adopted.published;
+      } else known = plan.after;
+    }
+    expect(model.site).toMatchObject({ comments: 'invited', moderators: [] });
+    expect(known).toMatchObject({ mode: 'invited', members: new Map(), names: new Map() });
+  });
+
+  it('keeps whose each listed name was across a reload, so a name that changed hands is not listed for its new owner', () => {
+    const opened = base({ label: 'a11ce', siteId: 'BhkxJ8AxTtyFojPuV5nZ1qsEQHy3K7vzEJPj9Mf1Xb9v', members: new Map([['5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA', 'moderator']]), names: new Map([['b0b', '5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA']]), polls: new Set(['p-1']) });
+    const store = new Map<string, string>();
+    const kv = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) };
+    keepPublishedIn(kv);
+    setPublished(opened);
+    setPublished(undefined);
+    expect(store.has(PUBLISHED_KEY)).toBe(false);
+    setPublished(opened);
+    keepPublishedIn(kv);
+    const restored = publishedFor('alice');
+    expect(restored).toEqual(opened);
+    expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'NEW-OWNER']]), restored as Published, live(opened))).toThrow(/belongs to another identity/);
+    expect(decodePublished('{"v":1,"label":"alice","polls":[],"mode":"open","members":[["x","owner"]],"names":[]}')).toBeUndefined();
+    expect(decodePublished('not json')).toBeUndefined();
+    keepPublishedIn(undefined);
+    setPublished(undefined);
   });
 
   it('estimates every name as new and the settings as first written while what the site holds is not known', () => {
     const asked = spec([['Bob', 'moderator']], 'invited');
-    expect(moderationChanges(asked, undefined)).toMatchObject({ writes: 2, credits: 110_000_000n });
+    expect(moderationChanges(asked, undefined)).toMatchObject({ writes: 2, credits: 44_900_000n + 49_900_000n });
     const opened = base({ mode: 'invited', members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
     expect(moderationChanges(asked, opened)).toMatchObject({ writes: 0, credits: 0n });
   });
@@ -159,7 +223,23 @@ describe('the widget views', () => {
     const visitor = toHtml(commentsParts(state({ comments: [mine, theirs], viewer: me })));
     expect(visitor.match(/data-act="delete"/g)).toHaveLength(1);
     expect(visitor).not.toContain('data-act="hide"');
-    const moderator = toHtml(commentsParts(state({ comments: [mine, theirs, comment('h', { status: 'hidden', hiddenBy: 'author' }), comment('w', { status: 'waiting' }), comment('x', { status: 'hidden', hiddenBy: 'comment' })], viewer: me, moderates: true, mode: 'approve' })));
+    const moderator = toHtml(
+      commentsParts(
+        state({
+          comments: [
+            mine,
+            { ...theirs, can: ['hide', 'mute'] },
+            comment('h', { status: 'hidden', hiddenBy: 'author', can: ['unmute'] }),
+            comment('w', { status: 'waiting', can: ['approve', 'hide', 'mute'] }),
+            comment('x', { status: 'hidden', hiddenBy: 'comment', can: ['show', 'mute'] }),
+            comment('o', { status: 'hidden', hiddenBy: 'comment', can: ['mute'] }),
+          ],
+          viewer: me,
+          moderates: true,
+          mode: 'approve',
+        }),
+      ),
+    );
     expect(moderator).toContain('data-act="hide" data-id="t"');
     expect(moderator).toContain('data-act="mute" data-id="author-t"');
     expect(moderator).toContain('data-act="unmute" data-id="author-h">Unmute author');
@@ -170,6 +250,7 @@ describe('the widget views', () => {
     expect(moderator).toContain('data-act="show" data-id="x">Show again');
     expect(moderator).toContain('1 comment waits for approval');
     expect(moderator).not.toContain('data-act="hide" data-id="m"');
+    expect(moderator).not.toContain('data-act="show" data-id="o"');
   });
 
   it('show a visitor their own waiting comment, marked, and say how approval works', () => {
@@ -246,7 +327,7 @@ describe('the widget views', () => {
     expect(open).toContain('data-act="vote" data-id="0"');
     expect(open).toContain('style="--w:75%"');
     expect(open).toContain('4 votes · Open, with no closing date');
-    expect(open).toContain('One vote per Dash name');
+    expect(open).toContain('One vote per Dash identity, however many names it has.');
     const voted = toHtml(pollParts({ ...base, mine: 1 }));
     expect(voted).not.toContain('data-act="vote"');
     expect(voted).toContain('your vote');
