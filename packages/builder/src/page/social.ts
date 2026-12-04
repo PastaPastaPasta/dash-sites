@@ -179,14 +179,22 @@ export function keepPublishedIn(given: KeyValue | undefined): void {
   changed();
 }
 
+/** The browser holds baselines a newer builder wrote: this one leaves them, and the draft beside them, as they are. */
+export function publishedIsNewer(): boolean {
+  try {
+    return store !== undefined && fromNewerBuilder(store.getItem(PUBLISHED_KEY));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Writes the baselines this tab holds. Called only with a save of the draft that was written, so
- * that the two in the browser are always one tab's. Baselines a newer builder wrote are left as
- * they are, as its draft is.
+ * that the two in the browser are always one tab's.
  */
 export function savePublished(): void {
   try {
-    if (!store || fromNewerBuilder(store.getItem(PUBLISHED_KEY))) return;
+    if (!store || publishedIsNewer()) return;
     if (paired.size > 0) store.setItem(PUBLISHED_KEY, encodePublished([...paired.values()]));
     else store.removeItem(PUBLISHED_KEY);
   } catch {

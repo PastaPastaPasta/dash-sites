@@ -6,7 +6,7 @@ import { toHtml } from '../src/page/markup.js';
 import { loadPageDraft, savePageDraft } from '../src/page/draft.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, savePublished, ModerationConflict, moderationChanges, moderationOfModel, newPolls, onPublishedChange, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
+import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, publishedIsNewer, savePublished, ModerationConflict, moderationChanges, moderationOfModel, newPolls, onPublishedChange, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -195,7 +195,9 @@ describe('who may comment, at publish', () => {
     expect(decodePublished('{"v":1,"sites":[{"label":"alice","polls":[],"mode":"open","members":[["x","owner"]],"names":[]}]}')).toBeUndefined();
     expect(decodePublished('{"v":2,"sites":[]}')).toBeUndefined();
     expect(decodePublished('not json')).toBeUndefined();
+    expect(publishedIsNewer()).toBe(false);
     store.set(PUBLISHED_KEY, '{"v":2,"sites":"of a newer builder"}');
+    expect(publishedIsNewer()).toBe(true);
     savePublished();
     forgetPublished();
     savePublished();

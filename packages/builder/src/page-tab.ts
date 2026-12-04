@@ -8,7 +8,7 @@ import { loadPageDraft, savePageDraft } from './page/draft.js';
 import { emptyPageModel, imagePaths, isBlankModel, MAX_INVITED, MAX_MODERATORS, tidyPageModel, type PageModel } from './page/model.js';
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
-import { adopt, keepPublishedIn, moderationChanges, savePublished, moderationOfModel, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
+import { adopt, keepPublishedIn, moderationChanges, moderationOfModel, publishedIsNewer, savePublished, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
@@ -124,6 +124,11 @@ const DRAFT_NOTES = {
 };
 
 function save(): void {
+  // A draft written beside baselines this builder cannot read would be taken, after a reload, for one made against them.
+  if (socialReady(options.network) && publishedIsNewer()) {
+    draftNote = DRAFT_NOTES.newer;
+    return;
+  }
   const saved = savePageDraft(options.storage, model, siteAssets());
   // With the draft, and only when it was written, so that a reload never pairs a draft with what another tab knows.
   if (socialReady(options.network) && (saved === 'saved' || saved === 'without-images')) savePublished();
@@ -184,8 +189,8 @@ function render(): void {
   $('page-draft').textContent = blank ? '' : [missing > 0 ? `${missing === 1 ? 'One picture was' : `${missing} pictures were`} not kept with the draft; add ${missing === 1 ? 'it' : 'them'} again in the editor.` : '', draftNote].filter(Boolean).join(' ');
 }
 
-/** The editor is open: it holds its own copy of the page, which a publish must not change under it. */
-export const pageEditing = (): boolean => editing;
+/** The editor is open, or a published site is being read into the page: a publish must not change the page under either. */
+export const pageEditing = (): boolean => editing || reopening;
 
 async function openEditor(button: HTMLButtonElement): Promise<void> {
   if (reopening || editing) return;
@@ -236,6 +241,10 @@ async function reopen(input: string): Promise<void> {
     return;
   }
   if (editing || reopening) return;
+  if (options.publishing()) {
+    status.textContent = 'Your site is being published. Open another when that is done.';
+    return;
+  }
   if (!isBlankModel(model) && !confirm(`Replace the site you are building with the one published at ${name.label}.dash?`)) return;
   const button = $<HTMLFormElement>('reopen-form').querySelector('button') as HTMLButtonElement;
   const edit = $<HTMLButtonElement>('edit-page');

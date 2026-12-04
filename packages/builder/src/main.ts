@@ -789,6 +789,8 @@ async function applyModeration(
 
 /** Who may comment on a site record as Platform holds it: every member, by identity, under a name it owns if any, preferring `preferred`. */
 async function moderationOpen(siteId: string, preferred: string[]): Promise<{ mode: ModerationSpec['mode']; members: Array<{ identityId: string; role: Role; name?: string }> }> {
+  // The editor takes on what the site holds: a role change left half done is no longer this tab's to finish.
+  unlisted.delete(siteId);
   const evo = await loadEvo();
   const reader = await socialReader();
   const names = writer ?? (await evo.EvoReader.connect(networkConfig(NETWORK)));
