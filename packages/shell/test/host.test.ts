@@ -430,6 +430,21 @@ describe('site host', () => {
     expect((await h.get('/app.js')).status).toBe(200);
   });
 
+  it('reads the saved state once, so a state written after a failed first check does not stand in for one it never found', async () => {
+    const h = new Harness();
+    await h.publish('alice-id', 'one');
+    await h.open();
+    const written = h.store.state;
+    h.store.state = undefined;
+    h.start();
+    h.down = true;
+    expect((await h.get('/')).status).toBe(503);
+    h.store.state = written;
+    h.down = false;
+    await h.reset(await h.get('/'));
+    expect(body(await h.get('/'))).toContain('one');
+  });
+
   it('serves nothing it was told not to trust while its stored data is still being removed', async () => {
     const h = new Harness();
     await h.publish('alice-id', 'one');

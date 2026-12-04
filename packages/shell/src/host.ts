@@ -132,6 +132,7 @@ export class SiteHost {
   /** Raised by {@link distrust}: a check that started before it does not count. */
   private generation = 0;
   private refreshing?: Promise<Resolution>;
+  private stored?: Promise<unknown>;
   private resetNonce?: string;
   private readonly manifests = new Map<string, Promise<Manifest>>();
   private readonly fetching = new Map<string, Promise<Uint8Array>>();
@@ -176,7 +177,8 @@ export class SiteHost {
     const generation = this.generation;
     const before = this.answer?.resolution;
     // Read once per worker: site code can rewrite the stored copy, and a reset this worker marked pending must stay so.
-    if (!before && !this.saved) this.saved = parseSaved(await this.options.store.loadState().catch(() => undefined));
+    this.stored ??= this.options.store.loadState().catch(() => undefined);
+    if (!before && !this.saved) this.saved = parseSaved(await this.stored);
     const firstVisit = !before && !this.saved;
     const resolution = await resolveName(await this.options.reader(), this.options.label, { preload: firstVisit });
     // Read before the host was told not to trust what it read: read again.
