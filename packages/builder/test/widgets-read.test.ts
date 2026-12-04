@@ -39,6 +39,12 @@ describe('reading who may comment and what was decided', () => {
     expect([read.height, read.top, asked]).toEqual([105, 107, 8]);
   });
 
+  it('draws the first pass, which is no older than anything shown, when a node stays a block behind', async () => {
+    heights.push(101, 101, 100, 100, 101, 101, 100, 100);
+    const read = await readModeration('testnet', site, [comment]);
+    expect([read.height, read.top, asked]).toEqual([100, 101, 8]);
+  });
+
   it('reports the newest block of a part, so that a later read cannot be older than what was shown', async () => {
     heights.push(100, 100, 105, 100, 105, 105, 105, 105);
     expect((await readModeration('testnet', site, [comment])).top).toBe(105);

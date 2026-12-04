@@ -480,7 +480,7 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
   },
   poll: {
     label: 'Poll',
-    hint: 'A question visitors answer, one vote per Dash name',
+    hint: 'A question visitors answer, one vote per Dash identity',
     category: 'dash',
     css: WIDGET_CSS,
     view: (props, context) => {

@@ -30,7 +30,7 @@ import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
 import { adoptModeration, listedNames, mountPageTab, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
-import { ModerationConflict, moderationChanges, onPublishedChange, planModeration, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
+import { lookAtPublished, ModerationConflict, moderationChanges, onPublishedChange, planModeration, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
 import { describeSource, importSite, ImportError } from './import-url.js';
 
 declare const __GATEWAY_DOMAIN__: string;
@@ -203,9 +203,9 @@ async function choose(domain: DomainRecord): Promise<void> {
   if (!writer) return;
   const resolved = await resolveName(writer, domain.normalizedLabel);
   if (chosen?.id !== domain.id) return;
+  if (socialReady(NETWORK)) lookAtPublished(domain.label);
   if (socialReady(NETWORK) && !publishedFor(domain.label)) {
     // What this name's site holds, for the estimate: unknown until read, and then an upper bound.
-    setPublished(undefined);
     void readPublished(domain, 'site' in resolved ? resolved.site : undefined).then(
       (known) => {
         if (chosen?.id === domain.id && !publishedFor(domain.label)) setPublished(known);
@@ -800,24 +800,31 @@ async function moderationOpen(siteId: string, preferred: string[]): Promise<{ mo
  */
 async function readPublished(domain: DomainRecord, site: { id: string } | undefined): Promise<Published> {
   const label = normalizeLabel(domain.label);
-  if (!site) return { label, polls: new Set(), mode: 'open', members: new Map(), names: new Map() };
+  if (!site) return { label, polls: new Set(), mode: 'open', members: new Map(), names: new Map(), unpaired: true };
   const slugs = pagePolls().map((poll) => poll.slug);
   const [open, live] = await Promise.all([slugs.length > 0 ? pollsOpen(site.id, slugs) : [], liveModeration(site.id)]);
-  return { label, siteId: site.id, polls: new Set(open), mode: live.mode, members: rolesOf(live.records), names: new Map() };
+  return { label, siteId: site.id, polls: new Set(open), mode: live.mode, members: rolesOf(live.records), names: new Map(), unpaired: true };
 }
 
 /**
  * After a publish, what Platform holds becomes the editor's and its baseline together. When it held
  * changes made elsewhere that this publish kept, they are read back with names, as opening the site
- * does, so that the next publish does not undo them.
+ * does, so that the next publish does not undo them. A read that does not show what the publish
+ * just proved is from a node behind, and is not used. Says what the owner should know.
  */
-async function adoptPublished(after: Published, foreign: boolean): Promise<void> {
-  if (!foreign || !after.siteId) return setPublished(after);
+async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec): Promise<string> {
+  if (!foreign || !after.siteId) {
+    setPublished(after);
+    return '';
+  }
   const spelled = new Map(listedNames().map((name) => [normalizeLabel(name), name]));
   const known = new Map([...after.names].map(([name, identityId]) => [identityId, spelled.get(name) ?? name]));
-  const fallback = { mode: after.mode, members: [...after.members].map(([identityId, role]) => ({ identityId, role, ...(known.has(identityId) ? { name: known.get(identityId) } : {}) })) };
-  const moderation = await moderationOpen(after.siteId, listedNames()).catch(() => fallback);
-  adoptModeration(after.label, after.siteId, after.polls, moderation);
+  const proved = { mode: after.mode, members: [...after.members].map(([identityId, role]) => ({ identityId, role, ...(known.has(identityId) ? { name: known.get(identityId) } : {}) })) };
+  const same = (read: typeof proved): boolean => read.mode === after.mode && read.members.length === after.members.size && read.members.every((member) => after.members.get(member.identityId) === member.role);
+  const read = await moderationOpen(after.siteId, listedNames()).catch(() => proved);
+  const edited = JSON.stringify(pageModeration()) !== JSON.stringify(asked);
+  adoptModeration(after.label, after.siteId, after.polls, same(read) ? read : proved);
+  return ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
 }
 
 async function publish(): Promise<void> {
@@ -877,8 +884,8 @@ async function publish(): Promise<void> {
         },
       },
     );
-    if (moderation.after) await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true);
-    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}`;
+    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec) : '';
+    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted}`;
     const link = $<HTMLAnchorElement>('result-link');
     link.href = url;
     link.textContent = `${published}.${GATEWAY}`;

@@ -4,6 +4,7 @@
 import { SOCIAL_DEPLOYMENTS, type Network } from '@dash-sites/core';
 import { dashSiteOfHost, explainWriteError, isCommentText, threadKey, walletLabel, WIDGET_PATHS, WIDGET_VERSION } from '@dash-sites/core/widgets';
 import type { WriteAction } from './flow.js';
+import { Reads } from './reads.js';
 import { keyStorageName, viewerOf, type Viewer } from './session.js';
 import { DIALOG_CSS, WIDGET_CSS } from './style.js';
 import { commentsBody, commentsHead, commentsParts, composerAs, dialogParts, loginParts, pollParts, type CommentItem, type CommentsState, type DialogState, type Kid, type LoginState, type PollState } from './views.js';
@@ -258,6 +259,7 @@ function signOut(): string {
 }
 
 const SESSION_CHANGED = 'The sign-in on this site changed in another tab, so nothing was written. Try again if you still want to.';
+const STOPPED_AFTER_SENDING = 'Nothing more was sent. What was sent before may still be written: if it was, it shows here after a reload. Check before you try again.';
 
 /**
  * What became of a write: written, not written, or not known because Dash Platform never answered
@@ -281,22 +283,24 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
   const interrupt = (): void => dialog.interrupt('session');
   viewerListeners.add(interrupt);
   let review: Write.Review | undefined;
-  /** Something was sent whose answer never came: closing now leaves it unknown, not unwritten. */
+  /** Something was sent whose answer never came: stopping now leaves it unknown, not unwritten. */
   let sent = false;
+  const written = (value: Outcome['written']): Outcome => {
+    const id = review?.writtenId();
+    return { written: value, ...(id ? { id } : {}) };
+  };
+  /** Stops here. Once something was sent it may still land, so the outcome is unknown, not unwritten. */
   const end = async (title: string, text: string): Promise<Outcome> => {
+    const outcome = sent ? written('unknown') : { written: false as const };
     review?.cancel();
-    dialog.show({ kind: 'failed', title, text, retry: false });
+    dialog.show({ kind: 'failed', title: sent ? 'Not known yet' : title, text: sent ? STOPPED_AFTER_SENDING : text, retry: false });
     await dialog.choose([]);
     dialog.hide();
-    return { written: false };
+    return outcome;
   };
   const current = (): boolean => {
     const stored = readViewer();
     return review !== undefined && stored?.identityId === review.identityId && stored.keyId === review.keyId;
-  };
-  const written = (value: Outcome['written']): Outcome => {
-    const id = review?.writtenId();
-    return { written: value, ...(id ? { id } : {}) };
   };
   try {
     const newReview = async (): Promise<Write.Review | string> => {
@@ -322,7 +326,6 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
         dialog.hide();
         return sent ? written('unknown') : { written: false };
       }
-      sent = true;
       dialog.show({ kind: 'working', title, text: 'Writing to Dash Platform… This takes a few seconds.' });
       try {
         await review.run();
@@ -330,6 +333,7 @@ async function perform(siteLabel: string, action: WriteAction, context: { siteId
         return written(true);
       } catch (error) {
         if ((error as Error)?.name === 'Stopped') return await end('Not written', plain(error));
+        sent = true;
         dialog.show({ kind: 'failed', title: 'Not written', text: explainWriteError(error, true), retry: true });
       }
       // An answer that never came: ask Platform what it holds before anything is sent again. Closed
@@ -423,10 +427,8 @@ class CommentsWidget {
   private data?: ThreadData;
   /** How many comments the thread holds on Platform, waiting, hidden and newer ones included. */
   private stored = 0;
-  /** Counts reads of the first page: a page read before the latest one is dropped. */
-  private generation = 0;
-  /** The newest block any read shown here was proved at: no later read may be older. */
-  private floor = 0;
+  /** The reads of the first page and of further ones: only the one begun last is drawn, none older than what was shown. */
+  private readonly reads = new Reads();
   private read?: typeof Read;
   private head!: HTMLElement;
   private form!: HTMLFormElement;
@@ -516,23 +518,22 @@ class CommentsWidget {
 
   /** Reads the first page again, with the site's settings, members and decisions. `quiet` keeps what is shown meanwhile. */
   async load(quiet = false): Promise<void> {
-    const generation = ++this.generation;
+    const latest = this.reads.begin();
     if (!quiet) this.update({ status: 'loading', notice: undefined });
     try {
       this.read ??= await loadRead();
       this.site ??= await this.read.siteOf(NETWORK, this.place.label as string);
-      const floor = Math.max(this.floor, this.site.height);
+      const floor = this.reads.raise(this.site.height);
       const page = await this.read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit }, floor);
       const view = await this.moderated(page.comments, Math.max(floor, page.top));
-      if (generation !== this.generation) return;
-      this.floor = Math.max(floor, page.top, view.top);
-      note(this.element, this.floor);
+      if (!latest()) return;
+      note(this.element, this.reads.raise(page.top, view.top));
       this.data = { comments: page.comments, view };
       this.next = page.next;
       this.stored = page.count ?? 0;
       this.update({ status: 'ready', more: page.next !== undefined, newer: page.newer, ...this.derived() });
     } catch (error) {
-      note(this.element, this.floor, error);
+      note(this.element, this.reads.floor, error);
       if (!quiet) this.update(failure(error, 'Comments'));
       else throw error;
     }
@@ -540,22 +541,22 @@ class CommentsWidget {
 
   private async more(): Promise<void> {
     if (!this.site || !this.next || !this.data || !this.read || this.state.loadingMore) return;
-    const generation = this.generation;
+    // A refresh begun earlier is dropped: drawn after this, it would show the first page alone again.
+    const latest = this.reads.begin();
     this.update({ loadingMore: true });
     try {
-      const floor = this.floor;
+      const floor = this.reads.floor;
       const page = await this.read.readThread(NETWORK, this.site, this.thread, { order: this.order, limit: this.limit, startAfter: this.next }, floor);
       const known = new Set(this.data.comments.map((comment) => comment.id));
       const comments = [...this.data.comments, ...page.comments.filter((comment) => !known.has(comment.id))];
       const view = await this.moderated(comments, Math.max(floor, page.top));
-      if (generation !== this.generation) return this.update({ loadingMore: false });
-      this.floor = Math.max(floor, page.top, view.top);
-      note(this.element, this.floor);
+      if (!latest()) return this.update({ loadingMore: false });
+      note(this.element, this.reads.raise(page.top, view.top));
       this.data = { comments, view };
       this.next = page.next;
       this.update({ loadingMore: false, more: page.next !== undefined, newer: this.state.newer + page.newer, ...this.derived() });
     } catch (error) {
-      note(this.element, this.floor, error);
+      note(this.element, this.reads.floor, error);
       this.update({ loadingMore: false, notice: { ok: false, text: 'More comments could not be read just now. Try again.' } });
     }
   }
@@ -648,9 +649,7 @@ class PollWidget {
   private readonly place: Place;
   private readonly slug: string;
   private site?: Read.SiteOnPlatform;
-  /** The newest block any read shown here was proved at. */
-  private floor = 0;
-  private generation = 0;
+  private readonly reads = new Reads();
 
   constructor(private readonly element: HTMLElement) {
     this.place = placeOf(element);
@@ -675,16 +674,15 @@ class PollWidget {
 
   async load(quiet = false): Promise<boolean> {
     if (!quiet) this.draw({ status: 'loading' });
-    const generation = ++this.generation;
+    const latest = this.reads.begin();
     const asked = viewer;
     try {
       const read = await loadRead();
       this.site ??= await read.siteOf(NETWORK, this.place.label as string);
-      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, Math.max(this.floor, this.site.height));
-      this.floor = Math.max(this.floor, this.site.height, found.top);
-      note(this.element, this.floor);
+      const found = await read.readPoll(NETWORK, this.site, this.slug, asked?.identityId, this.reads.raise(this.site.height));
       // A read begun for an earlier viewer, or passed by a later read, would show that viewer's vote.
-      if (generation !== this.generation) return false;
+      if (!latest()) return false;
+      note(this.element, this.reads.raise(found.top));
       if (!found.poll || !found.tally) {
         this.draw({ status: 'missing' });
         return false;
@@ -692,8 +690,8 @@ class PollWidget {
       this.draw({ status: 'ready', question: found.poll.question, options: found.poll.options, counts: found.tally.counts, closesAt: found.poll.closesAt, closed: found.tally.closed, mine: found.mine, voted: found.voted, viewer: asked });
       return true;
     } catch (error) {
-      note(this.element, this.floor, error);
-      if (!quiet && generation === this.generation) this.draw(failure(error, 'The poll'));
+      note(this.element, this.reads.floor, error);
+      if (!quiet && latest()) this.draw(failure(error, 'The poll'));
       return false;
     }
   }

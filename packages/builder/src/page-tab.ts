@@ -8,7 +8,7 @@ import { loadPageDraft, savePageDraft } from './page/draft.js';
 import { emptyPageModel, imagePaths, isBlankModel, MAX_INVITED, MAX_MODERATORS, tidyPageModel, type PageModel } from './page/model.js';
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
-import { adopt, keepPublishedIn, moderationChanges, moderationOfModel, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
+import { adopt, keepPublishedIn, moderationChanges, savePublished, moderationOfModel, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
 import { THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
@@ -123,6 +123,8 @@ const DRAFT_NOTES = {
 
 function save(): void {
   const saved = savePageDraft(options.storage, model, siteAssets());
+  // With the draft, so that a reload never pairs this draft with what another tab knows.
+  if (socialReady(options.network)) savePublished();
   draftNote = DRAFT_NOTES[saved];
 }
 
@@ -279,7 +281,10 @@ export function mountPageTab(given: PageTabOptions): void {
   onSiteAssetsChange(changed);
   onOutsideChange(render);
   onFeesChange(render);
-  onPublishedChange(render);
+  onPublishedChange(() => {
+    save();
+    render();
+  });
   mountTemplates($('templates'), { templates: TEMPLATES, siteName: options.siteName, network: options.network, use: useTemplate });
   render();
   for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));

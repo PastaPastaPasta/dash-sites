@@ -50,6 +50,7 @@ change. It also lists every format version that has been written.
 | Decision | `v` in the `decision` document | 1 | The owner's or a moderator's decision on one comment or on every comment of an author: 1 hide, 2 show, in every version. A moderator's names their member record in `member`; the owner's names none | `SOCIAL_FORMATS.decision` |
 | Poll | `v` in the `poll` document | 1 | A question with 2 to 8 options on a site, under a slug, with an optional `closesAt` | `SOCIAL_FORMATS.poll` |
 | Vote | `v` in the `vote` document | 1 | One identity's choice in a poll, by option index, under its DPNS name; the tally counts each version apart | `SOCIAL_FORMATS.vote` |
+| Builder's baselines | `v` in `dash-sites.page-published`, in the browser | 1 | What the builder knows each of up to eight sites holds on Platform, for the sites whose comment settings the editor took on: `sites`, a list of the name's label, the site record, the open polls' slugs, the mode, every member's role by identity, and the identity behind each name the editor shows, from #61. Written with every save of the draft. A value a builder cannot read counts as nothing known: it reads the site again | `decodePublished` in `packages/builder/src/page/social.ts` |
 | Widgets | `v` attribute on each tag ([VISUAL-BUILDER.md](VISUAL-BUILDER.md) §5.2) | 1 | `<dash-chain>`: the tag holds the labels, and elements marked `data-k` (`block`, `core`, `epoch`, `age`) for `/dash-widgets.js` to fill with a Platform node's status on the network named by `net`. `<dash-comments>`, `<dash-poll>`, `<dash-login>`: the network in `net`, and `order`, `size`, `thread`, `slug`, `name` as in [SOCIAL.md](SOCIAL.md) §9; their content is the loading state, which the script replaces | the script a site was published with; it leaves a tag with another `v` as published |
 
 Taken and not yet written: none.
@@ -66,8 +67,9 @@ a reader asks for the versions it reads. Settings and polls, which only a
 site's owner writes, are refused as a whole when newer (settings also when
 their mode is unknown). Role 1 and 2 of a member and state 1 and 2 of a
 decision are read in every version, since Platform grants a moderator's
-powers whatever `v` says; a role or state a reader does not know is skipped,
-so that it gives no one powers.
+powers whatever `v` says; a role or state a reader does not know gives no one
+powers, and its record is still seen, so that a writer does not take its
+place on the list for free.
 
 Two read-only testnet registrations of version 2 of the design are
 superseded and unused: `7aNt3ZsiBX6Ac9KjoXDt4LrqtAUreYrGXxz2spgYbF3Y`,

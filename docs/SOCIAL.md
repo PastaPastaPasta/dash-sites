@@ -365,9 +365,12 @@ some part is older: a hide proved at block 105 can never be undone by a
 decisions are separate queries, and their answers can come from different
 blocks; a decision that moved between two of them (a hide on one comment,
 then its author unmuted) could be missed by both. When the parts differ, the
-widget reads them once more, none older than the newest of the first pass.
-It reads everything again when the tab comes back into view and when the
-visitor signs in or out. The writers of
+widget reads them once more, none older than the newest of the first pass;
+if a node is still behind, the first pass stands, which is no older than
+anything the widget has shown. Of two reads under way, a refresh and a "Show
+more", only the one begun last is drawn, and the block a later read must
+reach never goes down. It reads everything again when the tab comes back
+into view and when the visitor signs in or out. The writers of
 decisions are the owner and those who are or were moderators, so a comment
 has a few decisions at most, and `countedDecisions` keeps those that count.
 
@@ -814,8 +817,8 @@ gone.
 | File | Kept | Size (brotli) | When it loads |
 | --- | --- | --- | --- |
 | `/dash-widgets.js` | in the site | 6.3 KB (2.0 KB) | every page with a Dash block |
-| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 49.2 KB (15.5 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
-| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.6 KB (17.9 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
+| `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 49.5 KB (15.6 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
+| `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.6 KB (18.0 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
 | `/dash-social-write.js`: App Connect sign-in, the QR code, the checks before paying, signing | in the site | 69.9 KB (24.2 KB); was 67.5 KB; new with the end of the write site | when the visitor signs in or writes |
 | `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size and hashes (`ext`), stored nowhere | 15.0 MB (10.8 MB) | with the reader |
 

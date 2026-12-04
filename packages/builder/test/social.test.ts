@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
 import { buildSite } from '@dash-sites/core';
 import { pollSlug, WIDGET_PATHS, WIDGET_SDK } from '@dash-sites/core/widgets';
 import { toHtml } from '../src/page/markup.js';
+import { loadPageDraft, savePageDraft } from '../src/page/draft.js';
 import { newBlock, newPage, newPost, readPageModel, serializePageModel, tidyPageModel, type Block, type PageModel } from '../src/page/model.js';
 import { renderPreview, renderSite } from '../src/page/render.js';
-import { adopt, decodePublished, keepPublishedIn, ModerationConflict, moderationChanges, moderationOfModel, newPolls, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
+import { adopt, decodePublished, encodePublished, forgetPublished, keepPublishedIn, ModerationConflict, moderationChanges, moderationOfModel, newPolls, planModeration, pollOfBlock, pollsCredits, PUBLISHED_KEY, publishedFor, setPublished, sitePolls, type LiveModeration, type MemberRecord, type Published } from '../src/page/social.js';
 import { TEMPLATES } from '../src/page/templates.js';
 import { closing, commentsParts, dialogParts, loginParts, pollParts, threadOrder, when, type CommentItem, type CommentsState } from '../src/widgets/views.js';
 
@@ -70,6 +72,7 @@ describe('polls in the builder', () => {
     const closes = newBlock('poll', { question: 'Q', options: [{ label: 'A' }, { label: 'B' }], closes: '2026-12-31' });
     expect(pollOfBlock(closes.props as never)?.closesAt).toBe(Date.UTC(2027, 0, 1));
     expect(pollOfBlock(newBlock('poll', { question: 'Q', options: [{ label: 'A' }] }).props as never)).toBeUndefined();
+    expect(pollOfBlock({ ...(closes.props as object), closes: '2026-02-30' } as never)).toBeUndefined();
     expect(pollOfBlock(newBlock('poll', { question: 'Q', options: [{ label: 'A' }, { label: 'A' }] }).props as never)).toBeUndefined();
     expect(pollOfBlock(newBlock('poll', { question: ' ', options: [{ label: 'A' }, { label: 'B' }] }).props as never)).toBeUndefined();
   });
@@ -177,17 +180,95 @@ describe('who may comment, at publish', () => {
     const kv = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) };
     keepPublishedIn(kv);
     setPublished(opened);
-    setPublished(undefined);
+    forgetPublished();
     expect(store.has(PUBLISHED_KEY)).toBe(false);
     setPublished(opened);
     keepPublishedIn(kv);
     const restored = publishedFor('alice');
     expect(restored).toEqual(opened);
     expect(() => planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'NEW-OWNER']]), restored as Published, live(opened))).toThrow(/belongs to another identity/);
-    expect(decodePublished('{"v":1,"label":"alice","polls":[],"mode":"open","members":[["x","owner"]],"names":[]}')).toBeUndefined();
+    expect(decodePublished('{"v":1,"sites":[{"label":"alice","polls":[],"mode":"open","members":[["x","owner"]],"names":[]}]}')).toBeUndefined();
+    expect(decodePublished('{"v":2,"sites":[]}')).toBeUndefined();
     expect(decodePublished('not json')).toBeUndefined();
+    forgetPublished();
     keepPublishedIn(undefined);
-    setPublished(undefined);
+  });
+
+  it('reads the version 1 baselines a builder saved, and writes them the same', () => {
+    const text = readFileSync(new URL('../../core/test/fixtures/formats/page-published-v1.json', import.meta.url), 'utf8');
+    const read = decodePublished(text) as Published[];
+    expect(read).toEqual([
+      {
+        label: 'a11ce',
+        siteId: 'BhkxJ8AxTtyFojPuV5nZ1qsEQHy3K7vzEJPj9Mf1Xb9v',
+        polls: new Set(['p-0123456789ab']),
+        mode: 'approve',
+        members: new Map([
+          ['5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA', 'moderator'],
+          ['7Qn3kYtR2vXc9LmP4sWb8ZfHj6DgA1eN5uToVyKxCqMr', 'commenter'],
+        ]),
+        names: new Map([['b0b', '5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA']]),
+      },
+      { label: 'car01', polls: new Set(), mode: 'open', members: new Map(), names: new Map() },
+    ]);
+    expect(JSON.parse(encodePublished(read))).toEqual(JSON.parse(text));
+  });
+
+  it('keeps what it knows of a site while the builder looks at another, and does not keep what it only read for an estimate', () => {
+    const opened = base({ label: 'a11ce', mode: 'open', members: new Map([['B', 'moderator']]), names: new Map([['b0b', 'B']]) });
+    forgetPublished();
+    setPublished(opened);
+    setPublished({ label: 'car01', polls: new Set(), mode: 'invited', members: new Map(), names: new Map(), unpaired: true });
+    expect(publishedFor('carol')?.mode).toBe('invited');
+    expect(publishedFor('alice')).toEqual(opened);
+    setPublished({ label: 'dave', polls: new Set(), mode: 'open', members: new Map(), names: new Map(), unpaired: true });
+    expect(publishedFor('carol')).toBeUndefined();
+    expect(publishedFor('alice')).toEqual(opened);
+    forgetPublished();
+  });
+
+  it('does not reopen a site after a reload that follows another tab\'s publish: the draft comes back with the baselines of the tab that saved it', async () => {
+    const ID = { site: 'BhkxJ8AxTtyFojPuV5nZ1qsEQHy3K7vzEJPj9Mf1Xb9v', bob: '5dVf1Xm7zqUjSVJq2sZ4rB7e6rG8i2mK3yQnWcT9pLdA' };
+    const store = new Map<string, string>();
+    const kv = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => void store.set(key, value), removeItem: (key: string) => void store.delete(key) };
+    const tab = async () => {
+      vi.resetModules();
+      const social = await import('../src/page/social.js');
+      social.keepPublishedIn(kv);
+      const save = (model: PageModel): void => {
+        savePageDraft(kv, model, []);
+        social.savePublished();
+      };
+      return { social, save };
+    };
+    const held = { mode: 'open' as const, members: [{ identityId: ID.bob, role: 'moderator' as const, name: 'Bob' }] };
+    const page = (heading: string): PageModel => tidyPageModel({ theme: 'auto', pages: [newPage('/', '', [newBlock('heading', { text: heading })])] });
+    const a = await tab();
+    const opened = a.social.adopt(page('One'), 'alice', ID.site, new Set(), held);
+    a.social.setPublished(opened.published);
+    a.save(opened.model);
+    const b = await tab();
+    const taken = b.social.adopt(opened.model, 'alice', ID.site, new Set(), { mode: 'invited', members: [] });
+    b.social.setPublished(taken.published);
+    b.save(taken.model);
+    a.save({ ...opened.model, pages: page('Two').pages });
+    const reloaded = await tab();
+    const draft = loadPageDraft(kv).model;
+    const asked = reloaded.social.moderationOfModel(draft);
+    expect(asked).toMatchObject({ mode: 'open', members: [{ name: 'Bob', role: 'moderator' }] });
+    const known = reloaded.social.publishedFor('alice') as Published;
+    expect(known).toMatchObject({ mode: 'open', members: new Map([[ID.bob, 'moderator']]) });
+    const plan = reloaded.social.planModeration('alice', ID.site, asked, [{ name: 'Bob', role: 'moderator', identityId: ID.bob }], known, { mode: 'invited', records: new Map() });
+    expect(writes(plan)).toEqual([]);
+    expect(plan.foreign).toBe(true);
+    vi.resetModules();
+  });
+
+  it('writes the new record of a role change whose delete landed and whose create did not', () => {
+    const opened = base({ members: new Map([['B', 'commenter']]), names: new Map([['b0b', 'B']]) });
+    const plan = planModeration('alice', 'site', spec([['Bob', 'moderator']]), resolved([['Bob', 'moderator', 'B']]), opened, { mode: 'approve', records: records([]) });
+    expect(writes(plan)).toEqual(['put B:moderator']);
+    expect(plan.put[0]).not.toHaveProperty('current');
   });
 
   it('estimates every name as new and the settings as first written while what the site holds is not known', () => {

@@ -15,7 +15,7 @@ const CONFIG: SocialConfig = { network: 'testnet', contractId: base58.encode(new
 beforeAll(() => ensureInitialized());
 
 /** A node that takes or refuses each broadcast as told, and never answers whether a write landed. */
-function node(answers: Array<'ok' | 'nonce' | 'unsure'>) {
+function node(answers: Array<'ok' | 'nonce' | 'past' | 'unsure'>) {
   const key = new IdentityPublicKey({ keyId: 7, purpose: 'AUTHENTICATION', securityLevel: 'HIGH', keyType: 'ECDSA_HASH160', data: ripemd160(sha256(secp.getPublicKey(SECRET, true))) });
   const sent: string[] = [];
   const retries: Array<number | undefined> = [];
@@ -32,6 +32,7 @@ function node(answers: Array<'ok' | 'nonce' | 'unsure'>) {
         retries.push(settings?.retries);
         const answer = answers.shift() ?? 'ok';
         if (answer === 'nonce') throw new Error('Invalid identity nonce: nonce already present at tip');
+        if (answer === 'past') throw new Error('Invalid identity nonce: nonce already present in past');
         if (answer === 'unsure') throw new Error('broadcast unconfirmed after 3 attempts; last node said: nonce already present at tip');
         sent.push(toHex(transition.toBytes()));
       },
@@ -60,7 +61,7 @@ describe('a comment signed once', () => {
   });
 
   it('signs again at the next nonce only when its first sending is refused for a nonce already used', async () => {
-    const { sdk, sent } = node(['nonce', 'ok', 'nonce']);
+    const { sdk, sent } = node(['nonce', 'past', 'ok', 'nonce']);
     const writer = await SocialWriter.on(sdk, CONFIG, { identityId: IDENTITY, privateKey: SECRET });
     const signed = await writer.signComment({ siteId: SITE, thread: '/', label: 'Alice', text: 'Hello' });
     const first = signed.id;
@@ -105,7 +106,7 @@ describe('a comment signed once', () => {
 });
 
 describe('a write of the social contract', () => {
-  it('asks Platform for the nonce every time, and writes settings over at the revision read', async () => {
+  it('tells the SDK to take the nonce from Platform on every write, and writes settings over at the revision read', async () => {
     const { sdk, writes } = node([]);
     const writer = await SocialWriter.on(sdk, CONFIG, { identityId: IDENTITY, privateKey: SECRET });
     await writer.setMode(SITE, 'invited', { id: SITE, siteId: SITE, ownerId: IDENTITY, mode: 'approve', revision: 4, updatedAt: 0 });

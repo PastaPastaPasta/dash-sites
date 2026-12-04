@@ -159,20 +159,22 @@ export interface Moderated extends Heights {
 /** Read again until no part of it is older than block `floor`: what was hidden at a block already shown stays hidden. */
 export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[], floor = site.height): Promise<Moderated> {
   const { social } = await connect(network);
-  const read = (least: number): Promise<Moderated> =>
-    again(async () => {
-      const [moderation, decisions] = await Promise.all([
-        social.moderation({ id: site.siteId, ownerId: site.ownerId }),
-        social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
-      ]);
-      const heights = heightsOf([moderation, ...(comments.length > 0 ? [decisions] : [])]);
-      if (heights.height < least) throw new Behind('who may comment', heights.height, least);
-      return { moderation: moderation.value, decisions: decisions.value, ...heights };
-    });
-  const first = await read(floor);
+  const read = async (least: number): Promise<Moderated> => {
+    const [moderation, decisions] = await Promise.all([
+      social.moderation({ id: site.siteId, ownerId: site.ownerId }),
+      social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
+    ]);
+    const heights = heightsOf([moderation, ...(comments.length > 0 ? [decisions] : [])]);
+    if (heights.height < least) throw new Behind('who may comment', heights.height, least);
+    return { moderation: moderation.value, decisions: decisions.value, ...heights };
+  };
+  const first = await again(() => read(floor));
+  if (first.top === first.height) return first;
   // Parts proved at different blocks can miss a decision that moved between them, such as a hide on one
   // comment followed by its author's unmuting: read once more, none of it older than the newest part.
-  return first.top > first.height ? read(first.top) : first;
+  // A node still a block behind must not keep the thread from being drawn, so the first pass, which
+  // is no older than anything shown, stands when the second cannot be had.
+  return read(first.top).catch(() => first);
 }
 
 /** The comments of the pages read so far that `viewerId` sees, each with its status. */

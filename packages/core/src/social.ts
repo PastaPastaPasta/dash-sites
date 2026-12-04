@@ -869,7 +869,7 @@ export interface SignedWrite {
 }
 
 /** A node answered with a nonce an earlier write of this identity already used. */
-const NONCE_TAKEN = /nonce already present(?! in past)/;
+const NONCE_TAKEN = /nonce already present/;
 /** An answer that does not say what became of the write: the SDK's wrapping of an attempt it could not confirm. */
 const UNSURE = /unconfirm|not confirmed|time ?out|timed out|deadline|may have/i;
 

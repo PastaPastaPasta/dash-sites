@@ -6,6 +6,7 @@ import {
   canModerate,
   commentProperties,
   commentsFor,
+  countedDecisions,
   decisionProperties,
   decodeComment,
   decodeDecision,
@@ -155,7 +156,7 @@ describe('reading social documents', () => {
     expect(decodeDecision(stored({ site: base58.decode(SITE), author: base58.decode(id(4)), state: 1, v: 7 }))).toMatchObject({ authorId: id(4), state: 'hide' });
   });
 
-  it('reads the version 1 documents written to the read-only testnet contract, a moderator\'s decision naming its member record', () => {
+  it('reads the version 1 documents written to the read-only testnet contract, and counts a moderator\'s decision only under the member record it names', () => {
     const fixture = JSON.parse(readFileSync(new URL('./fixtures/formats/social-docs-v1.json', import.meta.url), 'utf8')) as {
       identifierProperties: string[];
       documents: Array<StoredDocument & { type: 'comment' | 'settings' | 'member' | 'decision' | 'poll' | 'vote' }>;
@@ -179,6 +180,14 @@ describe('reading social documents', () => {
       if (type === 'poll') expect(value).toMatchObject({ slug: source.properties.slug, options: source.properties.options });
       if (type === 'vote') expect(value).toMatchObject({ pollId: source.properties.poll, choice: source.properties.choice });
     }
+    // The decision was made under an earlier appointment of its writer than the member record here.
+    const member = decoded.find((entry) => entry.type === 'member')!.value as unknown as Member;
+    const decision = decoded.find((entry) => entry.type === 'decision')!.value as unknown as Decision;
+    expect(decision.writerId).toBe(member.identityId);
+    expect(decision.memberId).not.toBe(member.id);
+    const site = { id: member.siteId, ownerId: member.ownerId };
+    expect(countedDecisions(moderationOf(site, undefined, [member]), [decision])).toEqual([]);
+    expect(countedDecisions(moderationOf(site, undefined, [{ ...member, id: decision.memberId as string }]), [decision])).toEqual([decision]);
   });
 });
 

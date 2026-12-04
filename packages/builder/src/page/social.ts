@@ -17,12 +17,14 @@ export interface PollSpec {
   closesAt?: number;
 }
 
-/** The poll a Poll block asks for, or nothing while it has no question or fewer than two different options. */
+/** The poll a Poll block asks for, or nothing while it has no question, fewer than two different options, or a last day that is not a date. */
 export function pollOfBlock(props: BlockProps<'poll'>): PollSpec | undefined {
   const question = typeof props.question === 'string' ? props.question.trim() : '';
   const options = props.options.map((option) => (typeof option.label === 'string' ? option.label.trim() : '')).filter(Boolean);
   if (!question || options.length < 2 || new Set(options).size !== options.length) return undefined;
   const closesAt = props.closes ? closingTime(props.closes) : undefined;
+  // A poll is permanent: one whose last day cannot be read must not open as one that never closes.
+  if (props.closes && closesAt === undefined) return undefined;
   return { slug: pollSlug(question, options, closesAt), question, options, ...(closesAt === undefined ? {} : { closesAt }) };
 }
 
@@ -83,48 +85,76 @@ export interface Published {
    * and takes off only these; the others (no name, or past the editor's limits) are left as they are.
    */
   names: ReadonlyMap<string, string>;
+  /** Read for the estimate alone: the editor's settings did not come from it, and it is not kept. */
+  unpaired?: true;
 }
 
-let published: Published | undefined;
+/** What this builder knows each site holds whose settings the editor took on, by label, the one set last at the end. */
+let paired = new Map<string, Published>();
+/** What one more site holds, read for the estimate alone. */
+let read: Published | undefined;
+/** The name the builder is looking at: `currentPublished` is what its site holds. */
+let shown: string | undefined;
 let store: KeyValue | undefined;
 const listeners = new Set<() => void>();
+const KEPT = 8;
 
-/** Where the builder keeps what it knows a site holds, beside the draft: a reload keeps whose each listed name was. */
+/**
+ * Where the builder keeps what it knows its sites hold, beside the draft and written with it: a
+ * reload keeps whose each listed name was, and finds the draft with the baselines of the tab that
+ * saved it, not those of another tab.
+ */
 export const PUBLISHED_KEY = 'dash-sites.page-published';
 
 /** What this builder knows the site at `label` holds on Platform, or nothing while it does not know. */
-export const publishedFor = (label: string | undefined): Published | undefined => (label !== undefined && published?.label === normalizeLabel(label) ? published : undefined);
+export function publishedFor(label: string | undefined): Published | undefined {
+  if (label === undefined) return undefined;
+  const key = normalizeLabel(label);
+  return paired.get(key) ?? (read?.label === key ? read : undefined);
+}
 
-/** What the builder last read or wrote, for whichever name. */
-export const currentPublished = (): Published | undefined => published;
+/** What the site at the name the builder looks at holds, as far as it knows. */
+export const currentPublished = (): Published | undefined => publishedFor(shown);
 
 const ROLES: ReadonlySet<unknown> = new Set(['moderator', 'commenter']);
 const MODES: ReadonlySet<unknown> = new Set(['open', 'approve', 'invited']);
 const isId = (value: unknown): value is string => typeof value === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
 
-export function encodePublished(value: Published): string {
-  return JSON.stringify({ v: 1, label: value.label, ...(value.siteId ? { siteId: value.siteId } : {}), polls: [...value.polls], mode: value.mode, members: [...value.members], names: [...value.names] });
+export function encodePublished(values: readonly Published[]): string {
+  return JSON.stringify({
+    v: 1,
+    sites: values.map((value) => ({ label: value.label, ...(value.siteId ? { siteId: value.siteId } : {}), polls: [...value.polls], mode: value.mode, members: [...value.members], names: [...value.names] })),
+  });
 }
 
-/** A baseline as `encodePublished` wrote it, or nothing when it does not read as one. */
-export function decodePublished(text: string | null): Published | undefined {
+/** The baselines `encodePublished` wrote, or nothing when the text does not read as that. */
+export function decodePublished(text: string | null): Published[] | undefined {
   let value: unknown;
   try {
     value = JSON.parse(text ?? 'null');
   } catch {
     return undefined;
   }
-  if (typeof value !== 'object' || value === null) return undefined;
-  const saved = value as Record<string, unknown>;
+  if (typeof value !== 'object' || value === null || (value as { v?: unknown }).v !== 1 || !Array.isArray((value as { sites?: unknown }).sites)) return undefined;
   const pairs = (list: unknown, ok: (pair: unknown[]) => boolean): Array<[string, string]> | undefined => (Array.isArray(list) && list.every((pair) => Array.isArray(pair) && pair.length === 2 && ok(pair)) ? (list as Array<[string, string]>) : undefined);
-  const members = pairs(saved.members, ([identity, role]) => isId(identity) && ROLES.has(role));
-  const names = pairs(saved.names, ([name, identity]) => typeof name === 'string' && isId(identity));
-  const polls = Array.isArray(saved.polls) && saved.polls.every((slug) => typeof slug === 'string') ? (saved.polls as string[]) : undefined;
-  if (saved.v !== 1 || typeof saved.label !== 'string' || !MODES.has(saved.mode) || !members || !names || !polls || (saved.siteId !== undefined && !isId(saved.siteId))) return undefined;
-  return { label: saved.label, ...(saved.siteId ? { siteId: saved.siteId as string } : {}), polls: new Set(polls), mode: saved.mode as Published['mode'], members: new Map(members as Array<[string, Role]>), names: new Map(names) };
+  const out: Published[] = [];
+  for (const entry of (value as { sites: unknown[] }).sites) {
+    if (typeof entry !== 'object' || entry === null) return undefined;
+    const saved = entry as Record<string, unknown>;
+    const members = pairs(saved.members, ([identity, role]) => isId(identity) && ROLES.has(role));
+    const names = pairs(saved.names, ([name, identity]) => typeof name === 'string' && isId(identity));
+    const polls = Array.isArray(saved.polls) && saved.polls.every((slug) => typeof slug === 'string') ? (saved.polls as string[]) : undefined;
+    if (typeof saved.label !== 'string' || !MODES.has(saved.mode) || !members || !names || !polls || (saved.siteId !== undefined && !isId(saved.siteId))) return undefined;
+    out.push({ label: saved.label, ...(saved.siteId ? { siteId: saved.siteId as string } : {}), polls: new Set(polls), mode: saved.mode as Published['mode'], members: new Map(members as Array<[string, Role]>), names: new Map(names) });
+  }
+  return out;
 }
 
-/** Keeps the baseline in `given` from now on, and takes the one kept there before. */
+const changed = (): void => {
+  for (const listener of listeners) listener();
+};
+
+/** Keeps the baselines in `given` from now on, and takes those kept there before. */
 export function keepPublishedIn(given: KeyValue | undefined): void {
   store = given;
   let saved: string | null = null;
@@ -134,18 +164,49 @@ export function keepPublishedIn(given: KeyValue | undefined): void {
     saved = null;
   }
   const restored = decodePublished(saved);
-  if (restored) setPublished(restored);
+  if (!restored) return;
+  paired = new Map(restored.map((value) => [value.label, value]));
+  shown = restored.at(-1)?.label ?? shown;
+  changed();
 }
 
-export function setPublished(next: Published | undefined): void {
-  published = next;
+/** Writes the baselines this tab holds: called with every save of the draft, so that the two stay one tab's. */
+export function savePublished(): void {
   try {
-    if (next) store?.setItem(PUBLISHED_KEY, encodePublished(next));
+    if (paired.size > 0) store?.setItem(PUBLISHED_KEY, encodePublished([...paired.values()]));
     else store?.removeItem(PUBLISHED_KEY);
   } catch {
-    // this browser keeps nothing more; the baseline lasts until the page is closed
+    // this browser keeps nothing more; the baselines last until the page is closed
   }
-  for (const listener of listeners) listener();
+}
+
+export function setPublished(next: Published): void {
+  if (next.unpaired) {
+    read = next;
+  } else {
+    paired.delete(next.label);
+    paired.set(next.label, next);
+    for (const label of [...paired.keys()].slice(0, Math.max(0, paired.size - KEPT))) paired.delete(label);
+    if (read?.label === next.label) read = undefined;
+    savePublished();
+  }
+  shown = next.label;
+  changed();
+}
+
+/** The builder looks at the site of `label` now. */
+export function lookAtPublished(label: string | undefined): void {
+  shown = label === undefined ? undefined : normalizeLabel(label);
+  changed();
+}
+
+/** Forgets every baseline, here and in the browser. */
+export function forgetPublished(): void {
+  paired = new Map();
+  read = undefined;
+  shown = undefined;
+  savePublished();
+  changed();
 }
 
 export function onPublishedChange(listener: () => void): () => void {
@@ -295,7 +356,8 @@ export function planModeration<R extends MemberRecord>(siteLabel: string, siteId
     const now = live.records.get(member.identityId);
     if (before === member.role || now?.role === member.role) continue;
     if (now && now.role === undefined) throw new ModerationConflict(`${member.name}.dash is listed on ${site} in a way a newer builder wrote. Reload the builder to get the latest version, then publish.`);
-    if (now?.role !== before) throw changedElsewhere(`Whether ${member.name}.dash may comment`);
+    // A new role is a delete and a new record: with the record gone and no new one, an earlier publish stopped between the two.
+    if (now?.role !== before && !(now === undefined && before !== undefined)) throw changedElsewhere(`Whether ${member.name}.dash may comment`);
     put.push({ ...member, ...(now ? { current: now } : {}) });
   }
   const remove: ModerationPlan<R>['remove'] = [];
