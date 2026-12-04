@@ -4,16 +4,18 @@
 import { readerConfig, resolveName, type Network } from '@dash-sites/core';
 import type { EvoSDK } from '@dashevo/evo-sdk';
 import { connectSdk, EvoReader, type Credentials } from '@dash-sites/core/evo';
-import { commentsFor, socialConfig, SocialReader, SocialWriter, type Comment, type Decision, type Judged, type Poll, type SiteModeration, type Tally } from '@dash-sites/core/social';
+import { commentsFor, socialConfig, SocialReader, SocialWriter, type Comment, type Decision, type Judged, type Poll, type SiteModeration, type Tally, type WriterOptions } from '@dash-sites/core/social';
 
-export { canComment, canModerate, commentsFor, isListed, judge } from '@dash-sites/core/social';
-export type { Comment, CommentStatus, Decision, Judged, Poll, SiteModeration } from '@dash-sites/core/social';
+export { canComment, canModerate, commentsFor, isListed, judge, moderationEffect, usefulActions } from '@dash-sites/core/social';
+export type { Comment, CommentStatus, Decision, Judged, ModerationAction, Poll, SiteModeration } from '@dash-sites/core/social';
 
 export interface SiteOnPlatform {
   label: string;
   siteId: string;
   /** The identity that wrote the record: its owner, who sets who may comment and moderate. */
   ownerId: string;
+  /** The block the name was proved at: no read of what the site holds may come from an older one. */
+  height: number;
 }
 
 export interface PollRead {
@@ -56,6 +58,18 @@ export function connect(network: Network): Promise<Connection> {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const lasting = (error: unknown): boolean => ['NoSite', 'NewerSocialFormatError'].includes((error as Error)?.name);
 
+/** A read answered from an older block than one already relied on. */
+export class Behind extends Error {
+  constructor(
+    readonly what: string,
+    readonly height: number,
+    readonly floor: number,
+  ) {
+    super(`${what} was read at block ${height}, older than block ${floor} already read`);
+    this.name = 'Behind';
+  }
+}
+
 /** Reads, and reads again twice after a failure that may pass: a node or a script that did not answer once. */
 async function again<T>(read: () => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -76,7 +90,7 @@ export function siteOf(network: Network, label: string, fresh = false): Promise<
     found = again(async () => {
       const { names } = await connect(network);
       const resolution = await resolveName(names, label);
-      if (resolution.status === 'ok' || resolution.status === 'unsupported') return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId };
+      if (resolution.status === 'ok' || resolution.status === 'unsupported') return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId, height: resolution.meta.height };
       if (resolution.status === 'no-site') throw new NoSite(`${label}.dash has no site record yet, so it has no comments.`);
       throw new NoSite(`${label}.dash is not a registered name on ${network}.`);
     });
@@ -98,7 +112,17 @@ export async function readComment(network: Network, id: string): Promise<Comment
   return (await social.getComment(id)).value;
 }
 
-export interface ThreadPage {
+/** The oldest and the newest block a set of reads was proved at. */
+export interface Heights {
+  /** No part of the answer is older than this. */
+  height: number;
+  /** Some part is this new: later reads must not be older. */
+  top: number;
+}
+
+const heightsOf = (heights: number[]): Heights => ({ height: Math.min(...heights), top: Math.max(...heights) });
+
+export interface ThreadPage extends Heights {
   /** In the order asked for, every comment of the page, whatever its status. */
   comments: Comment[];
   next?: string;
@@ -107,53 +131,65 @@ export interface ThreadPage {
   count?: number;
 }
 
-/** A page of a thread, and on the first page the thread's count. Its moderation is read with `readModeration`. */
-export async function readThread(network: Network, site: SiteOnPlatform, thread: string, options: { order: 'asc' | 'desc'; limit: number; startAfter?: string }): Promise<ThreadPage> {
+/** A page of a thread, and on the first page the thread's count, none of it older than block `floor`. Its moderation is read with `readModeration`. */
+export async function readThread(network: Network, site: SiteOnPlatform, thread: string, options: { order: 'asc' | 'desc'; limit: number; startAfter?: string }, floor = site.height): Promise<ThreadPage> {
   const { social } = await connect(network);
   const first = options.startAfter === undefined;
-  const [page, count] = await again(() =>
-    Promise.all([
+  return again(async () => {
+    const [page, count] = await Promise.all([
       social.listComments(site.siteId, thread, { order: options.order, limit: options.limit, ...(options.startAfter ? { startAfter: options.startAfter } : {}) }),
       first ? social.countComments(site.siteId, thread) : undefined,
-    ]),
-  );
-  return { comments: page.value.items, newer: page.value.newer, ...(page.value.next ? { next: page.value.next } : {}), ...(count ? { count: count.value } : {}) };
+    ]);
+    const heights = heightsOf([page.meta.height, ...(count ? [count.meta.height] : [])]);
+    if (heights.height < floor) throw new Behind('the thread', heights.height, floor);
+    return { comments: page.value.items, newer: page.value.newer, ...(page.value.next ? { next: page.value.next } : {}), ...(count ? { count: count.value } : {}), ...heights };
+  });
 }
 
 /** A site's moderation, read again in full, with every decision on the comments given and on their authors. */
-export interface Moderated {
+export interface Moderated extends Heights {
   moderation: SiteModeration;
   /** Whoever wrote them: `seen` counts only the owner's and the current moderators'. */
   decisions: Decision[];
-  /** The oldest block these reads were proved at: an answer from an older block never replaces a newer one. */
-  height: number;
 }
 
-export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[]): Promise<Moderated> {
+/** Read again until no part of it is older than block `floor`: what was hidden at a block already shown stays hidden. */
+export async function readModeration(network: Network, site: SiteOnPlatform, comments: readonly Comment[], floor = site.height): Promise<Moderated> {
   const { social } = await connect(network);
-  const [moderation, decisions] = await again(() =>
-    Promise.all([social.moderation({ id: site.siteId, ownerId: site.ownerId }), social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) })]),
-  );
-  const heights = [moderation.meta.height, ...(comments.length > 0 ? [decisions.meta.height] : [])];
-  return { moderation: moderation.value, decisions: decisions.value, height: Math.min(...heights) };
+  return again(async () => {
+    const [moderation, decisions] = await Promise.all([
+      social.moderation({ id: site.siteId, ownerId: site.ownerId }),
+      social.decisions(site.siteId, { comments: comments.map((comment) => comment.id), authors: comments.map((comment) => comment.authorId) }),
+    ]);
+    const heights = heightsOf([moderation.meta.height, ...(comments.length > 0 ? [decisions.meta.height] : [])]);
+    if (heights.height < floor) throw new Behind('who may comment', heights.height, floor);
+    return { moderation: moderation.value, decisions: decisions.value, ...heights };
+  });
 }
 
 /** The comments of the pages read so far that `viewerId` sees, each with its status. */
 export const seen = (moderation: SiteModeration, comments: Comment[], decisions: Decision[], viewerId?: string): Judged[] => commentsFor(moderation, comments, decisions, viewerId);
 
-/** A site's poll by slug, its proved tally and, given a viewer, their vote. */
-export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string): Promise<PollRead> {
+/**
+ * A site's poll by slug, its proved tally and, given a viewer, their vote, none of it older than block
+ * `floor`: a poll is never deleted, so one missing from a read older than the site record is read again.
+ */
+export async function readPoll(network: Network, site: SiteOnPlatform, slug: string, viewerId?: string, floor = site.height): Promise<PollRead & Heights> {
   const { social } = await connect(network);
   return again(async () => {
-    const poll = (await social.getPoll(site.siteId, slug)).value;
-    if (!poll) return {};
+    const found = await social.getPoll(site.siteId, slug);
+    if (found.meta.height < floor) throw new Behind('the poll', found.meta.height, floor);
+    const poll = found.value;
+    if (!poll) return heightsOf([found.meta.height]);
     const [tally, vote, voted] = await Promise.all([social.tally(poll), viewerId ? social.voteOf(poll.id, viewerId) : undefined, viewerId ? social.hasVoted(poll.id, viewerId) : undefined]);
-    return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}) };
+    const heights = heightsOf([found.meta.height, tally.meta.height, ...(vote ? [vote.meta.height] : []), ...(voted ? [voted.meta.height] : [])]);
+    if (heights.height < floor) throw new Behind('the votes', heights.height, floor);
+    return { poll, tally: tally.value, ...(vote?.value ? { mine: vote.value.choice } : {}), ...(voted?.value ? { voted: true } : {}), ...heights };
   });
 }
 
 /** A writer for the visitor's key, over the same connection. */
-export async function writerFor(network: Network, credentials: Credentials): Promise<SocialWriter> {
+export async function writerFor(network: Network, credentials: Credentials, options?: WriterOptions): Promise<SocialWriter> {
   const { sdk } = await connect(network);
-  return SocialWriter.on(sdk, socialConfig(network), credentials);
+  return SocialWriter.on(sdk, socialConfig(network), credentials, undefined, options);
 }

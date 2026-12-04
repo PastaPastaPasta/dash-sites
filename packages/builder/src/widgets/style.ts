@@ -79,7 +79,7 @@ export const DIALOG_CSS = [
   '.dw-facts dt{color:var(--dw-muted);font-size:.88rem}',
   '.dw-facts dd{margin:0;min-width:0}',
   '.dw-said{white-space:pre-wrap;unicode-bidi:isolate}',
-  '.dw-facts code{font-size:.82em;overflow-wrap:anywhere}',
+  '.dw-facts code,.dw-origin{font-size:.82em;overflow-wrap:anywhere}',
   '.dw-pick{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 1em}',
   '.dw-sel{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--dw-line);background:var(--dw-card);color:var(--dw-fg);max-width:100%}',
   '.dw-acts{display:flex;flex-wrap:wrap;gap:10px;margin:1.2em 0 .6em}',

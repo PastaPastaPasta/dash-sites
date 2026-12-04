@@ -52,6 +52,8 @@ describe('what a page refuses before paying', () => {
     expect(refusal(reply, base, 'bob.dash')).toMatch(/answering is not on Dash Platform/);
     expect(refusal(reply, { ...base, comment: { ...comment, siteId: id(7) } }, 'bob.dash')).toMatch(/not on bob.dash/);
     expect(refusal(reply, { ...base, comment: { ...comment, thread: '/other/' } }, 'bob.dash')).toMatch(/another thread/);
+    expect(refusal(reply, { ...base, comment: { ...comment, shown: false } }, 'bob.dash')).toMatch(/not shown on bob.dash any more/);
+    expect(refusal(reply, { ...base, comment: { ...comment, shown: true } }, 'bob.dash')).toBeUndefined();
   });
 
   it('refuses a vote in a poll that is missing, closed or already answered', () => {
@@ -59,7 +61,7 @@ describe('what a page refuses before paying', () => {
     expect(refusal(vote, base, 'bob.dash')).toMatch(/not on Dash Platform/);
     expect(refusal(vote, { ...base, poll: { options: ['a', 'b'], closesAt: 1_000 } }, 'bob.dash')).toMatch(/closed/);
     expect(refusal(vote, { ...base, poll: { options: ['a'] } }, 'bob.dash')).toMatch(/not one this poll has/);
-    expect(refusal(vote, { ...base, poll: { options: ['a', 'b'] }, voted: true }, 'bob.dash')).toMatch(/already voted/);
+    expect(refusal(vote, { ...base, poll: { options: ['a', 'b'] }, voted: true }, 'bob.dash')).toMatch(/already voted in this poll. One vote per Dash identity, however many names it has/);
     expect(refusal(vote, { ...base, poll: { options: ['a', 'b'], closesAt: 1_001 } }, 'bob.dash')).toBeUndefined();
   });
 

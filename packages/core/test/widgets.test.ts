@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { base58 } from '@scure/base';
 import { buildSite, decodeManifest, encodeManifest, integrityOf } from '../src/index.js';
-import { closingTime, explainWriteError, fitThread, isCommentText, isIdentifier, KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, pollSlug, siteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_SDK } from '../src/widgets.js';
+import { closingTime, explainWriteError, fitThread, isCommentText, isIdentifier, KEY_BUDGET_CREDITS, KEY_LIFETIME_MS, pollSlug, siteOfHost, dashSiteOfHost, threadKey, walletLabel, WIDGET_PATHS, WIDGET_SDK } from '../src/widgets.js';
 
 const id = (fill: number): string => base58.encode(new Uint8Array(32).fill(fill));
 
@@ -63,10 +63,14 @@ describe('the key a page asks a visitor\'s wallet for', () => {
     expect(KEY_BUDGET_CREDITS).toBe(1_000_000_000n);
     expect(Number(KEY_BUDGET_CREDITS) / 1e11).toBe(0.01);
     expect(KEY_LIFETIME_MS).toBe(30 * 86_400_000);
-    expect(walletLabel('Alice')).toBe('Comments and votes, kept by alice.dash');
-    const long = 'a'.repeat(63);
-    expect(walletLabel(long)).toBe('Comments and votes, kept by a Dash Site');
-    expect(new TextEncoder().encode(walletLabel('a'.repeat(47))).length).toBeLessThanOrEqual(64);
+    expect(walletLabel('Alice.dash.site')).toBe('Comments and votes, kept by alice.dash');
+    expect(walletLabel('alice.localhost')).toBe('Comments and votes, kept by alice.dash');
+    expect(walletLabel('alice.example.com')).toBe('Comments and votes, kept by alice.example.com');
+    expect(walletLabel(`${'b'.repeat(60)}.example.com`)).toBe('Comments and votes, kept by a website');
+    expect(dashSiteOfHost('alice.sites.example.net')).toBeUndefined();
+    expect(dashSiteOfHost('alice.id.dashhq.org')).toEqual({ label: 'alice', domain: 'id.dashhq.org' });
+    expect(walletLabel(`${'a'.repeat(63)}.dash.site`)).toBe('Comments and votes, kept by a Dash Site');
+    expect(new TextEncoder().encode(walletLabel(`${'a'.repeat(47)}.dash.site`)).length).toBeLessThanOrEqual(64);
   });
 });
 

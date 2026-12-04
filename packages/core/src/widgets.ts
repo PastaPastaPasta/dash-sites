@@ -15,10 +15,14 @@ export const WIDGET_VERSION = 1;
 export const KEY_BUDGET_CREDITS = 1_000_000_000n;
 export const KEY_LIFETIME_MS = 30 * 86_400_000;
 
-/** What the visitor's wallet lists the key as: the site it was given to, when that fits App Connect's 64 bytes. */
-export function walletLabel(siteLabel: string): string {
-  const label = `Comments and votes, kept by ${siteLabel.toLowerCase()}.dash`;
-  return utf8.encode(label).length <= 64 ? label : 'Comments and votes, kept by a Dash Site';
+/**
+ * What the visitor's wallet lists the key as: the site that keeps it, by its Dash name at a Dash Site
+ * address and by its host name anywhere else, when that fits App Connect's 64 bytes.
+ */
+export function walletLabel(hostname: string): string {
+  const site = dashSiteOfHost(hostname);
+  const label = `Comments and votes, kept by ${site ? `${site.label}.dash` : hostname.toLowerCase()}`;
+  return utf8.encode(label).length <= 64 ? label : `Comments and votes, kept by ${site ? 'a Dash Site' : 'a website'}`;
 }
 
 /**
@@ -76,6 +80,15 @@ export function siteOfHost(hostname: string): PageHost | undefined {
   return isValidLabel(label) ? { label, domain: hostname.slice(dot + 1).toLowerCase() } : undefined;
 }
 
+/** The addresses a Dash Site is served at, one name a host: dash.site, the testnet's, the extension's `.dash`, and a shell run on this computer. */
+export const DASH_SITE_DOMAINS: readonly string[] = ['dash.site', 'id.dashhq.org', 'dash', 'localhost'];
+
+/** The Dash Site a page is, when its host is a Dash Site address; nothing for any other host. */
+export function dashSiteOfHost(hostname: string): PageHost | undefined {
+  const host = siteOfHost(hostname);
+  return host && DASH_SITE_DOMAINS.includes(host.domain) ? host : undefined;
+}
+
 /** A poll's slug from what it asks: changing the question, the options or the closing time makes another poll. */
 export function pollSlug(question: string, options: readonly string[], closesAt?: number): string {
   return `p-${sha256Hex(utf8.encode(JSON.stringify([question, options, closesAt ?? null]))).slice(0, 12)}`;
@@ -117,7 +130,7 @@ export function explainWriteError(error: unknown, sent = false): string {
   if (says(/invitedOnly/)) return `This site takes comments only from people its owner invited.${tail}`;
   if (says(/pollOpen/)) return `This poll has closed, so no more votes are taken.${tail}`;
   if (says(/choiceOfPoll/)) return `That option is not one this poll has.${tail}`;
-  if (says(/duplicate unique properties.*"poll"/)) return `You have already voted in this poll. Each name votes once.${tail}`;
+  if (says(/duplicate unique properties.*"poll"/)) return `You have already voted in this poll. One vote per Dash identity, however many names it has.${tail}`;
   if (says(/duplicate unique properties.*"(comment|author)"/)) return `You already made a decision on this. Reload the page and try again.${tail}`;
   if (says(/document type member|where on site/) && says(/40120|40127|not found|agree/)) return `Only the owner of this site, or a moderator it lists, can do that.${tail}`;
   if (says(/where on normalizedLabel|is not this identity's name/)) return `That name does not belong to your identity any more, so Platform did not take this.${tail}`;

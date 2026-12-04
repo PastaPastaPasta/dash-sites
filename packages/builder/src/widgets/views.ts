@@ -34,7 +34,12 @@ export interface CommentItem {
   status?: 'waiting' | 'hidden';
   /** What hides it: a decision on the comment or on its author. */
   hiddenBy?: 'comment' | 'author';
+  /** What the viewer can do to it as owner or moderator that would change what the site shows, in this order. */
+  can?: ModerationTool[];
 }
+
+export type ModerationTool = 'approve' | 'show' | 'hide' | 'unmute' | 'mute';
+const TOOLS: Record<ModerationTool, string> = { approve: 'Approve', show: 'Show again', hide: 'Hide', unmute: 'Unmute author', mute: 'Mute author' };
 
 /** Who may comment on the site: everyone, everyone with approval, or only those its owner invited. */
 export type Mode = 'open' | 'approve' | 'invited';
@@ -166,12 +171,7 @@ function commentView(entry: { comment: CommentItem; depth: 0 | 1; orphan: boolea
   if (state.look === 'live' && state.status === 'ready') {
     if (!comment.status && (state.mode !== 'invited' || state.listed || !state.viewer)) tools.push(act('Reply', 'reply', comment.id));
     if (mine) tools.push(act('Delete', 'delete', comment.id));
-    if (state.moderates && !mine) {
-      if (comment.status === 'waiting') tools.push(act('Approve', 'approve', comment.id), act('Hide', 'hide', comment.id));
-      else if (comment.status === 'hidden') tools.push(comment.hiddenBy === 'author' ? act('Unmute author', 'unmute', comment.authorId) : act('Show again', 'show', comment.id));
-      else tools.push(act('Hide', 'hide', comment.id));
-      if (comment.hiddenBy !== 'author') tools.push(act('Mute author', 'mute', comment.authorId));
-    }
+    if (state.moderates && !mine) for (const tool of comment.can ?? []) tools.push(act(TOOLS[tool], tool, tool === 'mute' || tool === 'unmute' ? comment.authorId : comment.id));
   } else if (state.look === 'still') tools.push(h('span', { class: 'dw-a' }, 'Reply'));
   const tag = (() => {
     if (comment.status === 'waiting') return mine && !state.moderates ? 'waiting for approval: this site does not show it to others yet' : 'waiting for approval';
@@ -290,7 +290,7 @@ export function pollParts(state: PollState): Kid[] {
     state.status === 'failed'
       ? h('div', { class: 'dw-empty' }, h('p', null, state.reason ?? 'The poll could not be read from Dash Platform just now.'), act('Try again', 'retry', undefined, { class: 'dw-btn dw-ghost' }))
       : state.status === 'missing'
-        ? h('p', { class: 'dw-note' }, 'This poll opens when its site is published with it.')
+        ? h('div', { class: 'dw-empty' }, h('p', null, 'This poll opens when its site is published with it.'), state.look === 'live' ? act('Check again', 'retry', undefined, { class: 'dw-btn dw-ghost' }) : null)
         : state.status === 'unavailable'
           ? h('p', { class: 'dw-note' }, state.reason ?? 'Polls are not available here.')
           : null;
@@ -303,7 +303,7 @@ export function pollParts(state: PollState): Kid[] {
     state.status === 'loading' ? h('p', { class: 'dw-meta' }, 'Reading the votes from Dash Platform…') : state.status === 'ready' ? h('p', { class: 'dw-meta' }, meta) : null,
     state.mine === undefined && state.voted ? h('p', { class: 'dw-note' }, 'You voted in this poll from a newer version of this page, so this one does not show or count your vote.') : null,
     state.mine === undefined && !state.voted && open && state.status === 'ready' && state.look === 'live' ? h('p', { class: 'dw-note' }, 'Choose an option to vote. You sign in with a Dash name when you vote.') : null,
-    h('p', { class: 'dw-note' }, 'One vote per Dash name. Names cost little, so a poll shows sentiment, not a count of people.'),
+    h('p', { class: 'dw-note' }, 'One vote per Dash identity, however many names it has. Identities cost little, so a poll shows sentiment, not a count of people.'),
   ];
 }
 
@@ -319,8 +319,8 @@ export function loginParts(state: LoginState): Kid[] {
 
 /** The sign-in and confirm dialog the page draws over itself. */
 export type DialogState =
-  | { kind: 'signin'; step: 'connecting' | 'code'; uri?: string; qr?: { size: number; path: string }; status: string; left?: string; error?: string; site: string }
-  | { kind: 'answered'; names: string[]; identityId: string; allowance: string; until: string; site: string }
+  | { kind: 'signin'; step: 'connecting' | 'code'; uri?: string; qr?: { size: number; path: string }; status: string; left?: string; error?: string; site: string; origin: string }
+  | { kind: 'answered'; names: string[]; identityId: string; allowance: string; until: string; site: string; origin: string }
   | { kind: 'checking'; title: string }
   | { kind: 'review'; title: string; verb: string; facts: Array<[string, string]>; cost: string; refusal?: string }
   | { kind: 'working'; title: string; text: string }
@@ -333,7 +333,12 @@ export function dialogParts(state: DialogState): Kid[] {
     case 'signin':
       return [
         h('h2', { class: 'dw-dh' }, 'Sign in with your Dash wallet'),
-        h('p', null, 'Scan the code with DashPay, or open DashPay on this device. It asks you to approve one key that can only write comments, replies, votes and moderation, for ', said('b', 'dw-who', state.site), ' to keep in this browser.'),
+        h('p', null, 'Scan the code with DashPay, or open DashPay on this device. It asks you to approve one key for ', said('b', 'dw-who', state.site), ', which ', said('code', 'dw-origin', state.origin), ' keeps in this browser.'),
+        h(
+          'p',
+          { class: 'dw-note' },
+          'On any Dash Site, until it runs out, the key can comment, reply, vote and delete your comments. Where you are a moderator it can also hide, approve and mute. On a site you own it can also change who may comment and open polls, which can never be taken down. It cannot publish or replace a site, and it spends your credit only on what it writes, up to its limit.',
+        ),
         h(
           'div',
           { class: 'dw-wallet' },
@@ -349,7 +354,7 @@ export function dialogParts(state: DialogState): Kid[] {
             state.error ? h('p', { class: 'dw-bad', role: 'alert' }, state.error) : null,
           ),
         ),
-        h('p', { class: 'dw-note' }, 'Proposed: a limit of 0.01 DASH and 30 days. Your wallet shows both, and you can change them there. This site keeps the key in this browser, and the key can comment and vote on any Dash Site, so sign in only on a site you trust. Sign out here to delete it.'),
+        h('p', { class: 'dw-note' }, 'Proposed: a limit of 0.01 DASH and 30 days. Your wallet shows both, and you can change them there. The site that keeps the key can use it for all of the above, so sign in only on a site you trust. Sign out here to delete it.'),
         h('div', { class: 'dw-acts' }, close()),
       ];
     case 'answered':
@@ -362,7 +367,7 @@ export function dialogParts(state: DialogState): Kid[] {
           : null,
         state.names.length === 0 ? h('p', { class: 'dw-note' }, 'Comments and votes are signed with a Dash name. Register one in your wallet to write here.') : null,
         h('div', { class: 'dw-acts' }, h('button', { type: 'button', class: 'dw-btn', 'data-act': 'keep' }, 'Yes, keep me signed in'), h('button', { type: 'button', class: 'dw-btn dw-ghost', 'data-act': 'not-me' }, 'This is not me')),
-        h('p', { class: 'dw-note' }, ['If you did not just approve this in your own wallet, someone else saw the code: choose "This is not me". ', said('span', '', state.site), ' keeps the key in this browser until it expires or you sign out.']),
+        h('p', { class: 'dw-note' }, ['If you did not just approve this in your own wallet, someone else saw the code: choose "This is not me". ', said('code', 'dw-origin', state.origin), ' keeps the key in this browser until it expires or you sign out.']),
       ];
     case 'checking':
       return [h('h2', { class: 'dw-dh' }, state.title), h('p', { class: 'dw-status', role: 'status' }, 'Reading what this touches from Dash Platform…'), h('div', { class: 'dw-acts' }, close())];
