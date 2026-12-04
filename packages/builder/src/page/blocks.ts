@@ -5,7 +5,7 @@ import { embedTarget, playable } from './media.js';
 import { linkUrl, type BlockProps, type BlockType } from './model.js';
 import { pollOfBlock, socialReady } from './social.js';
 import { WIDGET_CSS } from '../widgets/style.js';
-import { commentsParts, loginParts, pollParts, SAMPLE_COUNTS, sampleComments } from '../widgets/views.js';
+import { commentsParts, loginParts, pollParts, SAMPLE_COUNTS, SAMPLE_NOW, sampleComments } from '../widgets/views.js';
 
 /** What a block may know about the site around it. */
 export interface SiteView {
@@ -467,14 +467,13 @@ export const BLOCKS: { [T in BlockType]: BlockDefinition<T> } = {
   },
   comments: {
     label: 'Comments',
-    hint: 'Visitors comment under their Dash name; you can hide any comment',
+    hint: 'Visitors comment in public under their Dash name; you choose what this site shows',
     category: 'dash',
     css: WIDGET_CSS,
     view: ({ title, order, count, thread }, context) => {
       if (!socialReady(context.network)) return unavailable(context, 'Comments');
-      const now = Date.now();
       const state = context.still
-        ? { title: str(title), status: 'ready' as const, count: 3, comments: sampleComments(now), more: false, newer: 0, now, look: 'still' as const }
+        ? { title: str(title), status: 'ready' as const, count: 3, comments: sampleComments(SAMPLE_NOW), more: false, newer: 0, now: SAMPLE_NOW, look: 'still' as const }
         : { title: str(title), status: 'loading' as const, comments: [], more: false, newer: 0, now: 0, look: 'static' as const };
       return h('dash-comments', { class: 'b dw', v: '1', net: context.network, order, size: count, thread: str(thread).trim() || undefined }, ...commentsParts(state));
     },

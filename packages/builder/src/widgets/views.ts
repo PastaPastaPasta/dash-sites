@@ -386,6 +386,8 @@ export function dialogParts(state: DialogState): Kid[] {
 }
 
 const DAY = 86_400_000;
+/** The time the samples are drawn at: a fixed one, so that the editor's preview reads the same on every refresh. */
+export const SAMPLE_NOW = Date.UTC(2026, 0, 15, 12);
 /** Invented comments for the editor and the preview, so that a Comments block looks as it will. */
 export function sampleComments(now: number): CommentItem[] {
   const id = (n: number): string => `sample-${n}`;
