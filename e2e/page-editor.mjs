@@ -136,6 +136,13 @@ const ABOUT =
 try {
   const page = await open();
   check(!requested.some((url) => /\/c\/editor-/.test(url)), 'the builder loads without the editor');
+  await page.goto(`http://${host}/new#signin=key&name=sample42.dash`);
+  await page.reload();
+  check(await page.isVisible('#signin') && await page.inputValue('#new-label') === 'sample42' && !new URL(page.url()).hash, 'a sign-in handoff opens the requested form, suggests the name and clears the fragment');
+  await page.keyboard.press('Escape');
+  await page.click('#account');
+  check(await page.isVisible('#wallet-button') && await page.isHidden('#signin'), 'returning to sign-in defaults to the wallet');
+  await page.keyboard.press('Escape');
   await page.click('#blank-page');
   await page.locator('.ed .dsp h1').waitFor();
   check((await page.textContent('#themes button[aria-checked=true]')) === 'Auto', 'a new page starts on the look that follows the visitor’s light or dark setting');
@@ -177,7 +184,7 @@ try {
   if (shots) await page.screenshot({ path: join(shots, 'editor-desktop-light.png') });
   await closeEditor(page);
 
-  check(await page.textContent('#page-draft') === 'Your draft is kept in this browser.' && (await page.textContent('#page-summary')) === 'Your site: one page, 5 blocks.', `the builder lists the page: ${await page.textContent('#page-summary')}`);
+  check(await page.textContent('#page-draft') === 'Your draft is kept in this browser.' && (await page.textContent('#page-summary')) === 'one page, 5 blocks', `the builder lists the page: ${await page.textContent('#page-summary')}`);
   await page.waitForFunction(() => /^About /.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 });
   check(/^About 0\.\d{5} DASH to publish, paid once\. Of that, one picture \([\d.]+ KB\) is about 0\.\d{5} DASH\.$/.test(await page.textContent('#page-cost')), `and splits its cost: ${await page.textContent('#page-cost')}`);
   check((await page.locator('#page-images li').count()) === 1 && /KB, 0\.\d{5} DASH/.test(await page.textContent('#page-images li')), `and lists the image with its price: ${await page.textContent('#page-images li')}`);
@@ -240,7 +247,7 @@ try {
 
   const legacy = await open({ draft: { 'dash-sites.draft': JSON.stringify({ title: 'Old page', tagline: 'From the form', body: 'Some *text*.', links: [{ label: 'Code', url: 'github.com/x' }], theme: 'night' }) } });
   await legacy.frameLocator('#frame').getByRole('heading', { name: 'Old page' }).waitFor();
-  check((await legacy.textContent('#page-summary')) === 'Your site: one page, 3 blocks.' && await legacy.frameLocator('#frame').locator('.tx em').innerText() === 'text' && await legacy.frameLocator('#frame').getByRole('link', { name: 'Code' }).isVisible(), 'a draft of the old form opens as a header, a text block and a link list');
+  check((await legacy.textContent('#page-summary')) === 'one page, 3 blocks' && await legacy.frameLocator('#frame').locator('.tx em').innerText() === 'text' && await legacy.frameLocator('#frame').getByRole('link', { name: 'Code' }).isVisible(), 'a draft of the old form opens as a header, a text block and a link list');
   check((await legacy.textContent('#themes button[aria-checked=true]')) === 'Night', 'with its look');
   await legacy.context().close();
 
@@ -255,7 +262,7 @@ try {
       const { x, y, width, height } = el.getBoundingClientRect();
       return width > 0 && height > 0 && x >= 0 && x + width <= innerWidth && y >= 0 && y + height <= innerHeight;
     }));
-    check(inView, `on a phone${dark ? ' in dark mode' : ''} the editor adds blocks and keeps Done and the cost in view`);
+    check(inView, `on a phone${dark ? ' in dark mode' : ''} the editor adds blocks and keeps Review and the cost in view`);
     if (shots) await phone.screenshot({ path: join(shots, `editor-phone-${dark ? 'dark' : 'light'}.png`) });
     await phone.context().close();
   }

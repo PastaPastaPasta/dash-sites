@@ -88,26 +88,26 @@ let outsidePanel: ReturnType<typeof mountOutsidePanel> | undefined;
 /** The site as made, before any of its files are marked as kept outside Platform. */
 const madeFiles = (): SiteFile[] => (mode === 'upload' ? upload : pageFiles(`${label()}.dash`));
 
-function setLocked(id: string, locked: boolean): void {
-  $(id).toggleAttribute('inert', locked);
-}
-
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 
 function refresh(): void {
-  $('addr-label').textContent = label();
-  $('addr-label').classList.toggle('blank', !chosen);
+  $('account-label').textContent = writer ? 'Account' : 'Sign in';
+  $('publish-title').textContent = writer ? 'Publishing settings' : 'Sign in with Dash';
   $('addr-url').textContent = `${label()}.${GATEWAY}`;
   $('preview-url').textContent = `${label()}.${GATEWAY}`;
-  setLocked('step-name', !writer);
-  setLocked('step-publish', !writer || !chosen);
+  $('step-name').inert = !writer;
+  $('step-publish').inert = !writer || !chosen;
   $<HTMLButtonElement>('signout').disabled = publishing || working > 0;
+  for (const id of ['clear-page', 'compare', 'tab-write', 'tab-upload']) $<HTMLButtonElement>(id).disabled = publishing;
   // Deleting unused files while a publish uploads could delete the new release's files before its
   // record points at them, and a publish during a delete could reuse a file being deleted.
   for (const id of ['gc', 'unpublish']) $<HTMLButtonElement>(id).disabled = publishing || working > 0;
 
   const made = madeFiles();
-  document.querySelector('.bench')?.classList.toggle('blank', mode === 'write' && made.length === 0);
+  document.querySelector('.bench')?.classList.toggle('blank', made.length === 0);
+  $('outside').hidden = made.length === 0;
+  $('review-actions').hidden = made.length === 0;
+  $('clear-page').hidden = mode === 'upload';
   outsidePanel?.show(made);
   const current = keepOutside(made);
   bundle = undefined;
@@ -131,14 +131,13 @@ function refresh(): void {
   if ($('upload-cost').textContent !== uploadCost) $('upload-cost').textContent = uploadCost;
   const cost = $('cost');
   if (!bundle) {
-    cost.textContent = mode === 'write' ? 'Make a site in step 1 first.' : 'Add your site in step 1 first.';
+    cost.textContent = made.length ? 'Resolve the file errors in the builder before publishing.' : 'Return to the builder to create or import your site first.';
   } else {
     const kb = Math.max(1, Math.round(bundle.stats.storedBytes / 1024));
     const noIndex = bundle.manifest.files['/index.html'] ? '' : ' There is no index.html at the top, so the home page will be empty.';
     const { elsewhere } = bundle.stats;
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
-    const next = writer && chosen ? '' : writer ? ' Pick a name in step 3 to publish this.' : ' Sign in and pick a name to publish this. Your draft is kept.';
-    cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}${next}`;
+    cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}`;
   }
   $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
@@ -239,6 +238,8 @@ async function enter(connected: EvoWriter, attempt: number, polls?: SocialWriter
   if (social !== polls) social?.forget();
   social = polls;
   $('signed-out').textContent = '';
+  $('publish-status').textContent = '';
+  $('publish-error').textContent = '';
   if (AUTO_SIGN_OUT) autoSignOut.signedIn();
   $('who').textContent = connected.identityId;
   $('signin-ways').hidden = true;
@@ -502,6 +503,7 @@ function signOut(reason = ''): void {
   $('signin-ways').hidden = false;
   $('step-signin').querySelector<HTMLElement>('.done')!.hidden = true;
   $('signed-out').textContent = reason;
+  $('publishing').scrollTop = 0;
   $('allowance').hidden = true;
   $('balance').textContent = '';
   $('result').hidden = true;
@@ -539,12 +541,11 @@ async function withName(action: (writer: EvoWriter) => Promise<DomainRecord>, bu
 
 function setMode(next: 'write' | 'upload'): void {
   mode = next;
-  $('tab-write').setAttribute('aria-selected', String(next === 'write'));
-  $('tab-upload').setAttribute('aria-selected', String(next === 'upload'));
   $('panel-write').hidden = next !== 'write';
   $('panel-upload').hidden = next !== 'upload';
   $('result').hidden = true;
   refresh();
+  $(next === 'upload' ? 'tab-write' : 'tab-upload').focus();
 }
 
 function setUpload(raw: RawFile[]): void {
@@ -966,6 +967,7 @@ function takeHandoff(): void {
   wantedName = parseName(wanted.get('name') ?? '')?.normalized;
   const typed = parseName(wanted.get('name') ?? '')?.label;
   if (typed) $<HTMLInputElement>('new-label').value = typed;
+  if (typed || how === 'key' || how === 'wallet') $<HTMLDialogElement>('publishing').showModal();
   if (how === 'key') {
     $<HTMLDetailsElement>('key-signin').open = true;
     $('identity').focus();
@@ -976,7 +978,23 @@ function takeHandoff(): void {
 
 function start(): void {
   $('net').textContent = NETWORK;
-  $('net-note').textContent = OPEN ? `This builder publishes on ${NETWORK}.` : CLOSED;
+  $('publish-network').textContent = NETWORK;
+  $('net-note').textContent = OPEN ? '' : CLOSED;
+  const publishingSheet = $<HTMLDialogElement>('publishing');
+  for (const id of ['account', 'review']) $(id).addEventListener('click', () => publishingSheet.showModal());
+  for (const sheet of document.querySelectorAll<HTMLDialogElement>('dialog.sheet')) {
+    sheet.querySelector('.dismiss')!.addEventListener('click', () => sheet.close());
+  }
+  publishingSheet.addEventListener('close', () => {
+    if (!writer && walletRequest) signOut();
+    else if (!writer && $<HTMLButtonElement>('signin-button').disabled) session += 1;
+    $<HTMLInputElement>('key').value = '';
+    $<HTMLDetailsElement>('key-signin').open = false;
+  });
+  $('phone').addEventListener('click', () => {
+    const phone = $('phone');
+    phone.setAttribute('aria-pressed', String(phone.getAttribute('aria-pressed') !== 'true'));
+  });
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
@@ -999,7 +1017,9 @@ function start(): void {
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    const attempt = session;
     void file.text().then((text) => {
+      if (!publishingSheet.open || attempt !== session) return;
       try {
         const parsed = JSON.parse(text) as { identityId?: string; identityKeys?: Array<{ purpose?: string; securityLevel?: string; privateKeyWif?: string }> };
         const key = ['HIGH', 'CRITICAL'].map((level) => parsed.identityKeys?.find((k) => k.purpose === 'AUTHENTICATION' && k.securityLevel === level)).find(Boolean);

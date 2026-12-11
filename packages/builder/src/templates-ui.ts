@@ -11,7 +11,7 @@ export interface TemplatesOptions {
 }
 
 /** The width a template is drawn at before it is scaled down to a card. */
-const SHOT_WIDTH = 1000;
+const SHOT_WIDTH = 720;
 const WIDTHS = { desktop: ['Computer', 'none'], phone: ['Phone', '390px'] } as const;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => {
@@ -76,6 +76,11 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
     stage.replaceChildren(page);
     for (const other of list.children) other.setAttribute('aria-pressed', String((other as HTMLElement).dataset.id === template.id));
   };
+  const browse = (template: Template): void => {
+    show(template);
+    dialog.showModal();
+    list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   for (const name of Object.keys(WIDTHS) as Array<keyof typeof WIDTHS>) {
     const button = el('button', undefined, WIDTHS[name][0]);
     button.type = 'button';
@@ -108,23 +113,59 @@ export function mountTemplates(container: HTMLElement, options: TemplatesOptions
     list.append(tab);
 
     const card = el('article', 'tpl');
+    card.dataset.template = template.id;
+    const cover = el('div', 'tpl-cover');
     const shot = el('div', 'tpl-shot');
     const picture = frame(preview(template), '');
     picture.tabIndex = -1;
     picture.setAttribute('aria-hidden', 'true');
     shot.append(picture);
+    cover.append(shot);
     resize.observe(shot);
     const open = el('button', 'tpl-open', template.name);
     open.type = 'button';
     open.setAttribute('aria-label', `${template.name} template: ${template.about}`);
-    open.addEventListener('click', () => {
-      show(template);
-      dialog.showModal();
-    });
-    const marks = el('p', 'tpl-marks');
-    marks.append(...template.marks.map((mark) => el('span', undefined, mark)));
-    card.append(shot, open, el('p', 'tpl-about', template.about), marks);
+    open.addEventListener('click', () => browse(template));
+    const meta = el('div', 'tpl-meta');
+    meta.append(open, el('p', 'tpl-marks', template.marks.join(' · ')));
+    card.append(cover, meta);
     return card;
   });
-  container.replaceChildren(...cards, dialog);
+  container.replaceChildren(...cards);
+  document.body.append(dialog);
+  document.getElementById('compare')!.addEventListener('click', () => browse(shown ?? options.templates[0]!));
+
+  const categories = document.getElementById('categories')!;
+  const category = document.getElementById('category') as HTMLSelectElement;
+  const search = document.getElementById('search') as HTMLInputElement;
+  const all = 'All templates';
+  const filter = (): void => {
+    const query = search.value.trim().toLowerCase();
+    for (const button of categories.children) button.setAttribute('aria-pressed', String(button.textContent === category.value));
+    cards.forEach((card, index) => {
+      const template = options.templates[index]!;
+      const words = [template.name, template.category, template.about, ...template.marks].join(' ').toLowerCase();
+      card.hidden = (category.value !== all && template.category !== category.value) || !words.includes(query);
+    });
+    document.getElementById('no-matches')!.hidden = cards.some((card) => !card.hidden);
+  };
+  for (const name of [all, ...new Set(options.templates.map((template) => template.category))]) {
+    category.add(new Option(name));
+    const button = el('button', undefined, name);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      category.value = name;
+      filter();
+    });
+    categories.append(button);
+  }
+  search.addEventListener('input', filter);
+  category.addEventListener('change', filter);
+  document.getElementById('reset-search')!.addEventListener('click', () => {
+    search.value = '';
+    category.value = all;
+    filter();
+    search.focus();
+  });
+  filter();
 }

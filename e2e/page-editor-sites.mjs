@@ -33,12 +33,25 @@ export async function testGallery({ open, check, shots, renderSite }) {
         await page.waitForTimeout(300);
         await screenshot(page, shots, `gallery-${mode}`);
       }
+      if (phone) await page.selectOption('#category', 'Publishing');
+      else await page.getByRole('button', { name: 'Publishing', exact: true }).click();
+      await page.fill('#search', 'BLOG');
+      check(await page.isVisible('[data-template=blog]') && await page.isHidden('[data-template=profile]'), `search combines with category and finds features (${mode})`);
+      await page.fill('#search', 'not a template');
+      await page.click('#reset-search');
+      check(await page.locator('.tpl:visible').count() === count, `reset restores the full gallery (${mode})`);
+      await page.click('#open-existing');
+      await page.fill('#reopen-name', '!!');
+      await page.click('#reopen-form button');
+      check((await page.textContent('#reopen-status')).includes('Enter a name'), `open existing validates the name (${mode})`);
+      await page.keyboard.press('Escape');
       const preview = await previewTemplate(page, 'Journal');
       check((await preview.locator('h1').innerText()) === journal && await fits(page, 'dialog.tpl-view', width), `the Journal dialog shows its live preview and fits ${width}px (${mode})`);
       if (!dark) await screenshot(page, shots, `template-dialog-${mode}`);
       await useTemplate(page);
       await page.locator('.dsp h1', { hasText: journal }).waitFor();
       check(await fits(page, '.ed', width) && await fits(page, '.ed-bar', width), `Use this template opens Journal in an editor that fits ${width}px (${mode})`);
+      check(await page.locator('.dsp header.top').evaluate((header) => getComputedStyle(header).backgroundColor === 'rgba(0, 0, 0, 0)'), `builder header styling stays off the user's page (${mode})`);
       await screenshot(page, shots, `editor-journal-${mode}`);
       const menu = await pagesMenu(page);
       const dimensions = await menu.evaluate((element) => [element.clientWidth, element.scrollWidth]);
@@ -48,6 +61,19 @@ export async function testGallery({ open, check, shots, renderSite }) {
         await page.keyboard.press('Escape');
         if (phone) check(await page.getByRole('button', { name: 'Preview', exact: true }).isVisible(), `the phone Preview button has an accessible name (${mode})`);
         await closeEditor(page);
+      }
+      await page.click('#review');
+      check(await page.isVisible('#wallet-button') && await page.isHidden('#signin') && await page.isHidden('#step-name') && await page.isHidden('#step-publish') && await fits(page, '#publishing', width), `review opens wallet sign-in without showing later steps (${mode})`);
+      await page.keyboard.press('Escape');
+      const draft = await page.textContent('#page-summary');
+      await page.click('#compare');
+      await page.click('.tpl-view-list [data-id=profile]');
+      page.once('dialog', (dialog) => dialog.dismiss());
+      await page.getByRole('button', { name: 'Use this template' }).click();
+      check(await page.textContent('#page-summary') === draft && await page.isVisible('#edit-page'), `declining a template replacement keeps the draft (${mode})`);
+      if (!phone) {
+        await page.click('#phone');
+        check(await page.locator('#frame').evaluate((frame) => frame.clientWidth === 390), 'phone view constrains the draft to 390px');
       }
       page.once('dialog', (dialog) => dialog.accept());
       await page.click('#clear-page');

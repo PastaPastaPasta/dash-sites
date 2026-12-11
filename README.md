@@ -97,8 +97,11 @@ operator denylist (`dash-sites-deny`) for names, owners and content
 ## Publish a site
 
 **In the browser**: open https://dash.site/new for mainnet, or the
-[testnet builder](https://dash-sites.thepasta.org/). Choose **Sign in with
-DashPay**, then press **Open in DashPay** to open the wallet on the same phone
+[testnet builder](https://dash-sites.thepasta.org/). Start blank, search the
+templates, or choose **Import site**. Use **Open existing** to edit a site you
+published with the builder. In the editor, **Review** returns to your draft
+without publishing. Choose **Review & publish**, then **Sign in with DashPay**.
+Press **Open in DashPay** to open the wallet on the same phone
 or computer, or scan the code with DashPay on another phone (More, Tools,
 Connections, Scan QR), and approve. The wallet gives the page a key that can only write Dash Sites
 documents, with a spending limit and an end date you set on the approval
