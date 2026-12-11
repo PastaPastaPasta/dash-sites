@@ -330,9 +330,12 @@ build) and then `npm run serve -w @dash-sites/shell`. Open
 
 ## Deploy
 
-- **dash.site** (both Workers, `dash-site` and `dash-site-app`):
+- **dash.site** (both Workers, `dash-site` and `dash-site-app`): deployed by
+  `.github/workflows/dash-site.yml` on every push to `main`, or manually via
   `CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… deploy/cloudflare/deploy.sh`.
-  It builds for mainnet and deploys `app.jsonc` and then `wrangler.jsonc`.
+  It builds for mainnet and deploys `app.jsonc` and then `wrangler.jsonc` via
+  `wrangler versions upload` and `versions deploy` (set `DEPLOY_ROUTES=1` for
+  first-time zone route setup).
   Cache headers are set in each build's `_headers`. Files with hashed names
   are `immutable`; the pages and `sw.js` are `no-cache`.
 - **Testnet builder**: GitHub Pages, deployed by `.github/workflows/pages.yml`
