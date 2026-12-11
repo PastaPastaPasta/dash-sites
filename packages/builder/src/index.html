@@ -12,72 +12,77 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="top">
-  <a class="mark" href="./">Dash Sites</a>
+<header class="masthead">
+  <a class="mark" href="./"><svg aria-hidden="true" viewBox="0 0 44 32"><path fill="currentColor" d="M9 1h22c10 0 14 5 11 15S36 31 25 31H1l2-7h21c6 0 8-2 10-8s0-8-5-8H7zM4 12h17l-2 7H2z"/></svg>Dash Sites</a>
   <span class="net" id="net" title="The Dash network this builder publishes to"></span>
   <nav>
-    <a href="https://github.com/PastaPastaPasta/dash-sites#readme">How it works</a>
+    <a href="https://github.com/PastaPastaPasta/dash-sites#publish-a-site" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>How it works</span></a>
+    <button type="button" id="account" class="second" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8V6H5a2 2 0 0 1 0-4h12v4M3 4v15q0 2 2 2h15v-5M21 11h-4a2.5 2.5 0 0 0 0 5h4z"/></svg><span id="account-label">Sign in</span></button>
   </nav>
 </header>
 
-<main class="bench">
-<div class="work">
-  <h1 class="address" aria-live="polite"><span id="addr-label" class="blank">yourname</span><span class="tld">.dash</span></h1>
-  <p class="lede">Build a website and publish it under your Dash name. It is stored on Dash Platform and paid for once, with no hosting bill, and anyone can open it at <b id="addr-url"></b>.</p>
-  <p class="hint" id="net-note"></p>
-
+<main class="bench blank">
+  <p class="error" id="net-note" role="status"></p>
   <section class="step" id="step-content">
-    <h2><span class="n">1</span>Make your site</h2>
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" id="tab-write" aria-selected="true" aria-controls="panel-write">Build it here</button>
-      <button type="button" role="tab" id="tab-upload" aria-selected="false" aria-controls="panel-upload">Upload or import</button>
-    </div>
-    <div id="panel-write" role="tabpanel" aria-labelledby="tab-write">
-      <div id="start">
-        <p class="hint">Pick a starting point. Everything in it can be changed: drag blocks around, type straight into the page, add pages and posts.</p>
-        <div id="templates" class="templates"></div>
-        <div class="actions">
-          <button type="button" class="second" id="blank-page">Start with a blank page</button>
-        </div>
-      </div>
-      <div id="site-card" class="card" hidden>
+    <div id="panel-write">
+      <div class="intro">
+        <h1 id="site-title">Create your site</h1>
+        <p class="lede">Publish under your <strong>.dash</strong> name. Pay once, no monthly hosting fees.</p>
         <p class="status" id="page-summary"></p>
         <div class="actions">
-          <button type="button" id="edit-page">Open the editor</button>
-          <button type="button" class="quiet" id="clear-page">Start over</button>
+          <button type="button" id="blank-page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Start blank</span></button>
+          <button type="button" id="edit-page" hidden><span>Edit site</span></button>
+          <button type="button" class="second" id="compare" aria-haspopup="dialog" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Templates</button>
+          <button type="button" class="second" id="tab-upload"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>Import site</button>
+          <button type="button" class="second" id="open-existing" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6q0-2 2-2h5l2 3h7q2 0 2 2v2M3 19l3-8h16l-3 9H4z"/></svg>Open existing</button>
         </div>
-        <label id="themes-label">Look</label>
+      </div>
+      <p class="error" id="page-error" role="alert"></p>
+      <div id="start">
+        <div class="tools">
+          <div id="categories" role="group" aria-label="Template categories"></div>
+          <select id="category" aria-label="Template category"></select>
+          <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg><input type="search" id="search" aria-label="Search templates" placeholder="Search templates"></label>
+        </div>
+        <div id="templates" class="templates"></div>
+        <div id="no-matches" hidden><p role="status">No matching templates</p><button type="button" class="second" id="reset-search">Show all templates</button></div>
+      </div>
+      <div id="site-card" hidden>
+        <p class="hint" id="page-draft"></p>
+        <p class="status" id="opened-site"></p>
+        <h2 id="themes-label">Theme</h2>
         <div id="themes" class="chips" role="radiogroup" aria-labelledby="themes-label"></div>
         <ul id="page-images" class="files" aria-label="Pictures and what storing each costs"></ul>
         <p class="status" id="page-cost"></p>
-        <p class="hint" id="page-draft"></p>
       </div>
-      <p class="error" id="page-error" role="alert"></p>
-      <details id="reopen">
-        <summary>Edit a site you built here before</summary>
-        <form id="reopen-form" class="inline">
-          <input id="reopen-name" type="text" placeholder="name.dash" spellcheck="false" autocapitalize="none" aria-label="Name of the site">
-          <button class="second">Open</button>
-        </form>
-        <p class="hint">Opens the site as it was published, with its pictures, from any device. Nothing is changed until you publish.</p>
-        <p class="status" id="reopen-status" aria-live="polite"></p>
-      </details>
     </div>
-    <div id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" hidden>
+    <dialog class="sheet" id="reopen" aria-labelledby="open-title">
+        <div class="sheet-head"><h2 id="open-title">Open a published site</h2><button class="dismiss" aria-label="Close" type="button">×</button></div>
+        <p>Enter the Dash name of a site made with this builder. You can edit a copy before publishing any changes.</p>
+        <form id="reopen-form" class="inline">
+          <input id="reopen-name" type="text" placeholder="name.dash" spellcheck="false" autocapitalize="none" aria-label="Name of the site" autofocus required>
+          <button>Open</button>
+        </form>
+        <p class="status" id="reopen-status" aria-live="polite"></p>
+    </dialog>
+    <div id="panel-upload" hidden>
+      <button type="button" class="quiet" id="tab-write">← Back to builder</button>
+      <h1>Import a site</h1>
       <div id="drop" class="drop">
-        <p><b>Drop a folder or a .zip here</b></p>
-        <p class="hint">A static site: an index.html and whatever it needs. The output of any site generator works.</p>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>
+        <p><b>Drop a folder or ZIP file here</b></p>
+        <p class="hint">Include an index.html file and its assets.</p>
         <div class="actions">
           <label class="filepick">Choose a folder<input id="pick-folder" type="file" webkitdirectory multiple></label>
           <label class="filepick">Choose a .zip<input id="pick-zip" type="file" accept=".zip,application/zip"></label>
         </div>
       </div>
-      <label for="import-url">Or fetch it from an address</label>
+      <label for="import-url">Or import from a URL</label>
       <form id="import-form" class="inline">
-        <input id="import-url" type="text" inputmode="url" placeholder="github.com/you/site, a .zip link or ipfs://…" spellcheck="false" autocapitalize="none">
+        <input id="import-url" type="text" inputmode="url" placeholder="github.com/you/site" spellcheck="false" autocapitalize="none">
         <button class="second" id="import-button">Fetch</button>
       </form>
-      <p class="hint">A GitHub repository, a GitHub Pages site, a link to a .zip, or an IPFS address. To replace a published site with a newer copy, fetch it again and publish.</p>
+      <p class="hint">Supports GitHub repositories, GitHub Pages, ZIP links and IPFS. Imported files stay in this tab only.</p>
       <p class="status" id="import-status" aria-live="polite"></p>
       <ul class="warnings" id="import-notes"></ul>
       <p class="status" id="upload-status"></p>
@@ -90,18 +95,33 @@
       <summary>Keep large files outside Dash Platform</summary>
       <div id="outside-panel"></div>
     </details>
+    <div class="actions" id="review-actions" hidden>
+      <button type="button" id="review" aria-haspopup="dialog">Review &amp; publish →</button>
+      <button type="button" class="quiet" id="clear-page">Start over</button>
+    </div>
   </section>
 
+<aside class="preview" aria-label="Preview">
+  <div class="browser">
+    <div class="bar"><span id="preview-url"></span><button type="button" class="quiet" id="phone" aria-pressed="false">Phone view</button></div>
+    <iframe id="frame" sandbox="" title="Preview of your site"></iframe>
+  </div>
+  <p class="hint" id="preview-note">Preview only. Links between pages work here, but scripts don’t run.</p>
+</aside>
+</main>
+
+<dialog id="publishing" class="sheet" aria-labelledby="publish-title">
+  <div class="sheet-head"><h2 id="publish-title">Sign in</h2><span class="net" id="publish-network"></span><button class="dismiss" aria-label="Close" type="button">×</button></div>
+  <p class="status" id="signed-out" role="status"></p>
   <section class="step" id="step-signin">
-    <h2><span class="n">2</span>Sign in with your Dash identity</h2>
     <div id="signin-ways">
       <div id="wallet-start">
-        <p>Approve Dash Sites in DashPay, on your phone or your computer. Your keys stay in the wallet: this page gets a key that can only publish sites, with a spending limit and an end date you set.</p>
+        <p>Connect your wallet to choose a Dash name and publish. Your keys stay in DashPay. You set a spending limit and an expiration date.</p>
         <div class="actions">
           <button type="button" id="wallet-button">Sign in with DashPay</button>
         </div>
         <p class="hint" id="wallet-polls" hidden>Your site has a poll or says who may comment, so DashPay asks for two keys in one approval: one that publishes sites, and one that can write only comments and polls: open polls, set who may comment, moderate, comment and vote, on any Dash Site.</p>
-        <p class="hint">Works with DashPay for Android 11.9.2 or later, Dash Wallet for iOS 9.1.4 or later and the desktop Dash Wallet (DashPay Desktop) 1.0.0-rc.2 or later.</p>
+        <details><summary>Supported wallets</summary><p class="hint">DashPay for Android 11.9.2 or later, Dash Wallet for iOS 9.1.4 or later and DashPay Desktop 1.0.0-rc.2 or later.</p></details>
         <!--testnet--><p class="hint" id="wallet-testnet" hidden>This builder publishes to testnet, which needs DashPay's testnet build: the <code>-testnet.apk</code> on the <a href="https://github.com/dashpay/dash-wallet/releases/latest" target="_blank" rel="noopener">DashPay Wallet releases</a> page. On a computer, switch the desktop wallet to Testnet.</p><!--/testnet-->
       </div>
       <div id="wallet-request" class="scan" hidden>
@@ -143,7 +163,6 @@
         </form>
       </details>
     </div>
-    <p class="status" id="signed-out" role="status"></p>
     <div class="done" hidden>
       <p>Signed in as <code id="who"></code></p>
       <p>Balance <b id="balance"></b></p>
@@ -154,7 +173,7 @@
   </section>
 
   <section class="step" id="step-name" inert>
-    <h2><span class="n">3</span>Choose the name</h2>
+    <h2>Choose a Dash name</h2>
     <div id="names" class="chips" role="radiogroup" aria-label="Your names"></div>
     <p class="hint" id="names-empty" hidden>This identity has no names yet. Register one below.</p>
     <form id="register" class="inline">
@@ -177,11 +196,11 @@
   </section>
 
   <section class="step" id="step-publish" inert>
-    <h2><span class="n">4</span>Publish</h2>
+    <h2>Review publication</h2>
+    <b id="addr-url"></b>
     <p id="cost" class="status"></p>
     <button id="publish" disabled>Publish</button>
     <progress id="progress" max="1" value="0" hidden></progress>
-    <p class="status" id="publish-status" aria-live="polite"></p>
     <p class="error" id="publish-error" role="alert"></p>
     <div id="result" class="result" hidden>
       <p><b>Published.</b> Open <a id="result-link" target="_blank" rel="noopener"></a></p>
@@ -197,16 +216,8 @@
       <p class="status" id="manage-status" aria-live="polite"></p>
     </details>
   </section>
-</div>
-
-<aside class="preview" aria-label="Preview">
-  <div class="browser">
-    <div class="bar"><span class="lock" aria-hidden="true"></span><span id="preview-url"></span></div>
-    <iframe id="frame" sandbox="" title="Preview of your site"></iframe>
-  </div>
-  <p class="hint" id="preview-note">Your site as it will look. Links between its pages work here; scripts do not run in the preview.</p>
-</aside>
-</main>
+  <p class="status" id="publish-status" aria-live="polite"></p>
+</dialog>
 
 <script type="module" src="assets/app.js"></script>
 </body>

@@ -9,7 +9,7 @@ import { emptyPageModel, imagePaths, isBlankModel, MAX_INVITED, MAX_MODERATORS, 
 import { describeSite, renderPreview, renderSite, type SocialScripts } from './page/render.js';
 import { starterPage, TEMPLATES, type Template } from './page/templates.js';
 import { adopt, keepPublishedIn, moderationChanges, moderationOfModel, publishedIsNewer, savePublished, newPolls, onPublishedChange, pollsCredits, publishedFor, setPublished, sitePolls, socialReady, type HeldModeration, type ModerationSpec, type PollSpec } from './page/social.js';
-import { THEMES, type Theme } from './page/theme.js';
+import { swatch, THEMES, type Theme } from './page/theme.js';
 import { mountTemplates } from './templates-ui.js';
 import type { KeyValue } from './wallet.js';
 
@@ -49,7 +49,7 @@ let model: PageModel;
 let draftNote = '';
 let reader: Promise<EvoReader> | undefined;
 let revision = 0;
-let reopening = false;
+let reopening: symbol | undefined;
 let editing = false;
 
 /** The files of the site being built, or none while it is empty. */
@@ -148,25 +148,34 @@ export function setPageModel(next: PageModel): void {
 }
 
 function renderThemes(): void {
-  $('themes').replaceChildren(
-    ...(Object.keys(THEMES) as Theme[]).map((theme) => {
+  const group = $('themes');
+  if (!group.childElementCount) {
+    for (const theme of Object.keys(THEMES) as Theme[]) {
       const button = document.createElement('button');
       button.type = 'button';
+      button.value = theme;
       button.setAttribute('role', 'radio');
-      button.setAttribute('aria-checked', String(model.theme === theme));
       button.title = THEMES[theme].hint;
       button.textContent = THEMES[theme].label;
+      const colors = swatch(theme)[0]!;
+      button.style.setProperty('--sample', colors.bg);
+      button.style.setProperty('--accent', colors.accent);
       button.addEventListener('click', () => setPageModel({ ...model, theme }));
-      return button;
-    }),
-  );
+      group.append(button);
+    }
+  }
+  for (const button of group.querySelectorAll('button')) button.setAttribute('aria-checked', String(button.value === model.theme));
 }
 
 function render(): void {
   const blank = isBlankModel(model);
   $('start').hidden = !blank;
   $('site-card').hidden = blank;
-  $('page-summary').textContent = blank ? '' : `Your site: ${describeSite(model)}.`;
+  $('site-title').textContent = blank ? 'Create your site' : 'Your draft';
+  $('blank-page').hidden = !blank;
+  $('edit-page').hidden = blank;
+  $('compare').hidden = blank;
+  $('page-summary').textContent = blank ? '' : describeSite(model);
   if (!blank) renderThemes();
   const stored = new Map(siteAssets().map((asset) => [asset.path, asset]));
   const used = imagePaths(model);
@@ -190,21 +199,22 @@ function render(): void {
 }
 
 /** The editor is open, or a published site is being read into the page: a publish must not change the page under either. */
-export const pageEditing = (): boolean => editing || reopening;
+export const pageEditing = (): boolean => editing || !!reopening;
 
 async function openEditor(button: HTMLButtonElement): Promise<void> {
-  if (reopening || editing) return;
+  if (pageEditing()) return;
   if (options.publishing()) {
     $('page-error').textContent = 'Your site is being published. Open the editor when that is done.';
     return;
   }
-  const text = button.textContent;
+  const caption = button.querySelector('span')!;
+  const text = caption.textContent;
   button.disabled = true;
-  button.textContent = 'Loading the editor…';
+  caption.textContent = 'Opening…';
   $('page-error').textContent = '';
   try {
     const editor = await import('./editor/editor.js');
-    if (reopening || options.publishing()) return;
+    if (pageEditing() || options.publishing() || $('panel-write').hidden || document.querySelector('dialog[open]')) return;
     if (isBlankModel(model)) setPageModel(starterPage(model.theme));
     editor.openEditor({
       model,
@@ -215,19 +225,22 @@ async function openEditor(button: HTMLButtonElement): Promise<void> {
       onChange: setPageModel,
       onClose: () => {
         editing = false;
-        $('edit-page').focus();
+        $(isBlankModel(model) ? 'blank-page' : 'edit-page').focus();
       },
     });
     editing = true;
   } catch (error) {
     $('page-error').textContent = `The editor did not load: ${message(error)}`;
   } finally {
-    button.disabled = reopening;
-    button.textContent = text;
+    button.disabled = false;
+    caption.textContent = text;
   }
 }
 
 function useTemplate(template: Template): void {
+  if (options.publishing() || pageEditing()) return;
+  if (!isBlankModel(model) && !confirm(`Replace your draft with the ${template.name} template? This cannot be undone.`)) return;
+  $('opened-site').textContent = '';
   setSiteAssets([]);
   setPageModel(keepingComments(template.build(options.network)));
   void openEditor($<HTMLButtonElement>('edit-page'));
@@ -247,10 +260,9 @@ async function reopen(input: string): Promise<void> {
   }
   if (!isBlankModel(model) && !confirm(`Replace the site you are building with the one published at ${name.label}.dash?`)) return;
   const button = $<HTMLFormElement>('reopen-form').querySelector('button') as HTMLButtonElement;
-  const edit = $<HTMLButtonElement>('edit-page');
   button.disabled = true;
-  edit.disabled = true;
-  reopening = true;
+  const request = Symbol();
+  reopening = request;
   const started = revision;
   status.textContent = `Reading ${name.label}.dash from Dash Platform…`;
   try {
@@ -265,6 +277,8 @@ async function reopen(input: string): Promise<void> {
     const open = asked.length > 0 ? await options.pollsOpen(opened.siteId, asked).catch(() => [] as string[]) : [];
     const preferred = [...opened.model.site.moderators, ...opened.model.site.invited].map(({ name }) => name);
     const moderation = socialReady(options.network) ? await options.moderationOpen(opened.siteId, preferred) : undefined;
+    const dialog = $<HTMLDialogElement>('reopen');
+    if (!dialog.open || reopening !== request) return;
     if (revision !== started) {
       status.textContent = `The site you are building changed while ${opened.name} was being read, so it was not replaced. Open ${opened.name} again to load it.`;
       return;
@@ -280,12 +294,15 @@ async function reopen(input: string): Promise<void> {
     const lost = opened.lost.length === 0 ? '' : ` ${opened.lost.length === 1 ? 'One image is' : `${opened.lost.length} images are`} kept outside Platform and could not be fetched (${opened.lost.join(', ')}); add ${opened.lost.length === 1 ? 'it' : 'them'} again in the editor.`;
     const unnamed = kept > 0 ? ` ${kept === 1 ? 'One identity it lists for comments is' : `${kept} identities it lists for comments are`} not shown in the editor (no Dash name now, or past its limits of ${MAX_MODERATORS} moderators and ${MAX_INVITED} invited); publishing from here leaves ${kept === 1 ? 'it' : 'them'} on the list as ${kept === 1 ? 'it is' : 'they are'}.` : '';
     status.textContent = `Opened the site published at ${opened.name}${moderation ? ', with who may comment as Dash Platform holds it' : ''}. Publishing again stores only what changed.${unkept}${dropped}${lost}${unnamed}`;
+    $('opened-site').textContent = status.textContent;
+    dialog.close();
   } catch (error) {
-    status.textContent = message(error);
+    if (reopening === request) status.textContent = message(error);
   } finally {
-    reopening = false;
-    button.disabled = false;
-    edit.disabled = false;
+    if (reopening === request) {
+      reopening = undefined;
+      button.disabled = false;
+    }
   }
 }
 
@@ -294,6 +311,12 @@ export function mountPageTab(given: PageTabOptions): void {
   const draft = loadPageDraft(options.storage);
   model = draft.model;
   if (draft.newer) draftNote = DRAFT_NOTES.newer;
+  window.addEventListener('beforeunload', (event) => {
+    if (draftNote && draftNote !== DRAFT_NOTES.saved && !isBlankModel(model)) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
   if (socialReady(options.network)) keepPublishedIn(options.storage);
   setSiteAssets(draft.assets);
   onSiteAssetsChange(changed);
@@ -308,9 +331,19 @@ export function mountPageTab(given: PageTabOptions): void {
   for (const id of ['edit-page', 'blank-page']) $(id).addEventListener('click', (event) => void openEditor(event.currentTarget as HTMLButtonElement));
   $('clear-page').addEventListener('click', () => {
     if (confirm('Throw this site away and start over with a template? This cannot be undone.')) {
+      $('opened-site').textContent = '';
       setSiteAssets([]);
       setPageModel(keepingComments(emptyPageModel(model.theme)));
+      $('blank-page').focus();
     }
+  });
+  $('open-existing').addEventListener('click', () => {
+    $('reopen-status').textContent = '';
+    $<HTMLDialogElement>('reopen').showModal();
+  });
+  $('reopen').addEventListener('close', () => {
+    reopening = undefined;
+    $('reopen-form').querySelector('button')!.disabled = false;
   });
   $('reopen-name').addEventListener('input', (event) => delete (event.target as HTMLElement).dataset.suggested);
   $<HTMLFormElement>('reopen-form').addEventListener('submit', (event) => {

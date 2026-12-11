@@ -282,11 +282,13 @@ async function signInBuilder(page) {
 
 /** Publishes from a builder page and waits for the result; returns the status, or throws with the error shown. */
 async function publishFrom(page) {
+  await page.click('#review');
   await page.locator('#publish:not([disabled])').waitFor({ timeout: 120000 });
   await page.click('#publish');
   await page.waitForFunction(() => !document.querySelector('#progress:not([hidden])') && ((document.querySelector('#publish-error')?.textContent ?? '') !== '' || !document.querySelector('#result[hidden]')), undefined, { timeout: 600000 });
   const failed = await page.textContent('#publish-error');
   if (failed) throw new Error(`publishing failed: ${failed}`);
+  await page.click('#publishing .dismiss');
   return page.textContent('#publish-status');
 }
 
@@ -327,6 +329,7 @@ try {
   await make.keyboard.press('Escape');
   await closeEditor(make);
 
+  await make.click('#review');
   check(await make.isVisible('#wallet-polls'), `before signing in, the builder says why it will ask for two keys: "${await make.textContent('#wallet-polls')}"`);
   const ownerGrant = await signInBuilder(make);
   check(ownerGrant.keyIds.length === 2, `the builder asked for two keys in one approval and got ${ownerGrant.keyIds.length}`);
@@ -348,6 +351,7 @@ try {
   const failed = await make.textContent('#publish-error');
   check(!failed && /Opened its poll/.test(published) && /Wrote who may comment|already as set/.test(published), `published: ${published}${failed ? ` (error: ${failed})` : ''}`);
   if (failed) throw new Error(`publishing failed: ${failed}`);
+  await make.click('#publishing .dismiss');
 
   step('a visitor signs in on the page and comments: the comment waits for approval');
   const visitorContext = await context(visitor);
@@ -485,7 +489,7 @@ try {
   step('another browser opens the site for editing and reads who may comment back; the owner invites only some');
   const fresh = await (await context(undefined)).newPage();
   await fresh.goto(builderUrl);
-  await fresh.click('#reopen summary');
+  await fresh.click('#open-existing');
   await fresh.fill('#reopen-name', `${label}.dash`);
   await fresh.locator('#reopen-form button').click();
   await fresh.waitForFunction(() => /^Opened the site published at|cannot|not/.test(document.querySelector('#reopen-status')?.textContent ?? ''), undefined, { timeout: 240000 });
@@ -515,7 +519,9 @@ try {
   step('another browser takes the moderator off; two unrelated publishes from the first browser do not bring them back');
   await fresh.keyboard.press('Escape');
   await closeEditor(fresh);
+  await fresh.click('#review');
   await signInBuilder(fresh);
+  await fresh.click('#publishing .dismiss');
   await fresh.click('#edit-page');
   await fresh.waitForSelector('.ed .dsp', { timeout: 60000 });
   await openDesign(fresh);
