@@ -101,9 +101,10 @@ const fingerprint = (name, bytes) => {
 };
 const fontFile = join(dirname(require.resolve('@fontsource-variable/bricolage-grotesque/package.json')), 'files', 'bricolage-grotesque-latin-wght-normal.woff2');
 const font = fingerprint('bricolage.woff2', readFileSync(fontFile));
+const artwork = fingerprint('canvas.svg', readFileSync(join(root, 'src', 'canvas.svg')));
 const css = readFileSync(join(root, 'src', 'styles.css'), 'utf8');
 if (!css.includes('url(assets/bricolage.woff2)')) throw new Error('builder: styles.css no longer loads the font from assets/bricolage.woff2');
-const styles = fingerprint('styles.css', css.replace('url(assets/bricolage.woff2)', `url(${font.slice('assets/'.length)})`));
+const styles = fingerprint('styles.css', css.replace('assets/bricolage.woff2', font.slice('assets/'.length)).replace('assets/canvas.svg', artwork.slice('assets/'.length)));
 const icon = fingerprint('icon.svg', readFileSync(join(root, 'src', 'icon.svg')));
 const script = Object.entries(result.metafile.outputs).find(([, output]) => output.entryPoint === 'src/main.ts')?.[0];
 if (!script) throw new Error('builder: no app entry in the esbuild output');

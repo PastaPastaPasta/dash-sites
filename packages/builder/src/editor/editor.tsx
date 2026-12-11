@@ -650,8 +650,8 @@ function Bar() {
           <Icon d={GLYPHS.eye} size={18} />
           <span className="ed-btn-text">Preview</span>
         </button>
-        <button type="button" className="ed-done" onClick={done}>
-          Done
+        <button type="button" className="ed-done" onClick={done} title="Return to your draft to review and publish">
+          Review →
         </button>
       </div>
     </div>
@@ -781,6 +781,7 @@ export function openEditor(options: EditorOptions): void {
   element.setAttribute('aria-modal', 'true');
   element.setAttribute('aria-label', 'Site editor');
   document.body.append(element);
+  for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main')) area.inert = true;
   document.documentElement.classList.add('editing');
   host = element;
   root = createRoot(element);
@@ -788,6 +789,7 @@ export function openEditor(options: EditorOptions): void {
     root?.unmount();
     root = undefined;
     element.remove();
+    for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main')) area.inert = false;
     host = undefined;
     document.documentElement.classList.remove('editing');
     options.onClose();

@@ -46,7 +46,7 @@ try {
   page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
   page.on('pageerror', (e) => problems.push(e.message));
   await page.goto(builderUrl ?? `http://127.0.0.1:${server.address().port}/`);
-  check(await page.isVisible('#wallet-button') && !(await page.isVisible('#signin')), 'signing in with a mobile wallet is the first choice, with the private key form folded away');
+  check(await page.isVisible('#account') && !(await page.isVisible('#publishing')), 'a visitor can build without signing in');
   if (shots) await page.screenshot({ path: join(shots, 'builder-start.png') });
 
   const stamp = new Date().toISOString();
@@ -61,6 +61,8 @@ try {
   await preview.filter({ hasText: heading }).waitFor();
   check((await preview.textContent()) === heading, 'the preview shows the edited Journal home page');
 
+  await page.click('#review');
+  check(await page.isVisible('#wallet-button') && !(await page.isVisible('#signin')), 'signing in with a mobile wallet is the first choice, with the private key form folded away');
   if (withWallet) {
     const { approve } = await import('./wallet-responder.mjs');
     await page.click('#wallet-button');
@@ -79,6 +81,7 @@ try {
     check(await page.isVisible('#allowance'), `signed in with the wallet's key: ${await page.textContent('#allowance-left')}`);
     check(!(await page.isVisible('#register')), 'a wallet sign-in does not offer to register names');
     await page.reload();
+    await page.click('#account');
     await signedIn(page);
     check((await page.textContent('#who')) === granted.identityId, 'a reload keeps the wallet sign-in for this tab');
   } else {
@@ -100,7 +103,7 @@ try {
   }
   await chip.click();
   await page.waitForSelector('#step-publish:not([inert])');
-  check((await page.textContent('#addr-label')) === label, `the address shows ${label}.dash`);
+  check((await page.textContent('#addr-url')) === `${label}.${gateway}`, `the address shows ${label}.${gateway}`);
 
   await page.locator('#cost').filter({ hasText: /About [\d.]+ DASH to publish, paid once/ }).waitFor();
   check(true, `cost: ${await page.textContent('#cost')}`);
@@ -138,7 +141,7 @@ try {
 
   const fresh = await (await browser.newContext({ viewport: { width: 1280, height: 900 }, ...scheme })).newPage();
   await fresh.goto(builderUrl ?? `http://127.0.0.1:${server.address().port}/`);
-  await fresh.click('#reopen summary');
+  await fresh.click('#open-existing');
   await fresh.fill('#reopen-name', `${label}.dash`);
   await fresh.click('#reopen-form button');
   await fresh.waitForFunction(() => /^(Opened|.*(not|no|cannot))/.test(document.getElementById('reopen-status')?.textContent ?? '') && !/^Reading/.test(document.getElementById('reopen-status').textContent), undefined, { timeout: 180000 });
@@ -151,8 +154,9 @@ try {
   if (withWallet) {
     await page.click('#signout');
     check(await page.isVisible('#wallet-button'), 'signing out returns to the sign-in choice');
-    check((await page.isVisible('#register')) && !(await page.isVisible('#wallet-names')) && !(await page.isVisible('#names-empty')), 'and the name step forgets the wallet session');
+    check(await page.isHidden('#step-name') && await page.locator('#register:not([hidden])').count() === 1 && await page.locator('#names button').count() === 0, 'and the name step forgets the wallet session');
     await page.reload();
+    await page.click('#account');
     check(await page.isVisible('#wallet-button'), 'and a reload stays signed out');
   }
 } finally {
