@@ -22,7 +22,7 @@ import type { DomainRecord, NameRecord, PlatformReader, PlatformWriter, ProofMet
 import { LOCAL_QUORUM_URL, withLocalQuorums, type SnapshotSource } from './chain/quorums.js';
 
 const PAGE = 100;
-const PROTOCOL_VERSION = 14;
+const PROTOCOL_VERSION = 15;
 
 export type Where = [string, string, unknown];
 
