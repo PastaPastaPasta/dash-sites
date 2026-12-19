@@ -3,7 +3,7 @@ import type { Network } from './config.js';
 
 export interface KnownContract {
   version: number;
-  /** The contract serialized for protocol version 14, base64. */
+  /** The contract serialized for protocol version 15, base64. */
   bytes: string;
 }
 

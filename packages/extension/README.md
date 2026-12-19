@@ -104,7 +104,7 @@ alice.dash ──DNR──▶ site.html#alice.dash/            (extension page, 
   the same roots mean the same quorums and entries. If the list being read
   fails or does not check out, or is not done 2.5 s after a head waits on it,
   a waiting node sends its whole list.
-- **Into the SDK.** evo-sdk 5.1.0 in trusted mode is pointed at
+- **Into the SDK.** evo-sdk 5.1.2 in trusted mode is pointed at
   `https://quorums.dash-sites.invalid`. A `fetch` hook (`withLocalQuorums`)
   answers `/quorums` and `/previous` from the proven list, so that request
   never leaves the background worker. When the SDK meets a quorum it has no key for, it asks

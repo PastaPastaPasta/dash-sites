@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { DPNS_CONTRACT_ID, readerConfig } from '@dash-sites/core';
 import { connectSdk } from '@dash-sites/core/evo';
 
-const PROTOCOL_VERSION = 14;
+const PROTOCOL_VERSION = 15;
 const out = {};
 for (const network of ['testnet', 'mainnet']) {
   const config = readerConfig(network);

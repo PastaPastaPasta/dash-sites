@@ -20,7 +20,7 @@ import {
   type SiteBundle,
 } from '../src/index.js';
 
-const PROTOCOL_VERSION = 14;
+const PROTOCOL_VERSION = 15;
 const OWNER = base58.encode(new Uint8Array(32).fill(8));
 const ID = base58.encode(new Uint8Array(32).fill(7));
 
