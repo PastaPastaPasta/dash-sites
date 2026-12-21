@@ -45,7 +45,7 @@ export function formatDash(credits: bigint): string {
   return `${negative ? '-' : ''}${whole}.${fraction} DASH`;
 }
 
-/** Platform's storage price (protocol 14). A delete returns it, less what was already paid out. */
+/** Platform's storage price (protocol 15). A delete returns it, less what was already paid out. */
 export const STORAGE_CREDITS_PER_BYTE = 27_000n;
 
 /**

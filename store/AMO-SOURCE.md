@@ -30,9 +30,9 @@ The last line should print the same hash as the uploaded file
 
 | File | Source |
 | --- | --- |
-| `background.js` | `packages/extension/src/background.ts` and what it imports (`packages/core/src`, `@dashevo/evo-sdk` 5.1.0, `@dashevo/x11-hash-js` 1.0.2, `@noble/hashes`, `@noble/secp256k1`, `@scure/base`, `brotli`, `fflate`), bundled by `packages/extension/build.mjs` |
+| `background.js` | `packages/extension/src/background.ts` and what it imports (`packages/core/src`, `@dashevo/evo-sdk` 5.1.2, `@dashevo/x11-hash-js` 1.0.2, `@noble/hashes`, `@noble/secp256k1`, `@scure/base`, `brotli`, `fflate`), bundled by `packages/extension/build.mjs` |
 | `site.js`, `popup.js`, `options.js`, `chunks/*` | `packages/extension/src/{site,popup,options}.ts` and their imports (including `es-module-lexer`) |
-| `verifier.wasm` | Taken unchanged from `@dashevo/evo-sdk` 5.1.0 on npm (`dist/evo-sdk.module.js` carries it as base64 of gzip). Its source is [dashpay/platform](https://github.com/dashpay/platform) (`packages/wasm-sdk`). `scripts/evo-wasm.mjs` extracts it so the background page compiles it from a file. |
+| `verifier.wasm` | Taken unchanged from `@dashevo/evo-sdk` 5.1.2 on npm (`dist/evo-sdk.module.js` carries it as base64 of gzip). Its source is [dashpay/platform](https://github.com/dashpay/platform) (`packages/wasm-sdk`). `scripts/evo-wasm.mjs` extracts it so the background page compiles it from a file. |
 | `x11.wasm` | Copied unchanged from `packages/core/x11/x11.wasm` in this source archive. Built from the C sources in `packages/core/x11/` (`packages/core/x11/build.sh`, sphlib X11 as Dash Core v20.0.0 ships it) to speed up Dash Core block-header proof-of-work hashing in the background worker. |
 | `*.html`, `*.css`, `icons/*`, `manifest.json` | `packages/extension/static/` (the build adds the version and the Firefox settings to `manifest.json`) |
 

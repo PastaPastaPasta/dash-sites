@@ -757,16 +757,16 @@ Mainnet registration is not approved. These have to be decided first:
 
 1. **The lock is permanent.** Once registered read-only, no limit, index,
    rule or mistake can be changed on mainnet. Everything in §1 is final.
-2. **Protocol 14.** Mainnet runs protocol 14; testnet runs 15, where this was
-   rehearsed. Platform documents every keyword used (`refersTo` with
+2. **Protocol 15.** Mainnet and testnet run protocol 15. The testnet rehearsal
+   covered the Platform writes described here. Platform documents every keyword
+   used (`refersTo` with
    `anyOf`, with `findBy` on `$ownerId`, and by `$id` with `where` equalities
    and a `const`; `countOf`, `referenced`, `ifThen`, `countPresent`) as
    available from 14, and the schema
    parses under both in the tests, but no write has been judged on 14. If one
    rule behaved differently there, a read-only contract could not be fixed:
-   rehearse on a protocol 14 network first (a devnet, or a test in
-   `dashpay/platform` like `contract/platform-upgrade-test.patch`), or wait
-   for mainnet to reach 15.
+   rehearse on a protocol 15 network first (a devnet, or a test in
+   `dashpay/platform` like `contract/platform-upgrade-test.patch`).
 3. **No real wallet has been used.** Every sign-in in the tests was answered
    by `e2e/wallet-responder.mjs`. How DashPay shows a request labelled
    "Comments and votes, kept by alice.dash", a key per site, and the
@@ -820,7 +820,7 @@ gone.
 | `/dash-social.js`: draws the widgets and the dialog, knows who is signed in | in the site | 50.9 KB (16.1 KB); was 47.0 KB before the third registration, 33.0 KB with a write site | a page with one of the three tags |
 | `/dash-social-read.js`: proved reads (`@dash-sites/core/social` and the name resolver), the connection | in the site | 51.9 KB (18.0 KB); was 48.9 KB, 29.6 KB with a write site | when a comments or poll widget comes within 300 px of view, or the visitor acts |
 | `/dash-social-write.js`: App Connect sign-in, the QR code, the checks before paying, signing | in the site | 70.2 KB (24.3 KB); was 67.5 KB; new with the end of the write site | when the visitor signs in or writes |
-| `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` | named in the manifest by size and hashes (`ext`), stored nowhere | 15.0 MB (10.8 MB) | with the reader |
+| `/dash-evo-sdk.js`: `@dashevo/evo-sdk@5.1.2/dist/evo-sdk.module.js` | named in the manifest by size and hashes (`ext`), stored nowhere | 15.0 MB (10.8 MB) | with the reader |
 
 Measured from the testnet build of this branch. The writer's largest parts
 are the QR encoder (14.6 KB), App Connect (17 KB with its secp256k1) and
@@ -830,7 +830,7 @@ A page with only the Dash network numbers loads `/dash-widgets.js` and nothing
 else; a site with no social block stores none of the other files. A page with
 comments loads the reader when a widget comes within 300 px of view, and the
 writer only when the visitor signs in or writes. The SDK is the single
-`@dashevo/evo-sdk@5.1.0/dist/evo-sdk.module.js` file, named in the manifest
+`@dashevo/evo-sdk@5.1.2/dist/evo-sdk.module.js` file, named in the manifest
 with `ext`; the reasons for the single file over the split one are unchanged.
 
 ### 9.2 The thread key
