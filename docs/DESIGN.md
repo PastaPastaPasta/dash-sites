@@ -636,14 +636,12 @@ queries for browsers.
   DAPI, loads the manifest, fetches the chunks a request needs, and checks
   every chunk and file against its SHA-256 before answering. Anything that
   does not verify is refused.
-- **What the browser contacts**: the host for the shell; Dash Platform
-  evonodes (`<ip>:443`: on a name's first visit, nodes of the quorum key
-  service's masternode list plus two bundled seeds, then those of the proven
-  masternode list); on a name's first visit only, the quorum key service
-  `quorums.<network>.networks.dash.org`, whose keys are checked against the
-  chain proof (see §6); and,
-  only for a site whose manifest names external npm files (§3),
-  `cdn.jsdelivr.net`, and `unpkg.com` if jsDelivr fails. For a site that keeps
+- **What the browser contacts**: the browser fetches the shell from its host
+  and contacts Dash Platform evonodes from the bundled seeds and the proven
+  masternode list. On a fresh installation it also contacts the quorum service
+  `quorums.<network>.networks.dash.org` and nodes on its list (§6).
+  For external npm files (§3) it contacts `cdn.jsdelivr.net`, then
+  `unpkg.com` if jsDelivr fails. For a site that keeps
   files at places (§3) it also contacts those places: the HTTPS hosts the
   manifest lists and, for a file at an IPFS place, the npm CDNs for the IPFS
   client, the routing service and the providers that hold the file. Nothing
@@ -651,12 +649,12 @@ queries for browsers.
   external files; `e2e/elsewhere.mjs` prints the hosts the worker contacted
   for a site that keeps files at places and asserts that no recursive IPFS
   gateway is among them.
-- **Choosing nodes**: while the verifier downloads, the worker sends an empty
-  request to 10 nodes (12 on a first visit) and gives the SDK the first to answer
-  (`packages/shell/src/prefetch.ts`): those of the stored proof, or on a
-  name's first visit nodes of the quorum service's masternode list (enabled,
-  passing its version check, nearby by the CloudFront edge first) plus two
-  bundled seeds. Each document query then finds an open connection and a
+- **Choosing nodes**: while the verifier downloads, the worker races 10
+  bundled seeds and gives the SDK the first to answer
+  (`packages/shell/src/prefetch.ts`). On a fresh installation it races two
+  bundled seeds alongside 10 nodes from the quorum service's masternode list
+  (enabled, passing its version check, nearby by the CloudFront edge first).
+  Each document query then finds an open connection and a
   cached CORS preflight (DAPI allows 20 days; Chrome keeps 2 hours) instead of
   paying for both on a random, possibly distant node. With no node picked in
   time, the SDK gets 12 proven nodes (or seeds). After the first failed query
@@ -673,9 +671,9 @@ queries for browsers.
   re-hashed on every read. A worker that has just started serves nothing
   until Platform has answered: it keeps no record of the last site, because
   site code shares the origin and could have rewritten it, and showing a
-  remembered site would run that code before the check (§6). The cost is one
-  proof query (about a second) on the first page load after the browser has
-  stopped the worker, and no offline viewing. Until that answer arrives, a
+  remembered site would run that code before the check (§6). After a restart the
+  worker repeats the chain proof in parallel with the Platform query.
+  Offline viewing is unavailable. Until that answer arrives, a
   page load gets the bootstrap page, built into the worker, which shows
   progress and loads the site once the name is proved.
 - **Contracts**: the readers start from snapshots of the DPNS and dash-sites
@@ -784,12 +782,17 @@ gateway's shell. The details are in
   2. **Quorum public keys.** The worker proves them from the Dash chain, with
      the extension's code (§7): headers from a bundled checkpoint by proof of
      work, masternode lists from several DAPI nodes against the coinbase
-     roots, and a key only if every list holds it. The proof is stored per
-     origin. Proving from the checkpoint takes about two seconds, nearly all
-     of it waiting on nodes (tips, about 1,300 headers since the checkpoint, a
-     1.4 MB masternode list that DAPI takes about 0.35 s to build); hashing
-     the headers with X11 compiled to WebAssembly takes about 40 ms. So on a
-     name's first visit the SDK starts with the keys of
+     roots, and a key only if every list holds it. The worker keeps
+     its proof in memory. Site code can write to Cache Storage, so the
+     worker ignores any chain snapshot left there by an older build or a
+     previous owner. Every restart or update begins with the bundled
+     checkpoint and seeds, and waits for a proof before connecting the SDK.
+     Only later syncs in that same worker can reuse the verified headers,
+     lists, quorum keys and learned nodes.
+   - **First installation.** Proving from the checkpoint takes about two
+     seconds, mostly waiting for nodes to send headers and masternode lists.
+     Only an install event with no active worker enables the shortcut.
+     The SDK can start with keys from
      `quorums.<network>.networks.dash.org` (Dash Core Group, over TLS) while
      the proof runs. They reach the SDK through the same local hook as proven
      keys, which records each one it hands over. When the proof lands, each
@@ -797,21 +800,13 @@ gateway's shell. The details are in
      yet gets one more proof); if one is not, everything read is dropped as on
      an owner change, the pages that showed it are reset, and the site is read
      again under proven keys. From then on the hook hands over proven keys
-     only. A proof that cannot be made is retried four times; then the
+     only. If all four proof attempts fail, the
      service's keys are not used again and what they read is dropped. If the
      service does not answer, the first visit waits for the proof instead. So
      until the proof lands (about two seconds from the first visit's start,
      longer if the proof has to be retried), whoever controls the service could show a
      forged site, using its own nodes from the list it serves (two bundled
      seeds race too), which the proof then takes down.
-   - **The stored proof is not out of the site's reach.** Site code, and any
-     script a site loads, can write to its origin's Cache Storage, and so
-     replace the stored proof, whose chain tip, keys and nodes the next sync
-     builds on. The extension keeps its proof out of pages' reach; a static
-     host cannot. What such a proof can do stays on that origin, but it
-     includes a name that changes hands: a seller could leave keys and nodes
-     behind that keep proving their own record, so the change is not seen.
-     Re-proving from the bundled checkpoint at intervals would bound this.
   3. **Dash Platform's validators**, as for every Platform application.
 - **A name that changes hands**: one origin per name means a buyer's site would
   inherit what browsers stored for the seller's site. The worker saves one

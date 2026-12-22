@@ -2,14 +2,14 @@ import type { ChainSnapshot, SnapshotSource } from '@dash-sites/core/chain';
 
 export interface KeySourceOptions {
   /** The proof this worker has, if any. */
-  current(): Promise<ChainSnapshot | undefined>;
+  current(): ChainSnapshot | undefined;
   /** A proof, made now if there is none. */
   get(): Promise<ChainSnapshot>;
   /** A newer proof, for a quorum the SDK has no key for. */
   refresh(): Promise<ChainSnapshot>;
   /** The quorum service's keys, recorded as handed over so the proof can check them. */
   service(): Promise<ChainSnapshot>;
-  /** True once no proof could be made and the service's keys are not to be used. */
+  /** True on restarts and updates, or once all proof attempts have failed. */
   refused(): boolean;
   /** True while the SDK is connecting: its first asks are answered from what is there. */
   connecting(): boolean;
@@ -24,10 +24,11 @@ export interface KeySourceOptions {
  */
 export function keySource(options: KeySourceOptions): SnapshotSource {
   return async () => {
-    const proven = await options.current();
+    const proven = options.current();
     if (proven) return options.connecting() ? proven : options.refresh();
+    if (options.refused()) return options.get();
     const served = await options.service().catch(() => options.get());
-    const now = await options.current();
+    const now = options.current();
     if (now) return now;
     if (options.refused()) return options.get();
     return served;

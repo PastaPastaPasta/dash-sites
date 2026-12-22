@@ -1,18 +1,16 @@
-// Checks how dash.site's worker gets quorum keys:
-// 1. A first visit starts with the quorum service's keys, and the chain proof it runs alongside
-//    confirms them and is stored.
-// 2. The next visit to that name uses the stored proof only: no request to the quorum service.
-// 3. A first visit whose quorum service answer carries a forged key is reset once the proof lands,
-//    and the site is read again under proven keys.
+// A fresh installation checks provisional keys. A restarted worker must prove from the
+// checkpoint even when a page left a fresh-looking proof in the old cache entry.
 //   [E2E_HOST_MAP=127.0.0.1:8787] node e2e/shell-proof.mjs [name] [gateway-domain]
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright';
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS ??= '1';
+const { chromium } = await import('playwright');
 
 const name = process.argv[2] ?? 'easy4you';
 const gateway = process.argv[3] ?? 'dash.site';
-const origin = `https://${name}.${gateway}`;
+const scheme = /^localhost(:|$)/.test(gateway) ? 'http' : 'https';
+const origin = `${scheme}://${name}.${gateway}`;
 const args = process.env.E2E_HOST_MAP ? [`--host-resolver-rules=MAP ${gateway} ${process.env.E2E_HOST_MAP}, MAP *.${gateway} ${process.env.E2E_HOST_MAP}`, '--ignore-certificate-errors'] : [];
 const QUORUMS = /^https:\/\/quorums\.(mainnet|testnet)\.networks\.dash\.org\//;
 let failed = false;
@@ -21,43 +19,69 @@ const check = (ok, message) => {
   if (!ok) failed = true;
 };
 
-const loaded = (page) => page.waitForFunction(() => document.title !== 'Loading from Dash Platform' && document.readyState === 'complete', null, { timeout: 120000 });
-const storedProof = (page) => page.evaluate(async () => Boolean(await (await caches.open('dash-sites-shell')).match(`/chain/${location.hostname.endsWith('.localhost') ? 'testnet' : 'mainnet'}`)));
+const loaded = (page) => page.waitForFunction(() => location.pathname !== '/.well-known/dash/reset' && document.title !== 'Loading from Dash Platform' && document.readyState === 'complete', null, { timeout: 120000 });
+const launch = (profile) => chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, args });
 
 async function withProfile(run) {
   const profile = mkdtempSync(join(tmpdir(), 'dash-sites-shell-proof-'));
-  const context = await chromium.launchPersistentContext(profile, { channel: 'chromium', headless: true, args });
+  const context = await launch(profile);
   const events = [];
   context.on('console', (message) => {
     if (message.text().includes('served-keys-unconfirmed') || message.text().includes('chain-proof-failed')) events.push(message.text());
   });
   try {
-    return await run(context, events);
+    return await run(context, events, profile);
   } finally {
     await context.close();
     rmSync(profile, { recursive: true, force: true });
   }
 }
 
-await withProfile(async (context, events) => {
+async function readSite(context) {
   const page = await context.newPage();
   await page.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
   await loaded(page);
-  let proven = false;
-  for (let i = 0; i < 60 && !proven; i++, await page.waitForTimeout(500)) proven = await storedProof(page);
-  check(proven, 'a first visit stores the chain proof it ran alongside');
-  check(events.length === 0, `the quorum service's keys were all proven ${events.join(' ')}`);
+  const details = await context.newPage();
+  const response = await details.goto(`${origin}/.well-known/dash/site.json`);
+  const record = await response.json();
+  await details.close();
+  if (record.status !== 'ok' || record.servedBy !== 'browser') throw new Error(`Could not prove ${name}: ${JSON.stringify(record)}`);
+  return { page, record };
+}
 
-  const asked = [];
-  context.on('request', (request) => {
-    if (QUORUMS.test(request.url())) asked.push(request.url());
-  });
-  const next = await context.newPage();
-  await next.goto(`${origin}/`, { waitUntil: 'domcontentloaded' });
-  await loaded(next);
-  await next.reload({ waitUntil: 'load' });
-  await loaded(next);
-  check(asked.length === 0, `later visits ask the quorum service nothing ${asked.join(' ')}`);
+await withProfile(async (context, events, profile) => {
+  const { page, record } = await readSite(context);
+  const key = `/chain/${record.network}`;
+  const node = 'https://192.0.2.1:443';
+  const empty = await page.evaluate(async ({ key, node, network }) => {
+    const cache = await caches.open('dash-sites-shell');
+    const before = await cache.match(key);
+    await cache.put(key, Response.json({
+      version: 1, network, syncedAt: Number.MAX_SAFE_INTEGER,
+      nodes: [node], learnedSeeds: [node],
+      quorums: [{ quorumHash: '11'.repeat(32), publicKey: '22'.repeat(48) }],
+    }));
+    return !before;
+  }, { key, node, network: record.network });
+  check(empty, 'the worker did not save its proof in Cache Storage');
+  check(events.length === 0, `first visit had no proof failures ${events.join(' ')}`);
+  await context.close();
+
+  const restarted = await launch(profile);
+  try {
+    const requests = [];
+    restarted.on('request', (request) => {
+      if (request.serviceWorker()) requests.push(new URL(request.url()));
+    });
+    const next = await readSite(restarted);
+    check(await next.page.evaluate(async (key) => Boolean(await (await caches.open('dash-sites-shell')).match(key)), key), 'the forged entry survived the restart');
+    check(requests.some((url) => url.pathname.endsWith('/subscribeToBlockHeadersWithChainLocks')), 'the restarted worker fetched headers');
+    check(requests.some((url) => url.pathname.endsWith('/subscribeToMasternodeList')), 'the restarted worker proved the list');
+    check(!requests.some((url) => url.origin === new URL(node).origin || QUORUMS.test(url.href)), 'the worker ignored the forged node and skipped the quorum service');
+    check(next.record.ownerId === record.ownerId, 'the restarted worker proved the same owner');
+  } finally {
+    await restarted.close();
+  }
 });
 
 await withProfile(async (context, events) => {
