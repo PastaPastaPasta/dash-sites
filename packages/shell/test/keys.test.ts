@@ -14,7 +14,7 @@ function worker(overrides: Partial<KeySourceOptions> = {}) {
   let answer!: (value: ChainSnapshot) => void;
   const service = vi.fn(() => new Promise<ChainSnapshot>((resolve) => (answer = resolve)));
   const options: KeySourceOptions = {
-    current: async () => proven,
+    current: () => proven,
     get: async () => (proven ??= proof),
     refresh: async () => fresh,
     service,
@@ -35,6 +35,12 @@ function worker(overrides: Partial<KeySourceOptions> = {}) {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the keys the SDK is handed', () => {
+  it('waits for a proof on restart and never falls back to the service', async () => {
+    const w = worker({ refused: () => true, get: async () => Promise.reject(new Error('offline')) });
+    await expect(w.keys()).rejects.toThrow('offline');
+    expect(w.service).not.toHaveBeenCalled();
+  });
+
   it('hands over the service’s keys before there is a proof', async () => {
     const w = worker();
     const keys = w.keys();

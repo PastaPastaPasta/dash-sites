@@ -36,9 +36,10 @@ open `https://alice.dash.site/`, your browser does the rest:
 2. The worker loads the verifier (the Dash SDK built to WebAssembly) and
    proves the Dash chain from the checkpoint and seeds it was built with, as
    the extension does: headers by proof of work, then the masternode list and
-   Platform quorum keys against that chain's coinbase. It keeps the proof, so
-   later visits only check new blocks, and picks fast Platform nodes from the
-   proven list. Headers are hashed with X11 compiled to WebAssembly from
+   Platform quorum keys against that chain's coinbase. Only the running
+   worker keeps this proof. Site code can write to the origin's storage,
+   so each new worker starts from its bundled checkpoint and seeds.
+   Headers are hashed with X11 compiled to WebAssembly from
    Dash Core's sphlib (`packages/core/x11`).
 3. The worker uses Platform proofs to check who owns `alice.dash` and which
    site record that owner published. It then fetches the files from Platform
@@ -51,14 +52,16 @@ storage and service worker. Crawlers, link previews and command-line
 clients get the static page, not the site. A browser without service
 workers is told it cannot open Dash Sites. What is still trusted is
 in [the design doc](docs/DESIGN.md#6-security): the page you were sent, and
-Dash Platform's validators. On a name's first visit the SDK starts with the keys
-of Dash's quorum service (`quorums.mainnet.networks.dash.org`) while the proof
-runs, because proving takes about two seconds. Those keys go through the same
-local hook as proven ones and are recorded; when the proof lands every one must
-match it, or what was read is dropped and read again under proven keys, and
-from then on only proven keys are handed over. A proof that cannot be made
-(retried four times) stops the service's keys being used. After that first
-visit the service is not asked.
+Dash Platform's validators. During a fresh installation the SDK can use
+keys from Dash's quorum service (`quorums.mainnet.networks.dash.org`)
+while the worker proves the chain. The worker checks each key against
+the proof. If any key fails that check, the worker drops what it read
+and reads again under proven keys. If all four attempts to prove the
+chain fail, it stops using the service's keys and drops what it read.
+
+After a restart or update the worker waits for its own chain proof
+before connecting the SDK. It skips the quorum service and checks the
+chain in parallel with loading the verifier and fetching the name.
 
 Names on the testnet host `id.dashhq.org` open the same way. Its landing
 page, and the copies served to crawlers, link previews and command-line
