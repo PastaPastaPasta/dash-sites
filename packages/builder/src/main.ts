@@ -987,7 +987,7 @@ function start(): void {
   }
   publishingSheet.addEventListener('close', () => {
     if (!writer && walletRequest) signOut();
-    else if (!writer && $<HTMLButtonElement>('signin-button').disabled) session += 1;
+    else if (!writer) session += 1;
     $<HTMLInputElement>('key').value = '';
     $<HTMLDetailsElement>('key-signin').open = false;
   });

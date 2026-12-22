@@ -31,7 +31,7 @@
         <p class="status" id="page-summary"></p>
         <div class="actions">
           <button type="button" id="blank-page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Start blank</span></button>
-          <button type="button" id="edit-page" hidden><span>Edit site</span></button>
+          <button type="button" class="second" id="edit-page" hidden><span>Edit site</span></button>
           <button type="button" class="second" id="compare" aria-haspopup="dialog" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Templates</button>
           <button type="button" class="second" id="tab-upload"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>Import site</button>
           <button type="button" class="second" id="open-existing" aria-haspopup="dialog"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V6q0-2 2-2h5l2 3h7q2 0 2 2v2M3 19l3-8h16l-3 9H4z"/></svg>Open existing</button>
@@ -97,13 +97,13 @@
     </details>
     <div class="actions" id="review-actions" hidden>
       <button type="button" id="review" aria-haspopup="dialog">Review &amp; publish →</button>
-      <button type="button" class="quiet" id="clear-page">Start over</button>
+      <button type="button" class="quiet neutral" id="clear-page">Start over</button>
     </div>
   </section>
 
 <aside class="preview" aria-label="Preview">
   <div class="browser">
-    <div class="bar"><span id="preview-url"></span><button type="button" class="quiet" id="phone" aria-pressed="false">Phone view</button></div>
+    <div class="bar"><span id="preview-url"></span><button type="button" class="quiet neutral" id="phone" aria-pressed="false">Phone view</button></div>
     <iframe id="frame" sandbox="" title="Preview of your site"></iframe>
   </div>
   <p class="hint" id="preview-note">Preview only. Links between pages work here, but scripts don’t run.</p>
