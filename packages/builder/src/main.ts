@@ -291,8 +291,10 @@ async function signIn(identity: string, key: string): Promise<void> {
   } catch (caught) {
     if (attempt === session) error.textContent = message(caught);
   } finally {
-    button.disabled = false;
-    button.textContent = 'Sign in';
+    if (attempt === session) {
+      button.disabled = false;
+      button.textContent = 'Sign in';
+    }
   }
 }
 
@@ -989,6 +991,9 @@ function start(): void {
     if (!writer && walletRequest) signOut();
     else if (!writer) session += 1;
     $<HTMLInputElement>('key').value = '';
+    const keyButton = $<HTMLButtonElement>('signin-button');
+    keyButton.disabled = !OPEN;
+    keyButton.textContent = 'Sign in';
     $<HTMLDetailsElement>('key-signin').open = false;
   });
   $('phone').addEventListener('click', () => {
