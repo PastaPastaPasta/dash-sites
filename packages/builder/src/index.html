@@ -107,9 +107,12 @@
       <div id="wallet-request" class="scan" hidden>
         <div class="scan-text">
           <p><b>Approve in DashPay</b></p>
-          <a id="wallet-link" class="applink">Open in DashPay</a>
-          <p class="hint">Open in DashPay works on this device, phone or computer. To use DashPay on another phone, scan the QR code with it: More, Tools, Connections, then Scan QR.</p>
-          <p class="hint">Approve only a request shown on or opened from <b id="wallet-origin"></b>, and keep it private: anyone who scans or opens it can answer it.</p>
+          <div class="actions">
+            <a id="wallet-link" class="applink">Open in DashPay</a>
+            <button type="button" class="second" id="wallet-copy" aria-live="polite">Copy request</button>
+          </div>
+          <p class="hint">Open in DashPay works on this device, phone or computer. To use DashPay on another phone, scan the QR code with it: More, Tools, Connections, then Scan QR. In DashPay Desktop you can also paste a copied request under Connect an app.</p>
+          <p class="hint">Approve only a request shown on, opened or copied from <b id="wallet-origin"></b>, and keep it private: anyone who has it can answer it.</p>
           <p class="status"><span id="wallet-status" aria-live="polite"></span> <span id="wallet-countdown"></span></p>
           <button type="button" class="quiet" id="wallet-cancel">Cancel</button>
         </div>

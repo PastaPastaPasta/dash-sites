@@ -300,6 +300,25 @@ function showWallet(step: 'start' | 'request' | 'confirm'): void {
   $('key-signin').hidden = step !== 'start';
 }
 
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+function resetCopy(): void {
+  clearTimeout(copiedTimer);
+  $('wallet-copy').textContent = 'Copy request';
+}
+
+async function copyRequest(): Promise<void> {
+  const link = $<HTMLAnchorElement>('wallet-link');
+  const uri = link.href;
+  const copied = await navigator.clipboard?.writeText(uri).then(() => true, () => false);
+  if (link.href !== uri) return;
+  resetCopy();
+  $('wallet-error').textContent = copied ? '' : 'Your browser did not allow copying. Right-click or long-press Open in DashPay and copy the link instead.';
+  if (!copied) return;
+  $('wallet-copy').textContent = '✓ Copied';
+  copiedTimer = setTimeout(resetCopy, 2000);
+}
+
 function cancelWallet(): void {
   walletRequest?.abort();
   walletRequest = undefined;
@@ -307,6 +326,7 @@ function cancelWallet(): void {
   $<HTMLAnchorElement>('wallet-link').removeAttribute('href');
   $('wallet-progress').textContent = '';
   $('wallet-error').textContent = '';
+  resetCopy();
   $<HTMLButtonElement>('wallet-button').disabled = false;
   showWallet('start');
 }
@@ -397,6 +417,7 @@ async function signInWithWallet(): Promise<void> {
       clearInterval(timer);
       $('wallet-qr').replaceChildren();
       link.removeAttribute('href');
+      error.textContent = '';
       const owned = await new evo.EvoReader(sdk, config).listOwnedNames(grant.identityId).catch(() => []);
       if (abort.signal.aborted) return;
       $('wallet-name').textContent = owned.length > 0 ? owned.map((domain) => `${domain.label}.dash`).join(', ') : 'an identity with no name';
@@ -1029,6 +1050,7 @@ function start(): void {
     });
   }
   $('wallet-button').addEventListener('click', () => void signInWithWallet());
+  $('wallet-copy').addEventListener('click', () => void copyRequest());
   $('wallet-cancel').addEventListener('click', () => {
     session += 1;
     cancelWallet();

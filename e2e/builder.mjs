@@ -67,6 +67,10 @@ try {
     await page.waitForSelector('#wallet-request:not([hidden]) #wallet-qr svg', { timeout: 90000 });
     const uri = await page.getAttribute('#wallet-link', 'href');
     check(/^dashpay:\/\/connect\?v=2&n=[mt]&r=[A-Za-z0-9_-]+$/.test(uri ?? ''), `the page shows a sign-in code for ${uri?.slice(0, 34)}…`);
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.click('#wallet-copy');
+    await page.waitForFunction(() => document.getElementById('wallet-copy')?.textContent === '✓ Copied');
+    check((await page.evaluate(() => navigator.clipboard.readText())) === uri, 'Copy request puts the same request on the clipboard');
     if (shots) await page.screenshot({ path: join(shots, 'builder-wallet-code.png') });
     const granted = await approve({ identityFile, uri });
     grantedKeys.push(granted.keyId);
