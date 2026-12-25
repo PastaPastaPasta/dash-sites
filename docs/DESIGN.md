@@ -331,6 +331,8 @@ The redirect is an uncached 302 that keeps the path and the query. It is
 temporary because the owner can change or end the alias at any time. Only page
 loads are redirected. A page left open from before the name was an alias gets a
 404 for its scripts and images, so that the primary's never run in its origin.
+The service worker always knows a page load; the gateway tells one by the
+`Sec-Fetch-*` headers, and redirects a request without them.
 
 **One hop.** Resolving an alias reads the primary once, with its own proof, and
 goes no further. A visitor is sent on only when the primary shows a site of its

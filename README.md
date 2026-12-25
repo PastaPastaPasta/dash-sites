@@ -168,7 +168,7 @@ dash-sites logout --network mainnet
 `alias` makes a name you own lead to the site of another name, the primary, which
 another identity may own. It costs one small record and stores no content, and it
 always leads to what the primary shows now. It replaces whatever the name showed;
-`unpublish --name bob` ends it. Sign in as the owner of the alias, not of the
+`unpublish --name bob --network mainnet` ends it. Sign in as the owner of the alias, not of the
 primary. An alias of an alias is refused. dash.site, the gateway and the extension
 need a build with this feature; older ones say the name needs a newer version.
 See [the design doc](docs/DESIGN.md#aliases).

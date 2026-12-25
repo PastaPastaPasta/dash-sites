@@ -111,12 +111,16 @@ describe('aliases', () => {
   });
 
   it('redirects page loads only, so the primary\'s scripts never run in a page of the alias', async () => {
-    expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'navigate' })).status).toBe(302);
-    for (const mode of ['no-cors', 'cors', 'same-origin']) {
-      const res = await h.get('bob.id.example.org', '/app.js', { 'sec-fetch-mode': mode });
-      expect(res.status, mode).toBe(404);
+    for (const dest of ['document', 'iframe']) expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': dest })).status, dest).toBe(302);
+    for (const [mode, dest] of [['no-cors', 'script'], ['cors', 'script'], ['cors', 'empty'], ['no-cors', 'image']] as const) {
+      const res = await h.get('bob.id.example.org', '/app.js', { 'sec-fetch-mode': mode, 'sec-fetch-dest': dest });
+      expect(res.status, `${mode} ${dest}`).toBe(404);
       expect(res.headers.location).toBeUndefined();
     }
+  });
+
+  it('redirects clients that are not browsers, such as Node\'s fetch, which sends only Sec-Fetch-Mode', async () => {
+    expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'cors' })).status).toBe(302);
   });
 
   it('names the primary in the resolve API', async () => {

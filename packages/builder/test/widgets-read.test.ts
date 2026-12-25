@@ -121,15 +121,17 @@ describe('reading one comment', () => {
 });
 
 describe('the site record a widget writes under', () => {
-  it('is the name\'s own when the name has become an alias', async () => {
+  it('is the name\'s own when the name has become an alias, without reading the primary', async () => {
     const meta = { height: 7, timeMs: 1, coreChainLockedHeight: 1, protocolVersion: 15 };
     const domain = (label: string, ownerId: string) => ({ id: label, ownerId, label, normalizedLabel: label, transferredAt: 0 });
     const record = (label: string, ownerId: string, v: number, content: string) => ({ id: `${label}-site`, ownerId, normalizedLabel: label, v, content, revision: 1, updatedAt: 1 });
     const names: Record<string, object> = {
       a11as: { domain: domain('a11as', 'one'), site: record('a11as', 'one', 2, 'dash-name:v1:pr1mary') },
-      pr1mary: { domain: domain('pr1mary', 'two'), site: record('pr1mary', 'two', 1, 'ipfs://bafy') },
     };
-    const getName = vi.spyOn(EvoReader.prototype, 'getName').mockImplementation(async (name) => ({ value: names[name], meta }) as never);
+    const getName = vi.spyOn(EvoReader.prototype, 'getName').mockImplementation(async (name) => {
+      if (!names[name]) throw new Error(`${name} cannot be read`);
+      return { value: names[name], meta } as never;
+    });
     try {
       expect(await siteOf('testnet', 'a11as', true)).toEqual({ label: 'a11as', siteId: 'a11as-site', ownerId: 'one', height: 7 });
     } finally {

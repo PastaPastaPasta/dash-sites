@@ -1,7 +1,7 @@
 // The proved reads behind the comments and poll widgets, and the connection the write script signs
 // over. Loaded only when a widget comes into view or the visitor acts, with the Dash SDK, which the
 // site names by hash in its manifest and keeps nowhere on Platform.
-import { readerConfig, resolveName, type Network } from '@dash-sites/core';
+import { parseName, readerConfig, readName, type Network } from '@dash-sites/core';
 import type { EvoSDK } from '@dashevo/evo-sdk';
 import { connectSdk, EvoReader, type Credentials } from '@dash-sites/core/evo';
 import { commentsFor, socialConfig, SocialReader, SocialWriter, type Comment, type Decision, type Judged, type Poll, type SiteModeration, type Tally, type WriterOptions } from '@dash-sites/core/social';
@@ -89,7 +89,9 @@ export function siteOf(network: Network, label: string, fresh = false): Promise<
   if (!found) {
     found = again(async () => {
       const { names } = await connect(network);
-      const resolution = await resolveName(names, label);
+      const name = parseName(label);
+      if (!name) throw new NoSite(`${label}.dash is not a valid name.`);
+      const resolution = await readName(names, name.normalized);
       if ('site' in resolution) return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId, height: resolution.meta.height };
       if (resolution.status === 'no-site') throw new NoSite(`${label}.dash has no site record yet, so it has no comments.`);
       throw new NoSite(`${label}.dash is not a registered name on ${network}.`);
