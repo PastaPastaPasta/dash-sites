@@ -126,6 +126,15 @@ describe('aliases', () => {
     expect(await resolve('bob')).toMatchObject({ status: 'ok', site: { v: 1, revision: 4 } });
   });
 
+  it('can be ended while the primary cannot be read', async () => {
+    const { bob, resolve } = await setup();
+    await publishAlias(bob, 'bob', 'alice');
+    const getName = bob.getName.bind(bob);
+    bob.getName = (name, preload) => (name === 'a11ce' ? Promise.reject(new Error('different blocks')) : getName(name, preload));
+    expect(await unpublishSite(bob, 'bob')).toBe(true);
+    expect((await resolve('bob')).status).toBe('no-site');
+  });
+
   it('does not rewrite a record of a newer format', async () => {
     const { platform, bob } = await setup();
     const site = await bob.putSite(platform.domains.get('b0b')!, 'ipfs://bafybob');
@@ -145,6 +154,16 @@ describe('aliases', () => {
     platform.now = () => later;
     expect((await collectGarbage(bob, { now: later, recheckMs: 0 })).deleted).toBe(old.chunks.size);
     expect([...platform.chunks.values()].filter((chunk) => chunk.ownerId === 'bob-id').map((chunk) => chunk.hash).sort()).toEqual([...kept.chunks.keys()].sort());
+  });
+
+  it('deletes nothing while a record too old to be an alias holds an alias address', async () => {
+    const { platform, bob } = await setup();
+    await publishSite(bob, 'bob', page('old'));
+    const [site] = await bob.listSites();
+    site!.content = 'dash-name:v1:a11ce';
+    const later = Date.now() + DEFAULT_PRUNE_GRACE_MS + 60_000;
+    platform.now = () => later;
+    await expect(collectGarbage(bob, { now: later, recheckMs: 0 })).rejects.toThrow(/cannot read \(dash-name:v1:a11ce\); nothing is deleted/);
   });
 
   it('is refused by a denylist under its own name and owner', async () => {

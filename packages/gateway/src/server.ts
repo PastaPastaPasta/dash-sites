@@ -263,7 +263,12 @@ export function createGateway(options: GatewayOptions): RequestListener {
     if (resolution.status === 'alias') {
       const primary = aliasTarget(resolution);
       if (!primary) return html(404, messagePage('No site', `${dashName} leads to no site`, escapeHtml(brokenAlias(resolution.primary)), config), domain);
-      return { status: 302, headers: { ...baseHeaders(domain), Location: `${siteOrigin(domain, primary)}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=60' } };
+      // A script or image of the primary must not load into a page still open from before this name was an alias.
+      const mode = req.headers['sec-fetch-mode'];
+      if (mode !== undefined && mode !== 'navigate') {
+        return { status: 404, headers: { ...baseHeaders(domain), 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: `This name is an alias of ${primary}.dash and has no files of its own.\n` };
+      }
+      return { status: 302, headers: { ...baseHeaders(domain), Location: `${siteOrigin(domain, primary)}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } };
     }
     if (resolution.status === 'no-site') {
       return html(404, messagePage('No site', `${dashName} has no site yet`, `The name is registered, and its owner has not published a site. If it is yours, <a href="${escapeHtml(config.builderUrl)}">publish one</a>.`, config), domain);

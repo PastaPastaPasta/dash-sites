@@ -1,5 +1,5 @@
-import { ALIAS_SITE_VERSION, parseContentUri, type ContentRef } from './content.js';
-import { isNewer, type FormatName } from './formats.js';
+import { contentOf, type ContentRef } from './content.js';
+import { isNewer } from './formats.js';
 import { parseName } from './names.js';
 import type { DomainRecord, PlatformReader, ProofMeta, PublishedSite, SiteRecord } from './platform.js';
 import type { ChunkSource } from './reader.js';
@@ -55,18 +55,17 @@ export async function resolveName(reader: PlatformReader, input: string, options
   const name = parseName(input);
   if (!name) return { status: 'invalid' };
   const found = await readName(reader, name.normalized, options.preload);
-  if (!('alias' in found)) return found;
+  if (found.status !== 'alias') return found;
   const { alias, ...resolution } = found;
   const primary = await readName(reader, alias);
-  if ('alias' in primary) return { ...resolution, primary: { label: primary.canonicalLabel, status: 'alias' } };
-  return { ...resolution, primary: { label: 'canonicalLabel' in primary ? primary.canonicalLabel : alias, status: primary.status } };
+  return { ...resolution, primary: { label: primary.status === 'unregistered' ? alias : primary.canonicalLabel, status: primary.status } };
 }
 
 type Found = Exclude<Resolution, { status: 'alias' | 'invalid' }>;
-type FoundAlias = Omit<Extract<Resolution, { status: 'alias' }>, 'primary'> & { alias: string };
+type FoundAlias = { status: 'alias'; site: PublishedSite; alias: string } & Owned;
 
 /** One name as one block holds it. An alias comes back with the normalized name it leads to, unread. */
-async function readName(reader: PlatformReader, normalized: string, preload?: boolean): Promise<Found | FoundAlias> {
+export async function readName(reader: PlatformReader, normalized: string, preload?: boolean): Promise<Found | FoundAlias> {
   const { value, meta } = await reader.getName(normalized, preload);
   if (!value) return { status: 'unregistered', normalized, meta };
   const { domain, site } = value;
@@ -77,10 +76,8 @@ async function readName(reader: PlatformReader, normalized: string, preload?: bo
   const published = { ...site, content: site.content ?? '' };
   if (isNewer('site', site.v)) return { status: 'unsupported', reason: 'newer', ...base, site: published };
   if (site.content === undefined) return { status: 'no-site', ...base };
-  const content = parseContentUri(site.content);
-  if (!content || (content.scheme === 'dash-name' && site.v < ALIAS_SITE_VERSION)) {
-    return { status: 'unsupported', reason: contentUriIsNewer(site.content) ? 'newer' : 'unknown', ...base, site: published };
-  }
+  const content = contentOf(published);
+  if (!content) return { status: 'unsupported', reason: contentUriIsNewer(site.content) ? 'newer' : 'unknown', ...base, site: published };
   if (content.scheme === 'dash-name') return { status: 'alias', ...base, site: published, alias: content.name };
   return { status: 'ok', ...base, site: published, content };
 }
@@ -88,13 +85,10 @@ async function readName(reader: PlatformReader, normalized: string, preload?: bo
 /** Where the chunks of a resolved site are read from. */
 export const siteChunks = (reader: PlatformReader, resolution: Extract<Resolution, { status: 'ok' }>): ChunkSource => (hashes) => reader.getChunks(resolution.site.id, hashes);
 
-const URI_FORMATS: Record<string, FormatName> = { manifest: 'contentUri', name: 'aliasUri' };
-
 /** Whether a content URI is a `dash-manifest` or `dash-name` form of a later version than this code reads. */
 function contentUriIsNewer(uri: string): boolean {
-  const [, form = '', version] = /^dash-(manifest|name):v([1-9][0-9]{0,8}):/.exec(uri) ?? [];
-  const format = URI_FORMATS[form];
-  return format !== undefined && isNewer(format, Number(version));
+  const match = /^dash-(manifest|name):v([1-9][0-9]{0,8}):/.exec(uri);
+  return match !== null && isNewer(match[1] === 'name' ? 'aliasUri' : 'contentUri', Number(match[2]));
 }
 
 /** The label a visitor of an alias is sent to; undefined for any other name, and for an alias that leads to no site. */

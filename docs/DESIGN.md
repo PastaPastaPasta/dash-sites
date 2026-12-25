@@ -327,15 +327,19 @@ alias ends when its name changes hands.
 - One site keeps one origin: a visitor's saved data, a wallet sign-in and the
   comments of a site stay the same whichever name was typed.
 
-The redirect is a 302 that keeps the path and the query. It is temporary
-because the owner can change or end the alias at any time.
+The redirect is an uncached 302 that keeps the path and the query. It is
+temporary because the owner can change or end the alias at any time. Only page
+loads are redirected. A page left open from before the name was an alias gets a
+404 for its scripts and images, so that the primary's never run in its origin.
 
 **One hop.** Resolving an alias reads the primary once, with its own proof, and
 goes no further. A visitor is sent on only when the primary shows a site of its
 own. If it is not registered, has no site or is itself an alias, the alias host
 says so (404). Aliases of aliases and loops therefore lead nowhere, whoever
 wrote them. The writer refuses to make them, but cannot see a primary turn into
-an alias later.
+an alias later. An owner who swaps the two names can send a visitor back and
+forth while a host still holds its earlier answer for one of them: up to 30
+seconds in a browser, and one stale answer up to 5 minutes old on a gateway.
 
 **An alias follows the name, not its owner.** If `alice.dash` is sold and the
 buyer publishes, `bob.dash` leads to the buyer's site until its owner changes

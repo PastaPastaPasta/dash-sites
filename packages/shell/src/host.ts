@@ -383,6 +383,8 @@ export class SiteHost {
     if (resolution.canonicalLabel !== this.options.label) return { status: 308, headers: { Location: at(resolution.canonicalLabel) } };
     if (resolution.status === 'alias') {
       const primary = aliasTarget(resolution);
+      // A script or image of the primary must not load into a page still open from before this name was an alias.
+      if (primary && !request.navigation) return { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: `This name is an alias of ${primary}.dash and has no files of its own.\n` };
       if (primary) return { status: 302, headers: { Location: at(primary), 'Cache-Control': 'no-store' } };
       return this.page(404, 'No site', `${dashName} leads to no site`, escapeHtml(brokenAlias(resolution.primary)));
     }

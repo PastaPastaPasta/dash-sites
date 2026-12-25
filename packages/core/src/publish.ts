@@ -1,11 +1,11 @@
-import { formatContentUri, parseContentUri } from './content.js';
+import { contentOf, formatContentUri, parseContentUri } from './content.js';
 import { isNewer, refuseNewer } from './formats.js';
 import { estimateCredits, formatDash, type FeeModel } from './cost.js';
 import { normalizeLabel, parseName } from './names.js';
 import type { SiteBundle } from './pack.js';
 import type { DomainRecord, PlatformWriter, Proved, SiteRecord, StoredChunk } from './platform.js';
 import { loadManifest, referencedChunks } from './reader.js';
-import { isCurrent, resolveName } from './resolve.js';
+import { isCurrent, readName, resolveName } from './resolve.js';
 
 export class NotOwnerError extends Error {
   constructor(name: string, reason: string) {
@@ -150,7 +150,8 @@ export async function publishAlias(writer: PlatformWriter, name: string, primary
   const resolution = await resolveName(writer, target.normalized);
   if (resolution.status === 'alias') {
     const { label } = resolution.primary;
-    throw new AliasError(`${target.label}.dash is itself an alias of ${label}.dash; ${normalizeLabel(label) === domain.normalizedLabel ? 'end that alias first' : `use ${label}.dash instead`}`);
+    const fix = normalizeLabel(label) === domain.normalizedLabel ? 'end that alias first' : `use ${label}.dash instead`;
+    throw new AliasError(`${target.label}.dash is itself an alias of ${label}.dash; ${fix}`);
   }
   if (resolution.status === 'unregistered') throw new AliasError(`${target.label}.dash is not registered`);
   if (resolution.status !== 'ok' && resolution.status !== 'unsupported') throw new AliasError(`${target.label}.dash has no site; publish it there first`);
@@ -163,7 +164,8 @@ export async function publishAlias(writer: PlatformWriter, name: string, primary
  */
 export async function unpublishSite(writer: PlatformWriter, name: string): Promise<boolean> {
   const domain = await requireOwnedName(writer, name);
-  const { status } = await resolveName(writer, domain.normalizedLabel);
+  // Not resolveName: ending an alias must not depend on reading the name it leads to.
+  const { status } = await readName(writer, domain.normalizedLabel);
   if (status !== 'ok' && status !== 'unsupported' && status !== 'alias') return false;
   await writer.putSite(domain);
   return true;
@@ -278,7 +280,7 @@ async function referenced(writer: PlatformWriter, sites: SiteRecord[]): Promise<
     if (site.content === undefined) continue;
     if (!showing.has(site.id)) showing.set(site.id, await shown(writer, site));
     if (!showing.get(site.id)) continue;
-    const ref = parseContentUri(site.content);
+    const ref = contentOf({ v: site.v, content: site.content });
     if (ref?.scheme === 'ipfs' || ref?.scheme === 'dash-name') continue;
     if (ref?.scheme !== 'dash-manifest') throw new PruneError(`site record ${site.id} has content this version cannot read (${site.content.slice(0, 40)}); nothing is deleted`);
     let manifest;

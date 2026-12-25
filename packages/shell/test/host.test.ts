@@ -568,7 +568,9 @@ describe('aliases', () => {
     const h = await aliased();
     const reply = await h.get('/blog/?q=1');
     expect(reply).toEqual({ status: 302, headers: { Location: 'https://bob.id.example.org/blog/?q=1', 'Cache-Control': 'no-store' } });
-    expect((await h.get('/app.js')).headers.Location).toBe('https://bob.id.example.org/app.js');
+    const script = await h.get('/app.js', { navigation: false });
+    expect(script.status).toBe(404);
+    expect(script.headers.Location).toBeUndefined();
     expect(h.chunkReads).toBe(0);
   });
 

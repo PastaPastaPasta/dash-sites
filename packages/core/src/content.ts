@@ -31,6 +31,12 @@ export const ALIAS_SITE_VERSION = 2;
 /** The lowest site record version that holds `content`. */
 export const siteVersion = (content?: string): number => (content !== undefined && parseContentUri(content)?.scheme === 'dash-name' ? ALIAS_SITE_VERSION : 1);
 
+/** What a site record holds; undefined for content this version does not understand, or that the record is too old to hold. */
+export function contentOf(site: { v: number; content: string }): ContentRef | undefined {
+  const ref = parseContentUri(site.content);
+  return ref?.scheme === 'dash-name' && site.v < ALIAS_SITE_VERSION ? undefined : ref;
+}
+
 /** Returns undefined for a URI this version does not understand. */
 export function parseContentUri(uri: string): ContentRef | undefined {
   if (uri.length === 0 || uri.length > MAX_CONTENT_URI_LENGTH) return undefined;

@@ -106,8 +106,17 @@ describe('aliases', () => {
     const res = await h.get('bob.id.example.org', '/blog/?x=1');
     expect(res.status).toBe(302);
     expect(res.headers.location).toBe('https://alice.id.example.org/blog/?x=1');
-    expect(res.headers['cache-control']).toBe('public, max-age=60');
+    expect(res.headers['cache-control']).toBe('no-store');
     expect((await h.get('bob.localhost:8080', '/')).headers.location).toBe('http://alice.localhost:8080/');
+  });
+
+  it('redirects page loads only, so the primary\'s scripts never run in a page of the alias', async () => {
+    expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'navigate' })).status).toBe(302);
+    for (const mode of ['no-cors', 'cors', 'same-origin']) {
+      const res = await h.get('bob.id.example.org', '/app.js', { 'sec-fetch-mode': mode });
+      expect(res.status, mode).toBe(404);
+      expect(res.headers.location).toBeUndefined();
+    }
   });
 
   it('names the primary in the resolve API', async () => {
