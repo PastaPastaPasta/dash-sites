@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util';
 import { brotliCompressSync, constants as zlib } from 'node:zlib';
 import { decompress as brotliDecompress } from 'brotli/decompress';
 import {
+  aliasTarget,
+  brokenAlias,
   buildSite,
   checkLinks,
   DEFAULT_PRUNE_GRACE_MS,
@@ -21,6 +23,7 @@ import {
   prune,
   refundCredits,
   type PrunePlan,
+  publishAlias,
   publishPointer,
   publishSite,
   readElsewhere,
@@ -53,7 +56,8 @@ const USAGE = `dash-sites: websites on Dash Platform names
                                                                publish a folder as <name>.dash
   dash-sites check <name>                                      ask every outside place of a site for its file
   dash-sites point --name <name> --content ipfs://<cid>        point a name at content stored elsewhere
-  dash-sites unpublish --name <name>                           take the site down
+  dash-sites alias --name <name> --to <primary>                send <name>.dash's visitors to the site of <primary>.dash
+  dash-sites unpublish --name <name>                           take the site down, or end an alias
   dash-sites gc [--dry-run]                                    delete stored chunks no site uses
   dash-sites register <label>                                  register <label>.dash for this identity
   dash-sites names                                             list the names this identity owns
@@ -116,6 +120,7 @@ const { values, positionals } = parseArgs({
     qr: { type: 'string' },
     yes: { type: 'boolean', short: 'y', default: false },
     content: { type: 'string' },
+    to: { type: 'string' },
     schema: { type: 'string' },
     port: { type: 'string', default: '8080' },
     domain: { type: 'string', default: 'localhost' },
@@ -279,7 +284,13 @@ async function serve(reader: PlatformReader, announce?: string): Promise<never> 
 /** The site a name shows, with its manifest, or the reason it has none that this version reads. */
 async function storedSite(name: string) {
   const reader = await EvoReader.connect(network(true));
-  const resolution = await resolveName(reader, name, { preload: true });
+  let resolution = await resolveName(reader, name, { preload: true });
+  const primary = aliasTarget(resolution);
+  if (primary) {
+    console.error(`${parseName(name)?.label}.dash is an alias of ${primary}.dash`);
+    resolution = await resolveName(reader, primary, { preload: true });
+  }
+  if (resolution.status === 'alias') return fail(`${name} leads to no site. ${brokenAlias(resolution.primary)}`);
   if (resolution.status !== 'ok' || resolution.content.scheme !== 'dash-manifest') {
     const why = resolution.status === 'unsupported' ? `${resolution.status}: ${resolution.reason === 'newer' ? 'a newer format than this version reads' : 'content this project does not define'}` : resolution.status;
     return fail(`${name} does not resolve to a site stored on Platform (${why})`);
@@ -483,6 +494,15 @@ const commands: Record<string, () => Promise<void>> = {
     const content = values.content ?? fail('point needs --content');
     await withWriter(async (writer) => {
       print(await publishPointer(writer, name, content));
+    });
+  },
+
+  async alias() {
+    const name = requireName();
+    const primary = values.to ?? fail('alias needs --to <primary name>');
+    await withWriter(async (writer) => {
+      const site = await publishAlias(writer, name, primary);
+      print({ name: `${parseName(name)?.label}.dash`, primary: `${parseName(primary)?.label}.dash`, content: site.content, revision: site.revision });
     });
   },
 

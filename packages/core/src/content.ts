@@ -1,19 +1,35 @@
 import { isHash } from './bytes.js';
 import { MAX_CONTENT_URI_LENGTH, MAX_MANIFEST_CHUNKS } from './limits.js';
+import { isValidLabel, normalizeLabel } from './names.js';
 
 export type ContentRef =
   | { scheme: 'dash-manifest'; chunks: string[] }
-  | { scheme: 'ipfs'; cid: string };
+  | { scheme: 'ipfs'; cid: string }
+  /** The name is an alias: its site is the one of the primary name `name`, a DPNS normalizedLabel. */
+  | { scheme: 'dash-name'; name: string };
 
 const MANIFEST_PREFIX = 'dash-manifest:v1:';
 const IPFS_PREFIX = 'ipfs://';
+const NAME_PREFIX = 'dash-name:v1:';
 const CID = /^[a-zA-Z0-9]{46,128}$/;
 
 export function formatContentUri(ref: ContentRef): string {
-  const uri = ref.scheme === 'ipfs' ? `${IPFS_PREFIX}${ref.cid}` : `${MANIFEST_PREFIX}${ref.chunks.join(',')}`;
+  const uri = encode(ref);
   if (parseContentUri(uri) === undefined) throw new Error('content reference cannot be encoded');
   return uri;
 }
+
+function encode(ref: ContentRef): string {
+  if (ref.scheme === 'ipfs') return `${IPFS_PREFIX}${ref.cid}`;
+  if (ref.scheme === 'dash-name') return `${NAME_PREFIX}${ref.name}`;
+  return `${MANIFEST_PREFIX}${ref.chunks.join(',')}`;
+}
+
+/** The site record version that added aliases. A record of an earlier version cannot be one. */
+export const ALIAS_SITE_VERSION = 2;
+
+/** The lowest site record version that holds `content`. */
+export const siteVersion = (content?: string): number => (content !== undefined && parseContentUri(content)?.scheme === 'dash-name' ? ALIAS_SITE_VERSION : 1);
 
 /** Returns undefined for a URI this version does not understand. */
 export function parseContentUri(uri: string): ContentRef | undefined {
@@ -29,6 +45,11 @@ export function parseContentUri(uri: string): ContentRef | undefined {
     const cid = uri.slice(IPFS_PREFIX.length);
     if (!CID.test(cid)) return undefined;
     return { scheme: 'ipfs', cid };
+  }
+  if (uri.startsWith(NAME_PREFIX)) {
+    const name = uri.slice(NAME_PREFIX.length);
+    if (!isValidLabel(name) || normalizeLabel(name) !== name) return undefined;
+    return { scheme: 'dash-name', name };
   }
   return undefined;
 }

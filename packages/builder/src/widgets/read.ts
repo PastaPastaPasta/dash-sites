@@ -90,7 +90,7 @@ export function siteOf(network: Network, label: string, fresh = false): Promise<
     found = again(async () => {
       const { names } = await connect(network);
       const resolution = await resolveName(names, label);
-      if (resolution.status === 'ok' || resolution.status === 'unsupported') return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId, height: resolution.meta.height };
+      if ('site' in resolution) return { label: resolution.canonicalLabel, siteId: resolution.site.id, ownerId: resolution.ownerId, height: resolution.meta.height };
       if (resolution.status === 'no-site') throw new NoSite(`${label}.dash has no site record yet, so it has no comments.`);
       throw new NoSite(`${label}.dash is not a registered name on ${network}.`);
     });

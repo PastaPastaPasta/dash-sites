@@ -1,4 +1,5 @@
 import { sha256Hex } from './bytes.js';
+import { siteVersion } from './content.js';
 import { FORMATS, refuseNewer } from './formats.js';
 import { normalizeLabel } from './names.js';
 import type { DomainRecord, PlatformWriter, ProofMeta, Proved, SiteRecord, StoredChunk } from './platform.js';
@@ -84,7 +85,7 @@ export class MemoryPlatform {
           id: existing?.id ?? `site-${this.nextId++}`,
           ownerId: identityId,
           normalizedLabel: domain.normalizedLabel,
-          v: FORMATS.site,
+          v: siteVersion(content),
           ...(content === undefined ? {} : { content }),
           revision: (existing?.revision ?? 0) + 1,
           updatedAt: this.tick(),

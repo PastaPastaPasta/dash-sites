@@ -1,4 +1,6 @@
 import {
+  aliasTarget,
+  brokenAlias,
   ContentError,
   ElsewhereError,
   ExternalAssetError,
@@ -373,10 +375,16 @@ export class SiteHost {
     }
     if (resolution.status === 'invalid') return this.page(404, '404', 'Not a DPNS name', 'This host is not a valid Dash Platform name.');
     if (resolution.status === 'unregistered') return this.page(404, 'Not registered', `${dashName} is not registered`, 'Nobody owns this name on Dash Platform yet.');
-    if (resolution.canonicalLabel !== this.options.label) {
+    const at = (label: string): string => {
       const target = new URL(url.href);
-      target.hostname = [resolution.canonicalLabel, ...url.hostname.split('.').slice(1)].join('.');
-      return { status: 308, headers: { Location: target.href } };
+      target.hostname = [label, ...url.hostname.split('.').slice(1)].join('.');
+      return target.href;
+    };
+    if (resolution.canonicalLabel !== this.options.label) return { status: 308, headers: { Location: at(resolution.canonicalLabel) } };
+    if (resolution.status === 'alias') {
+      const primary = aliasTarget(resolution);
+      if (primary) return { status: 302, headers: { Location: at(primary), 'Cache-Control': 'no-store' } };
+      return this.page(404, 'No site', `${dashName} leads to no site`, escapeHtml(brokenAlias(resolution.primary)));
     }
     if (resolution.status === 'no-site') {
       return this.page(404, 'No site', `${dashName} has no site yet`, `The name is registered, and its owner has not published a site. If it is yours, <a href="${escapeHtml(this.options.builderUrl)}">publish one</a>.`);

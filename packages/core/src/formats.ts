@@ -6,11 +6,13 @@
  */
 export const FORMATS = {
   /** `v` of a `site` document. */
-  site: 1,
+  site: 2,
   /** `v` of a `chunk` document. */
   chunk: 1,
   /** `N` in a `dash-manifest:vN:` content URI. */
   contentUri: 1,
+  /** `N` in a `dash-name:vN:` content URI, which makes a name an alias. */
+  aliasUri: 1,
   /** `v` of a manifest. */
   manifest: 3,
 } as const;

@@ -1,7 +1,7 @@
-import { parseContentUri } from './content.js';
+import { formatContentUri, parseContentUri } from './content.js';
 import { isNewer, refuseNewer } from './formats.js';
 import { estimateCredits, formatDash, type FeeModel } from './cost.js';
-import { parseName } from './names.js';
+import { normalizeLabel, parseName } from './names.js';
 import type { SiteBundle } from './pack.js';
 import type { DomainRecord, PlatformWriter, Proved, SiteRecord, StoredChunk } from './platform.js';
 import { loadManifest, referencedChunks } from './reader.js';
@@ -125,18 +125,46 @@ export async function publishSite(
 
 /** Points a name at content stored elsewhere, e.g. `ipfs://<cid>`. */
 export async function publishPointer(writer: PlatformWriter, name: string, contentUri: string): Promise<SiteRecord> {
-  if (!parseContentUri(contentUri)) throw new Error(`unsupported content URI: ${contentUri}`);
+  const ref = parseContentUri(contentUri);
+  if (!ref) throw new Error(`unsupported content URI: ${contentUri}`);
+  if (ref.scheme === 'dash-name') return publishAlias(writer, name, ref.name);
   return writer.putSite(await requireOwnedName(writer, name), contentUri);
+}
+
+export class AliasError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AliasError';
+  }
+}
+
+/**
+ * Makes a name the writer owns an alias of `primary`, whoever owns that: visitors are sent to the
+ * primary name's site. It replaces what the name shows now. The primary must show a site of its own.
+ */
+export async function publishAlias(writer: PlatformWriter, name: string, primary: string): Promise<SiteRecord> {
+  const target = parseName(primary);
+  if (!target) throw new AliasError(`${primary} is not a valid DPNS name`);
+  const domain = await requireOwnedName(writer, name);
+  if (domain.normalizedLabel === target.normalized) throw new AliasError(`${domain.label}.dash cannot be an alias of itself`);
+  const resolution = await resolveName(writer, target.normalized);
+  if (resolution.status === 'alias') {
+    const { label } = resolution.primary;
+    throw new AliasError(`${target.label}.dash is itself an alias of ${label}.dash; ${normalizeLabel(label) === domain.normalizedLabel ? 'end that alias first' : `use ${label}.dash instead`}`);
+  }
+  if (resolution.status === 'unregistered') throw new AliasError(`${target.label}.dash is not registered`);
+  if (resolution.status !== 'ok' && resolution.status !== 'unsupported') throw new AliasError(`${target.label}.dash has no site; publish it there first`);
+  return writer.putSite(domain, formatContentUri({ scheme: 'dash-name', name: target.normalized }));
 }
 
 /**
  * Takes down the site of a name the writer owns by writing its record without content: Platform
- * never deletes a site record. Returns false when there was no site.
+ * never deletes a site record. An alias is ended the same way. Returns false when there was neither.
  */
 export async function unpublishSite(writer: PlatformWriter, name: string): Promise<boolean> {
   const domain = await requireOwnedName(writer, name);
   const { status } = await resolveName(writer, domain.normalizedLabel);
-  if (status !== 'ok' && status !== 'unsupported') return false;
+  if (status !== 'ok' && status !== 'unsupported' && status !== 'alias') return false;
   await writer.putSite(domain);
   return true;
 }
@@ -251,7 +279,7 @@ async function referenced(writer: PlatformWriter, sites: SiteRecord[]): Promise<
     if (!showing.has(site.id)) showing.set(site.id, await shown(writer, site));
     if (!showing.get(site.id)) continue;
     const ref = parseContentUri(site.content);
-    if (ref?.scheme === 'ipfs') continue;
+    if (ref?.scheme === 'ipfs' || ref?.scheme === 'dash-name') continue;
     if (ref?.scheme !== 'dash-manifest') throw new PruneError(`site record ${site.id} has content this version cannot read (${site.content.slice(0, 40)}); nothing is deleted`);
     let manifest;
     try {

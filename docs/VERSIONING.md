@@ -39,9 +39,10 @@ change. It also lists every format version that has been written.
 
 | Format | Where the version is | Versions written | Meaning | Newest reader |
 | --- | --- | --- | --- | --- |
-| Site record | `v` in the `site` document | 1 | The `content` URI, or no `content` for a site taken down | `FORMATS.site` in `packages/core/src/formats.ts` |
+| Site record | `v` in the `site` document | 1, 2 | 1: the `content` URI, or no `content` for a site taken down. 2: `content` may also be a `dash-name:` URI, which makes the name an alias of another, from #65 ([below](#site-record-version-2)) | `FORMATS.site` in `packages/core/src/formats.ts` |
 | Chunk | `v` in the `chunk` document | 1 | The bytes are `d0` then `d1` then `d2`; `hash` is their SHA-256 | `FORMATS.chunk` |
 | Content URI | `dash-manifest:vN:` | 1 | A gzip-compressed manifest split over the listed chunks of the same site record. (`ipfs://<cid>` is a pointer form with no version.) | `FORMATS.contentUri` |
+| Alias URI | `dash-name:vN:` | 1 | The DPNS `normalizedLabel` of the primary name. Only in a site record of version 2 or later | `FORMATS.aliasUri` |
 | Manifest | `v` in the manifest | 1, 2, 3 | 1: files stored in chunks, plain or gzip. 2: adds `enc: "br"` (brotli) and `ext` (a file of a published npm package that the site does not store), from #25. 3: adds `src` (a file kept at places outside Platform, as `https://` and `ipfs://` URIs), from #16, and is [open](#manifest-version-3-is-open) | `FORMATS.manifest` |
 | Page model | `v` in `/dash-site.json` | 1, 2, 3 | 1: one page, as a list of eight kinds of block. 2: several pages, posts, the site's own settings and 27 kinds of block, from #59. 3: adds the `comments`, `poll` and `signin` blocks and, in the site's settings, who may comment (`comments`: `open`, `approve` or `invited`; `moderators` and `invited`, lists of Dash names), from #61 ([below](#page-model-version-3)) | `PAGE_MODEL_VERSION` in `packages/builder/src/page/model.ts` |
 | Comment | `v` in the `comment` document of `dash-sites-social` ([SOCIAL.md](SOCIAL.md)) | 1 | A comment on a site record's thread under the author's DPNS name, plain text, with an optional `replyTo` | `SOCIAL_FORMATS.comment` in `packages/core/src/social-limits.ts` |
@@ -92,6 +93,29 @@ reached anyone ever read it.
 A document without `v` counts as version 1. No contract that is read holds
 any: the testnet contract `zVqSAuc1…`, registered before `v` existed, was
 replaced by `CjzpdgCP…` from this schema on 2026-11-25.
+
+## Site record version 2
+
+An alias ([DESIGN §3](DESIGN.md#aliases)) is a site record whose `content` is
+`dash-name:v1:<normalizedLabel>`. The registered contract takes it as it is:
+`content` is printable ASCII of any scheme, and `v` goes up to 65535. So
+aliases need **no contract update and no migration**, on testnet or mainnet.
+
+The record is version 2 rather than version 1 with an unknown URI because a
+version 1 reader must not ignore or misreport it:
+
+- A reader from before aliases says "*name* needs a newer version of this
+  page" and looks for a newer worker, instead of "cannot be shown here".
+- A writer from before aliases refuses to replace the record, and its `gc` and
+  `--prune` delete nothing for that identity, until it is updated.
+
+Writers write version 2 for an alias only. Publishing a site on the name, or
+taking the alias down, writes version 1 again. A reader refuses a `dash-name:`
+URI in a version 1 record as content this project does not define.
+
+**Order of release.** Readers first: an alias written before a host is updated
+shows the "needs a newer version" page there. dash.site updates on merge; the
+testnet gateway and the extension need their own deploy and release.
 
 ## Manifest version 3 is open
 
@@ -323,6 +347,7 @@ format version, with the chunk bytes as they were written:
   places. It fixes what version 3 being open means: the reader serves the
   files it lists as served, refuses the others one by one, and marks the
   manifest partial.
+- `site-record-v2.json` is a version 2 site record, an alias. It has no chunks.
 - `social-docs-v1.json` holds version 1 documents of all six
   `dash-sites-social` types as the social client wrote them to the read-only
   testnet contract, read back from Platform. It was replaced twice, each time

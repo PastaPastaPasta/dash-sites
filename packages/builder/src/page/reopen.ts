@@ -43,6 +43,7 @@ export async function readPublishedPage(reader: PlatformReader, input: string, p
   if (resolution.status === 'unregistered') throw new ReopenError(`${input} is not registered.`);
   const name = `${resolution.canonicalLabel}.dash`;
   if (resolution.status === 'no-site') throw new ReopenError(`${name} has no site.`);
+  if (resolution.status === 'alias') throw new ReopenError(`${name} is an alias of ${resolution.primary.label}.dash. Open that name instead.`);
   const newer = new ReopenError(`The site at ${name} was published with a newer builder than this one. Reload to get the latest.`);
   if (resolution.status === 'unsupported' && resolution.reason === 'newer') throw newer;
   if (resolution.status !== 'ok' || resolution.content.scheme !== 'dash-manifest') throw new ReopenError(`The site at ${name} is not stored in a way this builder can read.`);

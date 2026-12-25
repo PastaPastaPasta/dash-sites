@@ -14,6 +14,7 @@ import { base58 } from '@scure/base';
 import { concat, fromHex, sha256, toHex } from './bytes.js';
 import type { FeeModel } from './cost.js';
 import { DPNS_CONTRACT_ID, type NetworkConfig } from './config.js';
+import { siteVersion } from './content.js';
 import { FORMATS, formatVersion, isNewer, refuseNewer } from './formats.js';
 import { KNOWN_CONTRACTS } from './known-contracts.js';
 import { CHUNK_FIELD_SIZE, CHUNK_SIZE, PRELOAD_CHUNKS } from './limits.js';
@@ -584,7 +585,7 @@ export class EvoWriter extends EvoReader implements PlatformWriter {
       () => this.ownSite(normalizedLabel),
       (own) => Number(own?.[1].revision ?? 0) >= known,
     );
-    const properties = { normalizedParentDomainName: DASH_TLD, normalizedLabel, v: FORMATS.site, ...(content === undefined ? {} : { content }) };
+    const properties = { normalizedParentDomainName: DASH_TLD, normalizedLabel, v: siteVersion(content), ...(content === undefined ? {} : { content }) };
     const revision = existing ? Number(existing[1].revision ?? 1) + 1 : 1;
     if (existing) {
       refuseNewer('site', formatVersion(existing[1].toObject().v));
@@ -609,7 +610,7 @@ export class EvoWriter extends EvoReader implements PlatformWriter {
     const own = () => this.ownSite(normalizedLabel);
     let existing = await own();
     if (!existing) {
-      const properties = { normalizedParentDomainName: DASH_TLD, normalizedLabel, v: FORMATS.site };
+      const properties = { normalizedParentDomainName: DASH_TLD, normalizedLabel, v: siteVersion() };
       await this.sdk.documents.create({ document: this.newDocument('site', properties), ...this.key }).catch((error: unknown) => {
         if (!/duplicate unique/.test(String(error))) throw error;
       });

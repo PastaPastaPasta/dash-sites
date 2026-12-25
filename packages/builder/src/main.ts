@@ -216,6 +216,7 @@ async function choose(domain: DomainRecord): Promise<void> {
   $('site-status').textContent = 'site' in resolved
     ? `${label()}.dash has a site already (revision ${resolved.site.revision}, ${new Date(resolved.site.updatedAt).toLocaleDateString()}). Publishing replaces it.`
     : `${label()}.dash has no site yet.`;
+  if (resolved.status === 'alias') $('site-status').textContent = `${label()}.dash is an alias of ${resolved.primary.label}.dash. Publishing here gives it a site of its own instead.`;
 }
 
 function showRegistration(offered: boolean): void {

@@ -8,7 +8,7 @@ import { sha256Hex, toHex } from '../src/bytes.js';
 import { DPNS_CONTRACT_ID, networkConfig } from '../src/config.js';
 import { EvoReader, EvoWriter, KeyRefused, withReadDeadline } from '../src/evo.js';
 import { PRELOAD_CHUNKS } from '../src/limits.js';
-import { NewerFormatError } from '../src/formats.js';
+import { FORMATS, NewerFormatError } from '../src/formats.js';
 
 const CONFIG = networkConfig('testnet');
 const IDENTITY = base58.encode(new Uint8Array(32).fill(4));
@@ -268,12 +268,19 @@ describe('writing a site record', () => {
     await vi.runAllTimersAsync();
     expect(await listed).toMatchObject([{ revision: 3 }]);
 
+    const alias = writer.putSite(domain, 'dash-name:v1:b0b');
+    await vi.runAllTimersAsync();
+    expect(await alias).toMatchObject({ revision: 4, v: 2, content: 'dash-name:v1:b0b' });
+    const ended = writer.putSite(domain, 'ipfs://x');
+    await vi.runAllTimersAsync();
+    expect(await ended).toMatchObject({ revision: 5, v: 1, content: 'ipfs://x' });
+
     const current = stored as Document;
-    stored = { revision: current.revision, updatedAt: current.updatedAt, ownerId: current.ownerId, toObject: () => ({ ...(current.toObject() as object), v: 2 }) } as never;
+    stored = { revision: current.revision, updatedAt: current.updatedAt, ownerId: current.ownerId, toObject: () => ({ ...(current.toObject() as object), v: FORMATS.site + 1 }) } as never;
     const refused = writer.putSite(domain, 'ipfs://y').catch((error: unknown) => error);
     await vi.runAllTimersAsync();
     expect(await refused).toBeInstanceOf(NewerFormatError);
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(5);
   });
 
   it('takes the record another tab created first as its own, and reports any other refusal', async () => {

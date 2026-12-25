@@ -156,6 +156,7 @@ dash-sites whoami --network mainnet               # check signed-in identity, na
 dash-sites preview ./my-site                      # http://preview.localhost:8080/
 dash-sites publish ./my-site --name alice --network mainnet
 dash-sites resolve alice --network mainnet
+dash-sites alias --name bob --to alice --network mainnet   # bob.dash sends visitors to alice.dash
 dash-sites publish ./my-site --name alice --identity-file identity.json \
   --brotli --external external.json             # version 2: see below
 dash-sites publish ./my-site --name alice --identity-file identity.json --prune
@@ -163,6 +164,14 @@ dash-sites gc --identity-file identity.json --dry-run   # what would be deleted,
 dash-sites gc --identity-file identity.json       # reclaim storage of old versions
 dash-sites logout --network mainnet
 ```
+
+`alias` makes a name you own lead to the site of another name, the primary, which
+another identity may own. It costs one small record and stores no content, and it
+always leads to what the primary shows now. It replaces whatever the name showed;
+`unpublish --name bob` ends it. Sign in as the owner of the alias, not of the
+primary. An alias of an alias is refused. dash.site, the gateway and the extension
+need a build with this feature; older ones say the name needs a newer version.
+See [the design doc](docs/DESIGN.md#aliases).
 
 `--prune` deletes, after the new record is written, the chunks of releases older than the
 one it replaced. The site being published keeps its current and previous release; other
@@ -289,7 +298,7 @@ still loads with the host blocked. `e2e:extension` opens a live mainnet name
 through the extension and fails if any host is reached by name, other than
 those serving files the site's manifest keeps outside Platform, or a search
 reaches the engine (`e2e:extension-static` drives the Firefox build's
-renderer, `e2e:resolve` resolves a name in Node the same way), and `e2e:builder` publishes through the testnet builder and
+renderer, `e2e:resolve` resolves a name in Node the same way, `e2e:alias` opens a testnet alias in the shell and the extension), and `e2e:builder` publishes through the testnet builder and
 reads the page back.
 
 ```sh

@@ -1,5 +1,5 @@
-import { parseContentUri, type ContentRef } from './content.js';
-import { isNewer } from './formats.js';
+import { ALIAS_SITE_VERSION, parseContentUri, type ContentRef } from './content.js';
+import { isNewer, type FormatName } from './formats.js';
 import { parseName } from './names.js';
 import type { DomainRecord, PlatformReader, ProofMeta, PublishedSite, SiteRecord } from './platform.js';
 import type { ChunkSource } from './reader.js';
@@ -17,13 +17,26 @@ interface Owned extends Named {
   domain: DomainRecord;
 }
 
+/** The name an alias leads to, as Platform held it when the alias was resolved. */
+export interface Primary {
+  /** Its canonical label, or the normalized one when nobody has registered it. */
+  label: string;
+  /** Visitors are sent on only to `ok` and `unsupported`; `alias` is a name that is itself an alias, which is never followed. */
+  status: 'ok' | 'unsupported' | 'no-site' | 'unregistered' | 'alias';
+}
+
+/** What a content URI other than an alias holds. */
+export type SiteContent = Exclude<ContentRef, { scheme: 'dash-name' }>;
+
 export type Resolution =
   | { status: 'invalid' }
   | ({ status: 'unregistered' } & Named)
   | ({ status: 'no-site' } & Owned)
   /** `newer`: a later version of this code reads it. `unknown`: content this project does not define. */
   | ({ status: 'unsupported'; reason: 'newer' | 'unknown'; site: PublishedSite } & Owned)
-  | ({ status: 'ok'; site: PublishedSite; content: ContentRef } & Owned);
+  /** The name has no site of its own: its owner made it an alias of `primary`. */
+  | ({ status: 'alias'; site: PublishedSite; primary: Primary } & Owned)
+  | ({ status: 'ok'; site: PublishedSite; content: SiteContent } & Owned);
 
 /** Whether `site` is the record a name shows: its owner's, written since the name came to that owner. */
 export const isCurrent = (domain: DomainRecord, site: SiteRecord): boolean => site.ownerId === domain.ownerId && site.updatedAt >= domain.transferredAt;
@@ -35,12 +48,26 @@ export const isCurrent = (domain: DomainRecord, site: SiteRecord): boolean => si
  * read checks the owner again: it looks the record up by the domain's owner, and one proof covers
  * the domain and the record as the same block holds them. A name that changes hands shows nothing of the previous owner from that block on, and a
  * name that comes back to an identity does not bring back what it published before.
+ *
+ * An alias costs a second proved read, of the name it leads to. That name is not followed further.
  */
 export async function resolveName(reader: PlatformReader, input: string, options: { preload?: boolean } = {}): Promise<Resolution> {
   const name = parseName(input);
   if (!name) return { status: 'invalid' };
-  const normalized = name.normalized;
-  const { value, meta } = await reader.getName(normalized, options.preload);
+  const found = await readName(reader, name.normalized, options.preload);
+  if (!('alias' in found)) return found;
+  const { alias, ...resolution } = found;
+  const primary = await readName(reader, alias);
+  if ('alias' in primary) return { ...resolution, primary: { label: primary.canonicalLabel, status: 'alias' } };
+  return { ...resolution, primary: { label: 'canonicalLabel' in primary ? primary.canonicalLabel : alias, status: primary.status } };
+}
+
+type Found = Exclude<Resolution, { status: 'alias' | 'invalid' }>;
+type FoundAlias = Omit<Extract<Resolution, { status: 'alias' }>, 'primary'> & { alias: string };
+
+/** One name as one block holds it. An alias comes back with the normalized name it leads to, unread. */
+async function readName(reader: PlatformReader, normalized: string, preload?: boolean): Promise<Found | FoundAlias> {
+  const { value, meta } = await reader.getName(normalized, preload);
   if (!value) return { status: 'unregistered', normalized, meta };
   const { domain, site } = value;
   if (domain.normalizedLabel !== normalized) throw new Error('DPNS answered with a different name');
@@ -51,17 +78,38 @@ export async function resolveName(reader: PlatformReader, input: string, options
   if (isNewer('site', site.v)) return { status: 'unsupported', reason: 'newer', ...base, site: published };
   if (site.content === undefined) return { status: 'no-site', ...base };
   const content = parseContentUri(site.content);
-  if (!content) return { status: 'unsupported', reason: contentUriIsNewer(site.content) ? 'newer' : 'unknown', ...base, site: published };
+  if (!content || (content.scheme === 'dash-name' && site.v < ALIAS_SITE_VERSION)) {
+    return { status: 'unsupported', reason: contentUriIsNewer(site.content) ? 'newer' : 'unknown', ...base, site: published };
+  }
+  if (content.scheme === 'dash-name') return { status: 'alias', ...base, site: published, alias: content.name };
   return { status: 'ok', ...base, site: published, content };
 }
 
 /** Where the chunks of a resolved site are read from. */
 export const siteChunks = (reader: PlatformReader, resolution: Extract<Resolution, { status: 'ok' }>): ChunkSource => (hashes) => reader.getChunks(resolution.site.id, hashes);
 
-/** Whether a content URI is a `dash-manifest` form of a later version than this code reads. */
+const URI_FORMATS: Record<string, FormatName> = { manifest: 'contentUri', name: 'aliasUri' };
+
+/** Whether a content URI is a `dash-manifest` or `dash-name` form of a later version than this code reads. */
 function contentUriIsNewer(uri: string): boolean {
-  const version = /^dash-manifest:v([1-9][0-9]{0,8}):/.exec(uri)?.[1];
-  return version !== undefined && isNewer('contentUri', Number(version));
+  const [, form = '', version] = /^dash-(manifest|name):v([1-9][0-9]{0,8}):/.exec(uri) ?? [];
+  const format = URI_FORMATS[form];
+  return format !== undefined && isNewer(format, Number(version));
+}
+
+/** The label a visitor of an alias is sent to; undefined for any other name, and for an alias that leads to no site. */
+export function aliasTarget(resolution: Resolution): string | undefined {
+  if (resolution.status !== 'alias') return undefined;
+  const { label, status } = resolution.primary;
+  return status === 'ok' || status === 'unsupported' ? label : undefined;
+}
+
+/** Why an alias leads to no site, as plain text. */
+export function brokenAlias(primary: Primary): string {
+  const name = `${primary.label}.dash`;
+  if (primary.status === 'unregistered') return `It is an alias of ${name}, which is not registered.`;
+  if (primary.status === 'alias') return `It is an alias of ${name}, which is itself an alias. An alias has to name the site directly.`;
+  return `It is an alias of ${name}, which has no site.`;
 }
 
 /**
@@ -89,6 +137,7 @@ export function describeResolution(resolution: Resolution, network: string): Rec
   out.transferredAt = resolution.domain.transferredAt;
   if (resolution.status === 'no-site') return out;
   if (resolution.status === 'unsupported') out.reason = resolution.reason;
+  if (resolution.status === 'alias') out.primary = { name: `${resolution.primary.label}.dash`, status: resolution.primary.status };
   out.site = { id: resolution.site.id, revision: resolution.site.revision, updatedAt: resolution.site.updatedAt, content: resolution.site.content };
   return out;
 }

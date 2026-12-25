@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
-import { buildSite, checkLinks, FORMATS, gzip, publishSite, readerConfig, sha256Hex, utf8, type PlaceFetchers } from '@dash-sites/core';
+import { buildSite, checkLinks, FORMATS, gzip, publishAlias, publishSite, readerConfig, sha256Hex, utf8, type PlaceFetchers } from '@dash-sites/core';
 import { loadFeeModel } from '@dash-sites/core/evo';
 import { MemoryPlatform } from '@dash-sites/core/memory';
 import { readFileSync } from 'node:fs';
@@ -782,6 +782,13 @@ describe('reopening a published page', () => {
     const platform = await published(renderSite(reference, 'alice.dash', []));
     await expect(readPublishedPage(platform.as('visitor'), 'bob.dash')).rejects.toThrow(/bob\.dash is not registered/);
     await expect(readPublishedPage(platform.as('visitor'), 'not a name')).rejects.toThrow(ReopenError);
+  });
+
+  it('names the primary when asked to open an alias', async () => {
+    const platform = await published(renderSite(reference, 'alice.dash', []));
+    platform.registerName('bob', 'owner2');
+    await publishAlias(platform.as('owner2'), 'bob', 'alice');
+    await expect(readPublishedPage(platform.as('visitor'), 'bob.dash')).rejects.toThrow(/bob\.dash is an alias of alice\.dash/);
   });
 
   it('asks for a newer builder when the site is stored in a newer format', async () => {
