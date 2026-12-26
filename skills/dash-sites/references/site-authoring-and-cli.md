@@ -20,11 +20,12 @@ alias dash-sites="node $PWD/packages/cli/bundle/dash-sites.mjs"
 | `dash-sites publish <dir> --name <name> [--spa] [--prune] [--grace <h>] [--brotli] [--external <file>] [--elsewhere <file>] [--dry-run]` | Pack, verify, estimate, and publish `<dir>` to `<name>.dash` |
 | `dash-sites check <name>` | Verify every `--elsewhere` place of a published site still serves exact published bytes with valid CORS |
 | `dash-sites point --name <name> --content <uri>` | Point `<name>.dash` at an external content URI (e.g., `ipfs://<cid>`) — note: `dash.site` does not serve bare `ipfs://` site pointers yet; use `--elsewhere` manifests instead |
+| `dash-sites alias --name <name> --to <primary>` | Make `<name>.dash` an alias: visitors are redirected to the site of `<primary>.dash`, which another identity may own. Needs the key of the owner of `<name>`; end it with `unpublish` |
 | `dash-sites unpublish --name <name>` | Clear the site record's `content` so `<name>.dash` stops serving a site (records are never deleted on Platform; run `gc` later to refund chunks) |
 | `dash-sites gc [--dry-run] [--grace <h>]` | Preview or delete all chunks owned by this identity that no active site record references |
 | `dash-sites register <label>` | Register an instant (non-contested) `<label>.dash` DPNS name (requires unbound `AUTHENTICATION/HIGH` key; fails with wallet-login keys) |
 | `dash-sites names` | List `.dash` names whose DPNS `records.identity` matches the active identity |
-| `dash-sites resolve <name>` | Proof-verify and print JSON resolution status (`ok`, `no-site`, `unregistered`, `unsupported`, `invalid`), owner, revision, and content URI |
+| `dash-sites resolve <name>` | Proof-verify and print JSON resolution status (`ok`, `alias`, `no-site`, `unregistered`, `unsupported`, `invalid`), owner, revision, and content URI |
 | `dash-sites fetch <name> [path] [-o <file>]` | Download and cryptographically verify a single file (default `/`) from a published site |
 | `dash-sites preview <dir> [--name <name>] [--port 8080] [--spa] [--brotli] [--external <file>]` | Serve `<dir>` locally at `http://<name>.localhost:<port>/` using in-memory packing and routing |
 | `dash-sites gateway [--port 8080] [--domain localhost]` | Run a local HTTP gateway serving live `*.localhost` sites from Dash Platform |

@@ -131,8 +131,9 @@ dash-sites register <name> --network mainnet --identity-file <file>
 
 - **Update:** edit the folder and run `start`, show the cost, get a yes, then `finish`. Unchanged chunks are reused for free, and `finish` does nothing if the name already serves that exact folder.
 - **Refunds (about 75% of storage fees):** `dash-sites publish … --prune` deletes chunks of releases before the one replaced; `dash-sites gc --network mainnet [--dry-run]` deletes every chunk no site uses. Neither deletes anything until every site record is older than `--grace` (default 25 hours). Never run two publishers for one identity while pruning.
+- **Alias:** `dash-sites alias --name <other> --to <name> --network mainnet`, signed in as the owner of `<other>`, sends `<other>.dash` to the site of `<name>.dash`. It stores no content and follows every update.
 - **Take down:** `dash-sites unpublish --name <name> --network mainnet`, then `gc` after the grace period.
-- Without a DashPay sign-in, add `--identity-file <file>` to `publish`, `gc`, `unpublish` and `names`.
+- Without a DashPay sign-in, add `--identity-file <file>` to `publish`, `gc`, `alias`, `unpublish` and `names`.
 - **Sign out:** `dash-sites logout --network mainnet`; to revoke the key at once, remove "Dash Sites" in DashPay → Connections.
 
 ## Rules

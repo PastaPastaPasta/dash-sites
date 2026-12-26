@@ -149,7 +149,7 @@ describe('the contract to register', () => {
     expect(content.maxLength).toBe(MAX_CONTENT_URI_LENGTH);
     const longest = formatContentUri({ scheme: 'dash-manifest', chunks: Array.from({ length: MAX_MANIFEST_CHUNKS }, (_, i) => sha256Hex(new Uint8Array([i]))) });
     expect(longest.length).toBeLessThanOrEqual(MAX_CONTENT_URI_LENGTH);
-    for (const uri of [longest, `ipfs://${'b'.repeat(128)}`]) expect(uri).toMatch(new RegExp(content.pattern as string));
+    for (const uri of [longest, `ipfs://${'b'.repeat(128)}`, formatContentUri({ scheme: 'dash-name', name: `a11ce-${'9'.repeat(57)}` })]) expect(uri).toMatch(new RegExp(content.pattern as string));
 
     for (const label of ['Alice', 'b0b', `${'L'.repeat(62)}9`]) {
       expect(isValidLabel(label)).toBe(true);

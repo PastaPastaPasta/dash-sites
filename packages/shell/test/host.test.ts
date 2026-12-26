@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSite, cdnSource, FORMATS, integrityOf, normalizeLabel, publishSite, sha256Hex, utf8, type PlatformReader, type SiteFile } from '@dash-sites/core';
+import { buildSite, cdnSource, FORMATS, integrityOf, normalizeLabel, publishAlias, publishSite, unpublishSite, sha256Hex, utf8, type PlatformReader, type SiteFile } from '@dash-sites/core';
 import { MemoryPlatform } from '@dash-sites/core/memory';
 import { FIXTURES, fixtureExternal, fixturePlaces, readFixture, storeFixture, storeManifestVersion } from '../../core/test/fixtures/formats/load.js';
 import { parseRange, RESET_PATH, resetLocation, SiteHost, type HostOptions, type HostRequest, type Reply, type Saved, type Store } from '../src/host.js';
@@ -554,6 +554,58 @@ describe('site host', () => {
   });
 });
 
+describe('aliases', () => {
+  const aliased = async () => {
+    const h = new Harness();
+    await h.publish('bob-id', 'primary', 'Bob');
+    h.platform.registerName('alice', 'alice-id');
+    await publishAlias(h.platform.as('alice-id'), 'alice', 'bob');
+    await h.open();
+    return h;
+  };
+
+  it('sends every address of an alias to the same one on the primary name, and serves nothing itself', async () => {
+    const h = await aliased();
+    const reply = await h.get('/blog/?q=1');
+    expect(reply).toEqual({ status: 302, headers: { Location: 'https://bob.id.example.org/blog/?q=1', 'Cache-Control': 'no-store' } });
+    const script = await h.get('/app.js', { navigation: false });
+    expect(script.status).toBe(404);
+    expect(script.headers.Location).toBeUndefined();
+    expect(h.chunkReads).toBe(0);
+  });
+
+  it('tells the host API what the name is an alias of', async () => {
+    const h = await aliased();
+    const expected = { status: 'alias', name: 'alice.dash', ownerId: 'alice-id', primary: { name: 'bob.dash', status: 'ok' } };
+    expect(JSON.parse(body(await h.get('/.well-known/dash/site.json')))).toMatchObject(expected);
+    expect(JSON.parse(body(await h.get('/.well-known/dash/resolve/alice')))).toMatchObject(expected);
+  });
+
+  it('explains an alias that leads to no site instead of redirecting', async () => {
+    const h = await aliased();
+    await unpublishSite(h.platform.as('bob-id'), 'bob');
+    h.start();
+    const gone = await h.get('/');
+    expect(gone.status).toBe(404);
+    expect(body(gone)).toContain('alias of bob.dash, which has no site');
+    await h.publish('carol-id', 'carol', 'carol');
+    await publishAlias(h.platform.as('bob-id'), 'bob', 'carol');
+    h.start();
+    const chained = await h.get('/');
+    expect(chained.status).toBe(404);
+    expect(chained.headers.Location).toBeUndefined();
+    expect(body(chained)).toContain('which is itself an alias');
+  });
+
+  it('drops the alias when the name changes hands', async () => {
+    const h = await aliased();
+    h.platform.transferName('alice', 'carol-id');
+    h.start();
+    await h.reset(await h.get('/'));
+    expect(body(await h.get('/'))).toContain('has no site yet');
+  });
+});
+
 describe('external npm assets', () => {
   const wasm = new Uint8Array(40_000).map((_, i) => (i * 7) % 251);
   const files = (): SiteFile[] => [...site('ext'), { path: '/sdk.wasm', bytes: wasm }];
@@ -655,7 +707,7 @@ describe('stored formats', () => {
   it('asks for a newer worker and says so when a site is stored in a newer format', async () => {
     const h = new Harness();
     const site = await storeFixture(h.platform, readFixture('site-v1'), 'alice', 'alice-id');
-    site.v += 1;
+    site.v = FORMATS.site + 1;
     await h.open();
     const reply = await h.get('/');
     expect(reply.status).toBe(502);

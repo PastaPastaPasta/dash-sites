@@ -1,5 +1,7 @@
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import {
+  aliasTarget,
+  brokenAlias,
   CHUNK_SIZE,
   ContentError,
   ExternalAssetError,
@@ -257,6 +259,16 @@ export function createGateway(options: GatewayOptions): RequestListener {
     }
     if (label !== resolution.canonicalLabel) {
       return { status: 308, headers: { ...baseHeaders(domain), Location: `${siteOrigin(domain, resolution.canonicalLabel)}${url.pathname}${url.search}`, 'Cache-Control': 'public, max-age=300' } };
+    }
+    if (resolution.status === 'alias') {
+      const primary = aliasTarget(resolution);
+      if (!primary) return html(404, messagePage('No site', `${dashName} leads to no site`, escapeHtml(brokenAlias(resolution.primary)), config), domain);
+      // A script or image of the primary must not load into a page still open from before this name was an alias.
+      // Only browsers send Sec-Fetch-Dest; Node's fetch sends Sec-Fetch-Mode alone, and has no page to protect.
+      if (req.headers['sec-fetch-dest'] !== undefined && req.headers['sec-fetch-mode'] !== 'navigate') {
+        return { status: 404, headers: { ...baseHeaders(domain), 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: `This name is an alias of ${primary}.dash and has no files of its own.\n` };
+      }
+      return { status: 302, headers: { ...baseHeaders(domain), Location: `${siteOrigin(domain, primary)}${url.pathname}${url.search}`, 'Cache-Control': 'no-store' } };
     }
     if (resolution.status === 'no-site') {
       return html(404, messagePage('No site', `${dashName} has no site yet`, `The name is registered, and its owner has not published a site. If it is yours, <a href="${escapeHtml(config.builderUrl)}">publish one</a>.`, config), domain);

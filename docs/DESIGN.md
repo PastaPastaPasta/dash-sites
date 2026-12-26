@@ -140,7 +140,7 @@ site      mutable, never deleted, not transferable; only the name's owner writes
   normalizedParentDomainName string  "dash"
   normalizedLabel            string  the DPNS name, e.g. a11ce; refers to the DPNS domain and its owner
   content                    string  content URI, printable ASCII, ≤ 2048 chars; absent: no site
-  v                          integer format version, 1
+  v                          integer format version, 1; 2 for an alias
   unique index (normalizedParentDomainName, normalizedLabel, $ownerId)
   unique index ($ownerId, normalizedParentDomainName, normalizedLabel)
   index        ($updatedAt), counted, so a proved count of records changed in a time range is possible
@@ -302,6 +302,57 @@ one-page site 0.0014 DASH to publish and a 440 KB site 0.135 DASH.
 - `dash-manifest:v1:<hex>[,<hex>…]`: the sha256 hashes of the chunks that hold
   the site manifest, in order, owned by the site's owner in this contract.
 - `ipfs://<cid>`: a UnixFS directory.
+- `dash-name:v1:<normalizedLabel>`: the name is an alias of another name. Only
+  in a site record of version 2.
+
+### Aliases
+
+The owner of a name can make it an **alias** of another name, the primary:
+`dash-sites alias --name bob --to alice`. Visitors of `bob.dash` are sent to
+the same address on `alice.dash`. The primary can belong to another identity.
+
+An alias is the name's own site record with a `dash-name:` URI, so it costs one
+small record, stores no content, and never needs writing again when the primary
+publishes. The existing rules carry over: only the name's owner can write it,
+one identity cannot make or change an alias of a name it does not own, and an
+alias ends when its name changes hands.
+
+**Hosts redirect; they do not serve the primary's files under the alias.**
+
+- Anyone can make an alias of any name, as anyone can link to one; the primary's
+  owner is not asked. Served in place, `evil.dash` could show `alice.dash`'s
+  site under its own name and origin, with sign-ins and stored data in reach
+  of whatever its owner publishes there next. After a redirect the address bar,
+  the origin and the storage are the primary's.
+- One site keeps one origin: a visitor's saved data, a wallet sign-in and the
+  comments of a site stay the same whichever name was typed.
+
+The redirect is an uncached 302 that keeps the path and the query. It is
+temporary because the owner can change or end the alias at any time. Only page
+loads are redirected. A page left open from before the name was an alias gets a
+404 for its scripts and images, so that the primary's never run in its origin.
+The service worker always knows a page load; the gateway tells one by the
+`Sec-Fetch-*` headers, and redirects a request without them.
+
+**One hop.** Resolving an alias reads the primary once, with its own proof, and
+goes no further. A visitor is sent on only when the primary shows a site of its
+own. If it is not registered, has no site or is itself an alias, the alias host
+says so (404). Aliases of aliases and loops therefore lead nowhere, whoever
+wrote them. The writer refuses to make them, but cannot see a primary turn into
+an alias later. An owner who swaps the two names can send a visitor back and
+forth while a host still holds its earlier answer for one of them: up to 30
+seconds in a browser, and one stale answer up to 5 minutes old on a gateway.
+
+**An alias follows the name, not its owner.** If `alice.dash` is sold and the
+buyer publishes, `bob.dash` leads to the buyer's site until its owner changes
+the alias. A visitor sees `alice.dash` in the address bar either way. Pinning
+the primary's owner in the alias would also break it each time an owner moves
+the primary between their own identities.
+
+Rejected: a new `alias` document type. It would need a contract update on both
+networks and a second query for every name, and a name could have a site and an
+alias at once. A list of a primary's aliases is what it would add; that needs an
+index, and nothing uses one yet.
 
 ### Manifest (Platform storage)
 
@@ -487,6 +538,8 @@ Input: a name, e.g. `Alice.dash` (or a gateway host label).
      and is not used.
    - No site document, one without `content`, or one last written before the
      domain's `$transferredAt` (§3): the name has no site.
+   - A `dash-name:` URI in `content`: the name is an alias (§3). The primary
+     is read the same way, once.
    - Otherwise its `content` is the site.
 
    Platform derives the sub-queries from the page it proves and merges them
@@ -550,7 +603,7 @@ and the extension all call the same functions.
   folder/zip of a static site; preview; see the cost estimate; publish with
   per-chunk progress.
 - **CLI** `dash-sites`: `publish <dir> --name alice`, `point --content
-  ipfs://<cid>`, `register`, `names`, `resolve`, `fetch`, `unpublish`, `gc`
+  ipfs://<cid>`, `alias`, `register`, `names`, `resolve`, `fetch`, `unpublish`, `gc`
   (delete unreferenced chunks), `preview` (serve a folder locally as a
   gateway would), `gateway` (run the server-rendered gateway locally).
 - Both use `@dashevo/evo-sdk` (wasm) directly against DAPI. There is no
@@ -906,6 +959,9 @@ gateway's shell. The details are in
   content, on the PSL (see §8). The PSL has a cost here: browsers partition
   the HTTP cache by site, so once each name is its own site, each name's
   first visit downloads the verifier again.
+- **Aliases** redirect and serve nothing (§3), so an alias gives its owner no hold
+  on the primary's origin. An operator denylist refuses an alias by its own
+  name, owner or content; a denied primary is refused where the alias leads.
 - **Phishing and reputation**: user content under `dash.site` shares its
   reputation with `dash.site/new` (Safe Browsing flags by registrable domain
   unless the suffix is on the PSL). `dash.site` is not on the PSL yet; an

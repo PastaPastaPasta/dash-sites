@@ -232,7 +232,7 @@ async function start() {
   if (!now.ownerId) fail(`${name} is not a usable .dash name (${now.status})`);
   say(`Site: ${dir}`);
   say(`Name: ${name}.dash on ${network} -> ${siteUrl(name)}`);
-  say(`Now: ${now.site?.content ? `serves a site (revision ${now.site.revision}, ${now.site.content}); publishing replaces it` : 'no site yet'}`);
+  say(`Now: ${now.status === 'alias' ? `an alias of ${now.primary.label}.dash; publishing replaces it` : now.site?.content ? `serves a site (revision ${now.site.revision}, ${now.site.content}); publishing replaces it` : 'no site yet'}`);
   if (plan.size) say(`Size: ${plan.size}`);
   say(`Estimated cost: ${plan.cost ?? 'unknown (fee model did not load)'} (Platform storage fees, paid from the identity's credits)`);
   for (const warning of plan.warnings) say(warning);

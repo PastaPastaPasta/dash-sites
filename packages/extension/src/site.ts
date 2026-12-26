@@ -1,4 +1,4 @@
-import { decide, describeResolution, HOST_API, normalizeLabel, type Manifest, type Network, type Resolution } from '@dash-sites/core';
+import { aliasTarget, brokenAlias, decide, describeResolution, HOST_API, normalizeLabel, type Manifest, type Network, type Resolution } from '@dash-sites/core';
 import type { ChainSnapshot } from '@dash-sites/core/chain';
 import { getSite, siteKey, type CachedSite } from './cache.js';
 import { asFrameMessage, SITE_PORT, type OpenResult, type PageMessage, type WorkerReply } from './protocol.js';
@@ -161,6 +161,11 @@ class Viewer {
     });
     if (generation !== this.generation) return undefined;
     if (result.kind === 'unavailable') {
+      const primary = aliasTarget(result.resolution);
+      if (primary && this.target) {
+        this.go({ ...this.target, label: primary }, true);
+        return undefined;
+      }
       this.describe(result.resolution);
       this.unavailable(label, result.resolution);
       return undefined;
@@ -245,6 +250,7 @@ class Viewer {
       'no-site': [`${label}.dash has no site`, 'The name is registered, and its owner has not published a site.'],
       unsupported: [`${label}.dash needs a newer extension`, 'The owner published the site in a format this version cannot read.'],
     };
+    if (resolution.status === 'alias') titles.alias = [`${label}.dash leads to no site`, brokenAlias(resolution.primary)];
     const [title, detail] = titles[resolution.status] ?? ['No site', ''];
     badge(resolution.status === 'invalid' ? 'error' : 'none', resolution.status === 'invalid' ? 'Invalid name' : 'Proved: no site');
     status(title, detail, 'none');

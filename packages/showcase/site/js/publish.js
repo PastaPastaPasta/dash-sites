@@ -31,6 +31,7 @@ input.addEventListener('input', () => {
       if (found.status === 'unregistered') return say(mark(`${name} is free`), ' Register it in the wallet, or sign in with a key, before you publish.', ...notes);
       if (found.status === 'invalid') return say(`${name} is not a valid name.`);
       if (found.status === 'no-site') return say(`${name} is registered and has no site yet.`);
+      if (found.status === 'alias') return say(`${name} is taken: its owner made it an alias of ${found.primary.name}.`);
       const site = `${found.name.replace(/\.dash$/, '')}.${location.host.split('.').slice(1).join('.')}`;
       const link = Object.assign(document.createElement('a'), { href: found.url ?? `${location.protocol}//${site}/`, textContent: 'Visit it' });
       say(`${name} is taken and has a site. `, link);

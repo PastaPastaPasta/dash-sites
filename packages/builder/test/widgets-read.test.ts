@@ -15,7 +15,8 @@ const sdk = {
 
 vi.mock('@dash-sites/core/evo', async (original) => ({ ...(await original<object>()), connectSdk: async () => sdk }));
 
-const { readComment, readModeration, readPoll } = await import('../src/widgets/read.js');
+const { readComment, readModeration, readPoll, siteOf } = await import('../src/widgets/read.js');
+const { EvoReader } = await import('@dash-sites/core/evo');
 const { SocialReader } = await import('@dash-sites/core/social');
 
 const id = (n: number): string => `${'1'.repeat(43)}${'123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'[n]}`;
@@ -116,5 +117,25 @@ describe('reading one comment', () => {
     await expect(readComment('testnet', id(3), 105)).rejects.toMatchObject({ name: 'Behind' });
     answer.mockResolvedValueOnce({ value: undefined, meta: meta(105) });
     expect(await readComment('testnet', id(3), 105)).toBeUndefined();
+  });
+});
+
+describe('the site record a widget writes under', () => {
+  it('is the name\'s own when the name has become an alias, without reading the primary', async () => {
+    const meta = { height: 7, timeMs: 1, coreChainLockedHeight: 1, protocolVersion: 15 };
+    const domain = (label: string, ownerId: string) => ({ id: label, ownerId, label, normalizedLabel: label, transferredAt: 0 });
+    const record = (label: string, ownerId: string, v: number, content: string) => ({ id: `${label}-site`, ownerId, normalizedLabel: label, v, content, revision: 1, updatedAt: 1 });
+    const names: Record<string, object> = {
+      a11as: { domain: domain('a11as', 'one'), site: record('a11as', 'one', 2, 'dash-name:v1:pr1mary') },
+    };
+    const getName = vi.spyOn(EvoReader.prototype, 'getName').mockImplementation(async (name) => {
+      if (!names[name]) throw new Error(`${name} cannot be read`);
+      return { value: names[name], meta } as never;
+    });
+    try {
+      expect(await siteOf('testnet', 'a11as', true)).toEqual({ label: 'a11as', siteId: 'a11as-site', ownerId: 'one', height: 7 });
+    } finally {
+      getName.mockRestore();
+    }
   });
 });

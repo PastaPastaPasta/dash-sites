@@ -2,7 +2,7 @@ import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildSite, publishSite, utf8, type PlatformReader, type SiteFile } from '@dash-sites/core';
+import { buildSite, publishAlias, publishSite, unpublishSite, utf8, type PlatformReader, type SiteFile } from '@dash-sites/core';
 import { MemoryPlatform } from '@dash-sites/core/memory';
 import { createGateway, emptyDenylist, parseDenylist, parseDomain, RefreshingCache, type GatewayConfig } from '../src/index.js';
 import type { GatewayOptions } from '../src/server.js';
@@ -89,6 +89,57 @@ class Harness {
     });
   }
 }
+
+describe('aliases', () => {
+  const h = new Harness();
+  beforeAll(async () => {
+    for (const [label, owner] of [['Alice', 'alice-id'], ['Bob', 'bob-id'], ['carol', 'carol-id']] as const) h.platform.registerName(label, owner);
+    await publishSite(h.platform.as('alice-id'), 'alice', buildSite(SITE));
+    await publishSite(h.platform.as('carol-id'), 'carol', buildSite(SITE));
+    await publishAlias(h.platform.as('bob-id'), 'bob', 'alice');
+    await publishAlias(h.platform.as('carol-id'), 'carol', 'alice');
+    await h.start({ denylist: parseDenylist('name carol\n') });
+  });
+  afterAll(() => h.stop());
+
+  it('redirects to the primary name, keeping the path and query, on each domain', async () => {
+    const res = await h.get('bob.id.example.org', '/blog/?x=1');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('https://alice.id.example.org/blog/?x=1');
+    expect(res.headers['cache-control']).toBe('no-store');
+    expect((await h.get('bob.localhost:8080', '/')).headers.location).toBe('http://alice.localhost:8080/');
+  });
+
+  it('redirects page loads only, so the primary\'s scripts never run in a page of the alias', async () => {
+    for (const dest of ['document', 'iframe']) expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': dest })).status, dest).toBe(302);
+    for (const [mode, dest] of [['no-cors', 'script'], ['cors', 'script'], ['cors', 'empty'], ['no-cors', 'image']] as const) {
+      const res = await h.get('bob.id.example.org', '/app.js', { 'sec-fetch-mode': mode, 'sec-fetch-dest': dest });
+      expect(res.status, `${mode} ${dest}`).toBe(404);
+      expect(res.headers.location).toBeUndefined();
+    }
+  });
+
+  it('redirects clients that are not browsers, such as Node\'s fetch, which sends only Sec-Fetch-Mode', async () => {
+    expect((await h.get('bob.id.example.org', '/', { 'sec-fetch-mode': 'cors' })).status).toBe(302);
+  });
+
+  it('names the primary in the resolve API', async () => {
+    const res = await h.get('id.example.org', '/api/resolve/bob');
+    expect(JSON.parse(res.body.toString())).toMatchObject({ status: 'alias', name: 'bob.dash', url: 'https://bob.id.example.org/', primary: { name: 'alice.dash', status: 'ok' } });
+  });
+
+  it('refuses a denied alias before it redirects', async () => {
+    expect((await h.get('carol.id.example.org', '/')).status).toBe(451);
+  });
+
+  it('explains an alias whose primary has no site any more', async () => {
+    await unpublishSite(h.platform.as('alice-id'), 'alice');
+    h.clock += 10 * 60_000;
+    const res = await h.get('bob.id.example.org', '/');
+    expect(res.status).toBe(404);
+    expect(res.body.toString()).toContain('alias of alice.dash, which has no site');
+  });
+});
 
 describe('gateway', () => {
   const h = new Harness();

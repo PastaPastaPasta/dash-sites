@@ -31,6 +31,11 @@ export function readFixture(name: (typeof FIXTURES)[number]): FormatFixture {
   return JSON.parse(readFileSync(new URL(`./${name}.json`, import.meta.url), 'utf8')) as FormatFixture;
 }
 
+/** A site record of version 2: an alias of `primary.dash`. */
+export function readAliasFixture(): { about: string; record: { v: number; content: string } } {
+  return JSON.parse(readFileSync(new URL('./site-record-v2.json', import.meta.url), 'utf8')) as { about: string; record: { v: number; content: string } };
+}
+
 /** Stores a fixture's record and chunks for `label`, owned by `ownerId`, as a writer of its time did. */
 export async function storeFixture(platform: MemoryPlatform, fixture: FormatFixture, label: string, ownerId: string): Promise<SiteRecord> {
   const domain = platform.registerName(label, ownerId);

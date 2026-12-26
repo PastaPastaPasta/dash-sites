@@ -15,7 +15,7 @@ import {
   type Resolution,
 } from '../src/index.js';
 import { MemoryPlatform } from '../src/memory.js';
-import { FIXTURES, fixtureExternal, fixturePlaces, readFixture, storeFixture, storeManifestVersion } from './fixtures/formats/load.js';
+import { FIXTURES, fixtureExternal, fixturePlaces, readAliasFixture, readFixture, storeFixture, storeManifestVersion } from './fixtures/formats/load.js';
 
 const ok = (resolution: Resolution) => {
   if (resolution.status !== 'ok' || resolution.content.scheme !== 'dash-manifest') throw new Error(`expected a stored site, got ${resolution.status}`);
@@ -41,8 +41,18 @@ describe('stored formats', () => {
     });
   }
 
+  it('still reads site-record-v2, an alias, and writes it back the same', async () => {
+    const { record } = readAliasFixture();
+    const platform = new MemoryPlatform();
+    await storeFixture(platform, readFixture('site-v1'), 'primary', 'owner-id');
+    const domain = platform.registerName('other', 'other-id');
+    const written = await platform.as('other-id').putSite(domain, record.content);
+    expect({ v: written.v, content: written.content }).toEqual(record);
+    expect(await resolveName(platform.as('anyone'), 'other')).toMatchObject({ status: 'alias', primary: { label: 'primary', status: 'ok' } });
+  });
+
   it('reads every format up to the versions it claims', () => {
-    expect(FORMATS).toEqual({ site: 1, chunk: 1, contentUri: 1, manifest: 3 });
+    expect(FORMATS).toEqual({ site: 2, chunk: 1, contentUri: 1, aliasUri: 1, manifest: 3 });
     const versions = FIXTURES.map((name) => readFixture(name).manifestVersion);
     for (let v = 1; v <= FORMATS.manifest; v++) expect(versions).toContain(v);
   });
@@ -80,6 +90,15 @@ describe('newer formats', () => {
     site.content = site.content!.replace('dash-manifest:v1:', `dash-manifest:v${FORMATS.contentUri + 1}:`);
     expect(await resolveName(reader, 'fixture')).toMatchObject({ status: 'unsupported', reason: 'newer' });
     site.content = 'https://example.com/site';
+    expect(await resolveName(reader, 'fixture')).toMatchObject({ status: 'unsupported', reason: 'unknown' });
+  });
+
+  it('tells an alias of a later version from a record too old to be one', async () => {
+    const { reader, site } = await stored();
+    site.content = `dash-name:v${FORMATS.aliasUri + 1}:pr1mary`;
+    expect(await resolveName(reader, 'fixture')).toMatchObject({ status: 'unsupported', reason: 'newer' });
+    site.content = 'dash-name:v1:pr1mary';
+    expect(site.v).toBe(1);
     expect(await resolveName(reader, 'fixture')).toMatchObject({ status: 'unsupported', reason: 'unknown' });
   });
 

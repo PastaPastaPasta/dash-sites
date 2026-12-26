@@ -100,6 +100,13 @@ describe('content URIs', () => {
     });
   });
 
+  it('names a primary only in its normalized form', () => {
+    expect(parseContentUri('dash-name:v1:a11ce')).toEqual({ scheme: 'dash-name', name: 'a11ce' });
+    expect(formatContentUri({ scheme: 'dash-name', name: 'a11ce' })).toBe('dash-name:v1:a11ce');
+    for (const bad of ['alice', 'A11CE', 'a11ce.dash', 'ab', 'xn--a', '', 'a11ce/']) expect(parseContentUri(`dash-name:v1:${bad}`), bad).toBeUndefined();
+    expect(() => formatContentUri({ scheme: 'dash-name', name: 'Alice' })).toThrow(/cannot be encoded/);
+  });
+
   it('rejects what it does not understand', () => {
     const hash = sha256Hex(text('a'));
     for (const bad of ['', 'https://example.com', 'dash-manifest:v2:' + hash, 'dash-manifest:v1:', `dash-manifest:v1:${hash},${hash}`, 'dash-manifest:v1:' + hash.toUpperCase(), 'ipfs://../x', 'ipfs://cid/path']) {
