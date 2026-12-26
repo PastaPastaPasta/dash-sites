@@ -5,6 +5,7 @@ import type { Network } from '@dash-sites/core';
 
 export interface Template {
   id: string;
+  category: 'Personal' | 'Business' | 'Publishing' | 'Community';
   name: string;
   /** What it is for, in one line. */
   about: string;
@@ -26,6 +27,7 @@ function site(theme: Theme, settings: Partial<SiteSettings>, pages: ReturnType<t
 export const TEMPLATES: Template[] = [
   {
     id: 'profile',
+    category: 'Personal',
     name: 'Profile',
     about: 'One page with who you are and where to find you.',
     marks: ['1 page', 'Link buttons'],
@@ -50,6 +52,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'blog',
+    category: 'Publishing',
     name: 'Journal',
     about: 'A blog with a front page, an archive that pages itself, and an about page.',
     marks: ['3 pages', 'Blog', 'Pagination'],
@@ -101,6 +104,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'product',
+    category: 'Business',
     name: 'Launch',
     about: 'A landing page for a product or project, with features, numbers and questions.',
     marks: ['2 pages', 'Hero', 'Price list'],
@@ -156,6 +160,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'portfolio',
+    category: 'Personal',
     name: 'Portfolio',
     about: 'Your work in a grid, a page about you, and a way to reach you.',
     marks: ['3 pages', 'Picture cards'],
@@ -194,6 +199,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'shop',
+    category: 'Business',
     name: 'Small shop',
     about: 'What you sell, what it costs, and a Dash payment code to buy it.',
     marks: ['1 page', 'Price list', 'Pay with Dash'],
@@ -223,6 +229,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'community',
+    category: 'Community',
     name: 'Community',
     about: 'A home for a group or a project, with live numbers from the Dash network.',
     marks: ['2 pages', 'Live Dash data'],
@@ -253,6 +260,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'docs',
+    category: 'Publishing',
     name: 'Handbook',
     about: 'Documentation in a few pages, with code, notes and previous and next links.',
     marks: ['4 pages', 'Code', 'Menu'],
@@ -289,6 +297,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'event',
+    category: 'Community',
     name: 'Event',
     about: 'One loud page for a conference, a meetup or a party: when, where, who.',
     marks: ['1 page', 'Schedule'],
@@ -317,6 +326,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'cafe',
+    category: 'Business',
     name: 'Cafe',
     about: 'A menu, opening hours and where to find you. For anything with a front door.',
     marks: ['2 pages', 'Menu', 'Hours'],
@@ -339,6 +349,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'creator',
+    category: 'Publishing',
     name: 'Channel',
     about: 'For videos or a podcast: the latest episode up top, the rest as posts.',
     marks: ['2 pages', 'Video', 'Blog'],
@@ -366,6 +377,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'resume',
+    category: 'Personal',
     name: 'Resume',
     about: 'A CV that reads well on a phone and prints on one sheet.',
     marks: ['1 page', 'Timeline'],
@@ -392,6 +404,7 @@ export const TEMPLATES: Template[] = [
   },
   {
     id: 'soon',
+    category: 'Business',
     name: 'Coming soon',
     about: 'One screen that says something is on its way, and where to hear about it.',
     marks: ['1 page'],

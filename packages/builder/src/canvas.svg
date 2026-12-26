@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 260" fill="none">
+  <style>
+    :root{--paper:#fff;--edge:#a7cafa;--line:#d7e7fc;--ink:#1462d9;--glow:#4285ff}
+    @media(prefers-color-scheme:dark){:root{--paper:#192f50;--edge:#537fbb;--line:#385881;--ink:#80c0ff;--glow:#6bbaff}}
+  </style>
+  <defs>
+    <linearGradient id="sky" x2=".2" y2="1"><stop stop-color="#3996fb"/><stop offset=".8" stop-color="#b5eafe"/></linearGradient>
+    <linearGradient id="range" x2="1" y2=".4"><stop stop-color="#0482ea"/><stop offset="1" stop-color="#1444bf"/></linearGradient>
+    <linearGradient id="pointer" x2=".9" y2=".9"><stop stop-color="#22aeff"/><stop offset="1" stop-color="#004de1"/></linearGradient>
+    <filter id="shadow" x="-60%" y="-60%" width="220%" height="240%">
+      <feDropShadow dx="0" dy="9" stdDeviation="8" flood-color="#1048aa" flood-opacity=".16"/>
+      <feDropShadow dx="0" dy="2" stdDeviation="1.5" flood-color="#1048aa" flood-opacity=".1"/>
+    </filter>
+    <clipPath id="crop"><rect x="162" y="80" width="236" height="90" rx="6"/></clipPath>
+    <path id="star" d="M0-13Q1-1 12 0 1 1 0 13-1 1-12 0-1-1 0-13" fill="var(--glow)"/>
+    <path id="pine" d="M0 0-3 9h2l-4 7h2l-4 7h14l-4-7h2l-4-7h2Z"/>
+    <rect id="handle" width="7" height="7" rx="1" fill="var(--paper)" stroke="var(--glow)" stroke-width="1.5"/>
+  </defs>
+  <g stroke="var(--glow)" stroke-dasharray="4 5" opacity=".72">
+    <path d="M14 161h95q14 0 14 14v23q0 15 15 15h36M351 68h96q18 0 18 18v22q0 15 15 15h59"/>
+  </g>
+  <use href="#star" x="107" y="45"/><use href="#star" transform="translate(84 58) scale(.5)"/>
+  <use href="#star" transform="translate(465 172) scale(.68)"/>
+  <g transform="rotate(-5 280 130)">
+    <rect x="143" y="36" width="274" height="187" rx="15" fill="var(--paper)" stroke="var(--edge)" filter="url(#shadow)"/>
+    <path d="M143 64h274" stroke="var(--line)"/>
+    <g fill="var(--glow)"><circle cx="160" cy="51" r="3"/><circle cx="170" cy="51" r="3" opacity=".65"/><circle cx="180" cy="51" r="3" opacity=".4"/></g>
+    <rect x="222" y="47" width="125" height="8" rx="4" fill="var(--line)"/>
+    <g clip-path="url(#crop)">
+      <path d="M162 80h236v90H162z" fill="url(#sky)"/>
+      <circle cx="319" cy="110" r="18" fill="#fff9d9"/>
+      <path fill="#ebfaff" d="M181 110q4-6 14-5 3-9 13-9t15 8q11-1 16 6zm162-6q4-5 9-4 4-7 11-7 8 0 11 6 8-1 11 5z"/>
+      <path fill="#75b6fb" d="M153 143l32-18 15 5 24-12 20 4 16-7 38 20 20-10 7 2 21-13 12 4 15-8 30 19v43H153Z"/>
+      <path fill="#378bf5" d="M155 142l34-8 13 4 29-13 12 2 24-17 9 4 36 24 45-13 44-5v53H155Z"/>
+      <path fill="#d1eeff" d="M243 127l24-17 9 4 13 10-17-6-6 2-4-3z"/>
+      <path fill="url(#range)" d="M153 122q34-4 66 11 49 21 90 10l89-23v52H153Z"/>
+      <path fill="#082f98" d="M156 136q22-3 51 9t69 20q55-17 130-29v37H156Z"/>
+      <g fill="#082f98">
+        <use href="#pine" transform="translate(168 104) scale(1.8)"/><use href="#pine" x="179" y="118"/><use href="#pine" x="190" y="125"/>
+        <use href="#pine" x="340" y="129"/><use href="#pine" transform="translate(351 119) scale(1.4)"/><use href="#pine" x="363" y="125"/><use href="#pine" transform="translate(384 97) scale(2)"/><use href="#pine" x="396" y="114"/>
+      </g>
+    </g>
+    <rect x="157" y="75" width="246" height="100" stroke="var(--glow)" stroke-width="1.5"/>
+    <use href="#handle" x="153.5" y="71.5"/><use href="#handle" x="399.5" y="71.5"/><use href="#handle" x="153.5" y="171.5"/><use href="#handle" x="399.5" y="171.5"/>
+    <rect x="161" y="188" width="90" height="7" rx="3.5" fill="var(--edge)"/><rect x="161" y="201" width="134" height="5" rx="2.5" fill="var(--line)"/>
+    <rect x="342" y="187" width="56" height="18" rx="6" fill="var(--glow)"/>
+  </g>
+  <g filter="url(#shadow)" transform="rotate(-12 120 120)">
+    <rect x="92" y="92" width="60" height="60" rx="14" fill="var(--paper)" stroke="var(--edge)"/>
+    <path d="M106 115v-9h32v9m-16-8v30m-7 0h14" stroke="var(--ink)" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g filter="url(#shadow)" transform="rotate(9 425 64)">
+    <rect x="399" y="36" width="56" height="56" rx="14" fill="var(--paper)" stroke="var(--edge)"/>
+    <path d="m412 58 15-8 15 8-15 8zm0 7 15 8 15-8m-30 7 15 8 15-8" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <path d="m370 149 64 29-30 6-13 28z" fill="url(#pointer)" stroke="#fff" stroke-width="4" stroke-linejoin="round" filter="url(#shadow)"/>
+</svg>
