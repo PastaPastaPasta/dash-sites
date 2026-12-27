@@ -34,6 +34,9 @@ code:where(:not(.ed *)){font:13px var(--mono);overflow-wrap:anywhere}
 .blank .intro h1{font-size:clamp(40px,4.2vw,56px)}
 .lede{margin:12px 0 26px;color:var(--muted);font-size:17px}
 .lede strong{color:var(--blue);font-weight:700}
+.agent-help{max-width:38rem;margin:0 0 22px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--blue) 28%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--surface) 62%,transparent)}
+.agent-help summary{color:var(--ink);font-weight:650}
+.agent-help p{margin:10px 0 0;font-size:14px;color:var(--muted)}
 .step h2{font-size:18px;font-weight:680;margin:22px 0 12px;letter-spacing:-.02em}
 .step label{display:block;font-weight:600;font-size:14px;margin:18px 0 5px}
 .step label .soft{font-weight:400;color:var(--muted);margin-left:6px}
