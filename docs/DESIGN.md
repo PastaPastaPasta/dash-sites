@@ -333,8 +333,9 @@ loads are redirected. A page left open from before the name was an alias gets a
 404 for its scripts and images, so that the primary's never run in its origin.
 The service worker always knows a page load. The gateway decides by
 `Sec-Fetch-Dest`: a request that carries it is redirected only if its
-`Sec-Fetch-Mode` is `navigate`. A request without it is always redirected, even
-with a `Sec-Fetch-Mode`, which is all Node's `fetch` sends.
+`Sec-Fetch-Mode` is `navigate`. Without it the gateway cannot tell what a
+request is for, and redirects it, even with a `Sec-Fetch-Mode`, which is all
+Node's `fetch` sends.
 
 **One hop.** Resolving an alias reads the primary once, with its own proof, and
 goes no further. A visitor is sent on only when the primary shows a site of its
