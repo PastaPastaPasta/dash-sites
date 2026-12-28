@@ -72,6 +72,7 @@ let names: DomainRecord[] = [];
 let chosen: DomainRecord | undefined;
 let session = 0;
 let walletRequest: AbortController | undefined;
+let restoring = false;
 let mode: 'write' | 'upload' = 'write';
 let upload: SiteFile[] = [];
 let bundle: SiteBundle | undefined;
@@ -489,6 +490,7 @@ async function resumeWallet(): Promise<void> {
   const saved = OPEN ? loadSession(storage('sessionStorage'), NETWORK) : undefined;
   if (!saved) return;
   const attempt = ++session;
+  restoring = true;
   const button = $<HTMLButtonElement>('wallet-button');
   button.disabled = true;
   $('wallet-progress').textContent = 'Signing you back in…';
@@ -514,6 +516,7 @@ async function resumeWallet(): Promise<void> {
       ? 'Your wallet sign-in has ended: its key expired or was removed. Sign in again.'
       : `Could not sign you back in: ${message(caught)} Reload the page to try again.`;
   } finally {
+    restoring = false;
     saved.privateKey.fill(0);
     button.disabled = false;
   }
@@ -1020,8 +1023,9 @@ function start(): void {
   }
   publishingSheet.addEventListener('close', () => {
     if (!writer && walletRequest) signOut();
-    else if (!writer) session += 1;
+    else if (!writer && !restoring) session += 1;
     $<HTMLInputElement>('key').value = '';
+    $('signin-error').textContent = '';
     const keyButton = $<HTMLButtonElement>('signin-button');
     keyButton.disabled = !OPEN;
     keyButton.textContent = 'Sign in';
