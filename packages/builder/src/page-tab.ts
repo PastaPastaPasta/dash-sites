@@ -171,7 +171,14 @@ function render(): void {
   const blank = isBlankModel(model);
   $('start').hidden = !blank;
   $('site-card').hidden = blank;
-  $('site-title').textContent = blank ? 'Create your site' : 'Your draft';
+  const title = $('site-title');
+  if (blank) {
+    title.className = 'address';
+    title.replaceChildren(Object.assign(document.createElement('span'), { className: 'address-name', textContent: 'yourname' }), Object.assign(document.createElement('span'), { className: 'address-tld', textContent: '.dash' }));
+  } else {
+    title.className = '';
+    title.textContent = 'Your draft';
+  }
   $('blank-page').hidden = !blank;
   $('edit-page').hidden = blank;
   $('compare').hidden = blank;

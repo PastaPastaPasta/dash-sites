@@ -26,8 +26,8 @@
   <section class="step" id="step-content">
     <div id="panel-write">
       <div class="intro">
-        <h1 id="site-title">Create your site</h1>
-        <p class="lede">Publish under your <strong>.dash</strong> name. Pay once, no monthly hosting fees.</p>
+        <h1 id="site-title" class="address" aria-live="polite"><span class="address-name">yourname</span><span class="address-tld">.dash</span></h1>
+        <p class="lede">Build a website and publish it under your Dash name. It is stored on Dash Platform and paid for once, with no hosting bill, and anyone can open it at <strong>yourname.dash.site</strong>.</p>
         <details class="agent-help">
           <summary>Have an AI build or manage your site?</summary>
           <p>Give your AI agent the <a href="https://github.com/PastaPastaPasta/dash-sites/blob/main/skills/dash-sites/SKILL.md" target="_blank" rel="noopener">Dash Sites skill</a> and tell it what you want. It can write the page, show you the one-time cost, help you sign in with DashPay or an identity file, and publish after you approve.</p>
@@ -35,7 +35,8 @@
         </details>
         <p class="status" id="page-summary"></p>
         <div class="actions">
-          <button type="button" id="blank-page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Start blank</span></button>
+          <a class="hero-primary" href="#templates">Choose a template</a>
+          <button type="button" class="second" id="blank-page"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Start blank</span></button>
           <button type="button" class="second" id="edit-page" hidden><span>Edit site</span></button>
           <button type="button" class="second" id="compare" aria-haspopup="dialog" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Templates</button>
           <button type="button" class="second" id="tab-upload"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-6 6 6-6 6 6M3 15v4q0 2 2 2h14q2 0 2-2v-4"/></svg>Import site</button>

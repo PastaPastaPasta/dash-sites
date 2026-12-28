@@ -31,9 +31,11 @@ code:where(:not(.ed *)){font:13px var(--mono);overflow-wrap:anywhere}
 .blank .intro:before{width:60%;background:radial-gradient(var(--dot) 1px,transparent 1.4px) 0 0/17px 17px;mask-image:linear-gradient(90deg,transparent,#000 50%)}
 .blank .intro:after{width:47%;background:url(assets/canvas.svg) right center/contain no-repeat}
 .bench h1{font-size:34px;line-height:1.09;font-weight:720;letter-spacing:-.045em;margin:0}
-.blank .intro h1{font-size:clamp(40px,4.2vw,56px)}
+.blank .intro h1.address{font-size:clamp(40px,4.8vw,68px);line-height:.98}
+.address-name{color:var(--muted);opacity:.72}
+.address-tld{color:var(--blue)}
 .lede{margin:12px 0 26px;color:var(--muted);font-size:17px}
-.lede strong{color:var(--blue);font-weight:700}
+.lede strong{color:inherit;font-weight:700}
 .agent-help{max-width:38rem;margin:0 0 22px;padding:12px 14px;border:1px solid color-mix(in srgb,var(--blue) 28%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--surface) 62%,transparent)}
 .agent-help summary{color:var(--ink);font-weight:650}
 .agent-help p{margin:10px 0 0;font-size:14px;color:var(--muted)}
@@ -52,6 +54,8 @@ button.quiet.neutral{color:var(--muted)}
 button.quiet:hover{text-decoration:underline}
 .actions{flex-wrap:wrap;gap:10px;margin-top:18px}
 .actions button:not(.second,.quiet):enabled:hover,#wallet-button:enabled:hover,#publish:enabled:hover{filter:brightness(.92)}
+.hero-primary{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:620 15px/1.4 var(--display);color:var(--blue-ink)!important;background:var(--blue);border:1px solid transparent;border-radius:10px;padding:11px 17px;text-decoration:none!important;overflow-wrap:anywhere}
+.hero-primary:hover{filter:brightness(.92)}
 button.second:hover,.filepick:hover{border-color:var(--edge);color:var(--blue)}
 .filepick input{position:absolute;width:1px;height:1px;opacity:0}
 .filepick:focus-within{outline:2px solid var(--blue);outline-offset:2px}
@@ -229,7 +233,7 @@ dialog.tpl-view[open]{display:grid;grid-template:auto 1fr/15rem 1fr}
   .mark svg{width:27px}
   .bench{margin-block:20px 44px}
   .blank .intro:after{top:-70px;width:38%}
-  .blank .intro h1{font-size:36px}
+  .blank .intro h1.address{font-size:clamp(36px,7vw,56px)}
   .lede{font-size:16px;max-width:60%}
   dialog.tpl-view[open]{grid-template:auto auto minmax(0,1fr)/minmax(0,1fr)}
   .tpl-view-list{flex-direction:row;border-right:0;border-bottom:1px solid var(--line);padding:8px}
@@ -250,7 +254,7 @@ dialog.tpl-view[open]{display:grid;grid-template:auto 1fr/15rem 1fr}
   .lede{font-size:15px;max-width:65%;margin:10px 0 18px}
   .intro .actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}
   .intro .actions button{padding:11px 5px;gap:6px}
-  .intro .actions button:not(.second){grid-column:1/-1}
+  .intro .actions button:not(.second),.intro .actions .hero-primary{grid-column:1/-1}
   .tools{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
   #categories{display:none}
   #category{display:block;font:570 14px var(--display);padding:0 8px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px}
