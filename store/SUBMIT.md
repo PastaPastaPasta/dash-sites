@@ -11,19 +11,19 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
 
 ## Part A. Cut the release (once per version)
 
-**0.3.0 is already cut:** release https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0, built from `91a0c80` with the checkpoints moved to mainnet 2581031 and testnet 1601455, by run https://github.com/PastaPastaPasta/dash-sites/actions/runs/46487279662 on 30 November 2026. Start at step 6. Running the workflow again for `ext-v0.3.0` fails on purpose, because the release exists.
+The steps name version 0.4.0. If its release already exists (https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.4.0), start at step 6. Running the workflow again for a version that is released fails on purpose.
 
 1. Check that `main` is green: https://github.com/PastaPastaPasta/dash-sites/actions (CI on the latest commit).
-2. Check the version: `packages/extension/package.json` says `"version": "0.3.0"`. The tag must be `ext-v` plus that version.
+2. Check the version: `packages/extension/package.json` says `"version": "0.4.0"`. The tag must be `ext-v` plus that version.
 3. Open https://github.com/PastaPastaPasta/dash-sites/actions/workflows/extension-release.yml.
-4. Click **Run workflow**. Branch: **main**. Tag: `ext-v0.3.0`. Leave "Tag the release notes start from" empty. Leave **Publish as a prerelease** unticked. Click **Run workflow**.
-   (Pushing the tag `ext-v0.3.0` does the same.)
+4. Click **Run workflow**. Branch: **main**. Tag: `ext-v0.4.0`. Leave "Tag the release notes start from" empty. Leave **Publish as a prerelease** unticked. Click **Run workflow**.
+   (Pushing the tag `ext-v0.4.0` does the same.)
 5. Wait for the run to go green: usually about 2 minutes (the 0.3.0 run took 1m47s). Moving the checkpoints can add up to 20 minutes if nodes are slow. It moves the chain checkpoints to a recent block, tests, builds, lints the Firefox build as AMO does, builds the source zip, rebuilds both zips from that source zip and checks they are identical, then publishes the release.
-6. Open the release it made: https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.3.0. Download these into one folder:
-   - `dash-sites-extension-chrome-0.3.0.zip` (Chrome Web Store upload)
-   - `dash-sites-extension-firefox-0.3.0.zip` (AMO upload)
-   - `dash-sites-extension-source-0.3.0.zip` (AMO source code)
-   - `dash-sites-extension-store-0.3.0.zip` (listing images and texts; unzip it)
+6. Open the release it made: https://github.com/PastaPastaPasta/dash-sites/releases/tag/ext-v0.4.0. Download these into one folder:
+   - `dash-sites-extension-chrome-0.4.0.zip` (Chrome Web Store upload)
+   - `dash-sites-extension-firefox-0.4.0.zip` (AMO upload)
+   - `dash-sites-extension-source-0.4.0.zip` (AMO source code)
+   - `dash-sites-extension-store-0.4.0.zip` (listing images and texts; unzip it)
    - `SHA256SUMS`
 
    The release also has `checkpoints.ts`, the chain checkpoints this build used. It is for the record only, and no store needs it.
@@ -48,7 +48,7 @@ Allow about 90 minutes: 30 for the accounts, 30 for each store.
 ### B2. Create the item
 
 1. In https://chrome.google.com/webstore/devconsole click **+ New item**.
-2. Choose `dash-sites-extension-chrome-0.3.0.zip` and wait for the upload. The dashboard reads the name, summary, version and icons from it.
+2. Choose `dash-sites-extension-chrome-0.4.0.zip` and wait for the upload. The dashboard reads the name, summary, version and icons from it.
 
 ### B3. Store listing tab
 
@@ -123,10 +123,10 @@ Paste "Reviewer notes" from Part D. No login is needed.
 
 1. Go to https://addons.mozilla.org/developers/addon/submit/distribution.
 2. **How to distribute this version**: choose **On this site** (listed on addons.mozilla.org). Click **Continue**.
-3. **Upload a file**: choose `dash-sites-extension-firefox-0.3.0.zip`. Wait for validation: it should show 0 errors and 0 warnings (the release workflow ran the same linter).
+3. **Upload a file**: choose `dash-sites-extension-firefox-0.4.0.zip`. Wait for validation: it should show 0 errors and 0 warnings (the release workflow ran the same linter).
 4. **Compatible platforms**: tick **Firefox** only. Leave **Firefox for Android** unticked (the build declares Android 142, but it has not been tested there).
 5. Click **Continue**.
-6. **Do you need to submit source code?** Choose **Yes** (the add-on is bundled and minified). Upload `dash-sites-extension-source-0.3.0.zip`. Click **Continue**.
+6. **Do you need to submit source code?** Choose **Yes** (the add-on is bundled and minified). Upload `dash-sites-extension-source-0.4.0.zip`. Click **Continue**.
 
 ### C3. Describe the add-on
 
@@ -179,8 +179,8 @@ Source: https://github.com/PastaPastaPasta/dash-sites (packages/extension). Perm
 
 ## Part F. Shipping an update
 
-1. Merge the changes to `main` with the version bumped in `packages/extension/package.json` **and** `packages/extension/static/manifest.json` (e.g. `0.3.1`; each store refuses a version it has seen).
-2. Cut the release as in Part A with the new tag (`ext-v0.3.1`), download the same files.
+1. Merge the changes to `main` with the version bumped in `packages/extension/package.json`, `packages/extension/static/manifest.json`, `package-lock.json`, `store/AMO-SOURCE.md` and this file (e.g. `0.4.1`; each store refuses a version it has seen).
+2. Cut the release as in Part A with the new tag (`ext-v0.4.1`), download the same files.
 3. Chrome: dashboard → the item → **Package** → **Upload new package** → the new Chrome zip → **Submit for review**. Update screenshots or text on the Store listing tab only if they changed. Updates usually review within 1 to 3 days; permission changes take longer and show users a prompt.
 4. AMO: https://addons.mozilla.org/developers/addon/dash-sites/versions → **Upload New Version** → the new Firefox zip → Firefox only → **Yes** to source code, upload the new source zip → add release notes (copy from the GitHub release) and the reviewer notes → **Submit Version**.
 5. Both stores update installed copies automatically within a day or so of approval.
