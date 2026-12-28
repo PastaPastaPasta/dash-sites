@@ -110,6 +110,7 @@ const script = Object.entries(result.metafile.outputs).find(([, output]) => outp
 if (!script) throw new Error('builder: no app entry in the esbuild output');
 const assets = { 'styles.css': styles, 'icon.svg': icon, 'assets/app.js': `assets/${script.split('/').pop()}` };
 const html = readFileSync(join(root, 'src', 'index.html'), 'utf8')
+  .replaceAll('__GATEWAY_DOMAIN__', process.env.GATEWAY_DOMAIN ?? 'id.dashhq.org')
   .replace(/<!--testnet-->([\s\S]*?)<!--\/testnet-->/g, (_, part) => (network === 'testnet' ? part : ''))
   .replace(/(href|src)="(styles\.css|icon\.svg|assets\/app\.js)"/g, (_, attr, path) => `${attr}="${assets[path]}"`);
 if (Object.values(assets).some((path) => !html.includes(`"${path}"`))) throw new Error('builder: index.html no longer links every asset');

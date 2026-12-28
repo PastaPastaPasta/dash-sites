@@ -287,6 +287,11 @@ async function signIn(identity: string, key: string): Promise<void> {
       return;
     }
     const polls = await socialWriterFor({ identityId, privateKeyWif: key.trim() });
+    if (attempt !== session) {
+      connected.forget();
+      polls?.forget();
+      return;
+    }
     $<HTMLInputElement>('key').value = '';
     await enter(connected, attempt, polls);
     if (attempt === session) clearSession(storage('sessionStorage'), NETWORK);
@@ -333,6 +338,9 @@ function cancelWallet(): void {
   $('wallet-error').textContent = '';
   resetCopy();
   $<HTMLButtonElement>('wallet-button').disabled = false;
+  const keyButton = $<HTMLButtonElement>('signin-button');
+  keyButton.disabled = !OPEN;
+  keyButton.textContent = 'Sign in';
   showWallet('start');
 }
 
