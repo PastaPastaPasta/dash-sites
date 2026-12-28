@@ -15,11 +15,11 @@ release workflow runs exactly this check before it publishes.
 ## Steps
 
 ```sh
-unzip dash-sites-extension-source-0.3.1.zip -d dash-sites && cd dash-sites
+unzip dash-sites-extension-source-0.4.0.zip -d dash-sites && cd dash-sites
 npm ci
 npx tsc -b
 node packages/extension/build.mjs
-sha256sum packages/extension/build/dash-sites-extension-firefox-0.3.1.zip
+sha256sum packages/extension/build/dash-sites-extension-firefox-0.4.0.zip
 ```
 
 The last line should print the same hash as the uploaded file
