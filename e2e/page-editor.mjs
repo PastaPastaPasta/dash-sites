@@ -135,6 +135,7 @@ const ABOUT =
 
 try {
   const page = await open();
+  check(await page.isVisible('#choose-template') && await page.getAttribute('#choose-template', 'href') === '#templates', 'the blank page shows the template primary action');
   check(!requested.some((url) => /\/c\/editor-/.test(url)), 'the builder loads without the editor');
   await page.goto(`http://${host}/new#signin=key&name=sample42.dash`);
   await page.reload();
@@ -184,6 +185,7 @@ try {
   if (shots) await page.screenshot({ path: join(shots, 'editor-desktop-light.png') });
   await closeEditor(page);
 
+  check(await page.isHidden('#choose-template'), 'a draft hides the blank-only template primary action');
   check(await page.textContent('#page-draft') === 'Your draft is kept in this browser.' && (await page.textContent('#page-summary')) === 'one page, 5 blocks', `the builder lists the page: ${await page.textContent('#page-summary')}`);
   await page.waitForFunction(() => /^About /.test(document.getElementById('page-cost')?.textContent ?? ''), undefined, { timeout: 60000 });
   check(/^About 0\.\d{5} DASH to publish, paid once\. Of that, one picture \([\d.]+ KB\) is about 0\.\d{5} DASH\.$/.test(await page.textContent('#page-cost')), `and splits its cost: ${await page.textContent('#page-cost')}`);

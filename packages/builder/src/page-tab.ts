@@ -180,6 +180,7 @@ function render(): void {
     title.textContent = 'Your draft';
   }
   $('blank-page').hidden = !blank;
+  $('choose-template').hidden = !blank;
   $('edit-page').hidden = blank;
   $('compare').hidden = blank;
   $('page-summary').textContent = blank ? '' : describeSite(model);
