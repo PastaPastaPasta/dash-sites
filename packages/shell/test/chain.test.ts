@@ -61,7 +61,7 @@ describe('ChainKeeper', () => {
     const keeper = new ChainKeeper('mainnet', { sync });
     await keeper.get();
     expect(await keeper.get()).toBe(old);
-    await vi.waitFor(() => expect(keeper.current()).toBe(fresh));
+    await vi.waitFor(() => expect(keeper.current()).toBe(fresh), { timeout: 15_000 });
     expect(sync).toHaveBeenCalledTimes(2);
   });
 

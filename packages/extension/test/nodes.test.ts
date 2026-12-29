@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mergeFastNodes, pickCandidates, raceRouter, respondingNodes } from '../src/nodes.js';
 
 const nodes = Array.from({ length: 10 }, (_, i) => `https://10.0.0.${i}:443`);
@@ -11,23 +11,24 @@ const fake: typeof fetch = (input, init) => {
 };
 
 describe('picking nodes that answer', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
   it('uses the nodes that answered, not ones that are down or unavailable', async () => {
-    const started = Date.now();
-    const picked = await respondingNodes(nodes, 16, { fetch: fake, deadlineMs: 300 });
-    expect(new Set(picked)).toEqual(new Set(nodes.slice(0, 4)));
-    expect(Date.now() - started).toBeLessThan(1000);
+    const picking = respondingNodes(nodes, 16, { fetch: fake, deadlineMs: 300 });
+    await vi.advanceTimersByTimeAsync(300);
+    expect(new Set(await picking)).toEqual(new Set(nodes.slice(0, 4)));
   });
 
   it('stops as soon as enough nodes answered', async () => {
-    const started = Date.now();
-    const picked = await respondingNodes(nodes, 16, { fetch: fake, keep: 2, deadlineMs: 5000 });
-    expect(picked).toHaveLength(2);
-    expect(Date.now() - started).toBeLessThan(1000);
+    // The clock stands still, so only the answers can end the wait.
+    expect(await respondingNodes(nodes, 16, { fetch: fake, keep: 2, deadlineMs: 5000 })).toHaveLength(2);
   });
 
   it('falls back to a random pick when too few answer', async () => {
-    const picked = await respondingNodes(nodes.slice(6), 3, { fetch: fake, deadlineMs: 100 });
-    expect(picked).toHaveLength(3);
+    const picking = respondingNodes(nodes.slice(6), 3, { fetch: fake, deadlineMs: 100 });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await picking).toHaveLength(3);
   });
 });
 

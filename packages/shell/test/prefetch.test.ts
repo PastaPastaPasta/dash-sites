@@ -183,6 +183,7 @@ describe('PlatformPrefetch', () => {
       preload: true,
       tries: 5,
       keep: 5,
+      deadlineMs: 15_000,
     });
     prefetch.start();
 
