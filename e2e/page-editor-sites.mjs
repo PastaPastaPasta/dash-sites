@@ -25,7 +25,7 @@ export async function testGallery({ open, check, shots, renderSite }) {
       const width = phone ? 390 : 1280;
       const mode = `${phone ? 'phone' : 'desktop'}-${dark ? 'dark' : 'light'}`;
       const count = await page.locator('#templates .tpl').count();
-      check(count >= 12 && await page.locator('main.bench.blank').isVisible() && await page.locator('aside').isHidden(), `the empty builder shows ${count} templates and hides the preview (${mode})`);
+      check(count >= 12 && await page.locator('main.bench.blank').isVisible() && await page.locator('.preview').isHidden(), `the empty builder shows ${count} templates and hides the preview (${mode})`);
       check(await fits(page, 'main.bench', width), `the gallery fits ${width}px (${mode})`);
       if (shots) {
         await page.locator('#step-content').evaluate((element) => element.scrollIntoView({ block: 'start' }));
@@ -77,7 +77,7 @@ export async function testGallery({ open, check, shots, renderSite }) {
       }
       page.once('dialog', (dialog) => dialog.accept());
       await page.click('#clear-page');
-      check(await page.isVisible('#templates') && await page.isHidden('#site-card') && await page.isHidden('aside'), `Start over restores the gallery (${mode})`);
+      check(await page.isVisible('#templates') && await page.isHidden('#site-card') && await page.isHidden('.preview'), `Start over restores the gallery (${mode})`);
       await page.context().close();
     }
   }

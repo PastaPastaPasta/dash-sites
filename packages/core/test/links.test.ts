@@ -45,9 +45,9 @@ describe('checkLinks', () => {
 
   it('stays fast on text full of unclosed angle brackets', () => {
     const files = site({ '/index.html': "if a<b it's fine. ".repeat(20000) + '<' + 'a'.repeat(65536) + '!<a href="gone.html">' });
-    const started = Date.now();
+    const started = process.cpuUsage();
     expect(checkLinks(files).map((p) => p.link)).toEqual(['gone.html']);
-    expect(Date.now() - started).toBeLessThan(1000);
+    expect(process.cpuUsage(started).user / 1000).toBeLessThan(1000);
   });
 
   it('accepts links that the host answers', () => {

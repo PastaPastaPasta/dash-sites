@@ -437,9 +437,15 @@ describe('a live website', () => {
   });
 
   it('scans a page of unclosed tags in time that grows with its length', () => {
-    const started = performance.now();
-    expect(references('<base '.repeat(40_000) + '<meta '.repeat(40_000), 'html')).toEqual([]);
-    expect(performance.now() - started).toBeLessThan(2000);
+    const cost = (tag: string, tags: number): number => {
+      const text = tag.repeat(tags);
+      const started = process.cpuUsage();
+      expect(references(text, 'html')).toEqual([]);
+      return process.cpuUsage(started).user;
+    };
+    const least = (tag: string, tags: number): number => Math.min(...[1, 2, 3].map(() => cost(tag, tags)));
+    // Four times the text takes about four times as long; a scan that starts over at every tag, sixteen.
+    for (const tag of ['<base ', '<meta ']) expect(least(tag, 16_000) / least(tag, 4_000), tag).toBeLessThan(10);
     expect(references(`<meta ${'data-x="y" '.repeat(50)}http-equiv="refresh" content="0; url=/next/">`, 'html')).toEqual(['/next/']);
   });
 

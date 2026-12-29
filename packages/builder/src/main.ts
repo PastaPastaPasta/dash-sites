@@ -28,6 +28,7 @@ import { normalizeUpload, previewHtml, unzip, type RawFile } from './files.js';
 import { browserFetchers } from './elsewhere.js';
 import { keepOutside, loadOutside, onOutsideChange } from './outside.js';
 import { mountOutsidePanel } from './outside-panel.js';
+import { mountPublishNote, type PublishNote } from './publish-note.js';
 import { currentFees, failFees, onFeesChange, pendingCostText, platformPrice, setFees, siteCost, sizeText } from './page/cost.js';
 import { adoptModeration, listedNames, mountPageTab, pageEditing, pageFiles, pageModeration, pagePolls, pagePreview, socialCostText, suggestReopen } from './page-tab.js';
 import { lookAtPublished, ModerationConflict, moderationChanges, noteUnlisted, onPublishedChange, pairedPublished, planModeration, unlistedOn, pollsCredits, publishedFor, rolesOf, setPublished, socialReady, type LiveModeration, type ModerationSpec, type PollSpec, type Published, type ResolvedMember, type Role } from './page/social.js';
@@ -72,7 +73,8 @@ let names: DomainRecord[] = [];
 let chosen: DomainRecord | undefined;
 let session = 0;
 let walletRequest: AbortController | undefined;
-let restoring = false;
+/** The sign-in attempt that brings a kept wallet session back: closing the sheet does not end that one. */
+let restoring: number | undefined;
 let mode: 'write' | 'upload' = 'write';
 let upload: SiteFile[] = [];
 let bundle: SiteBundle | undefined;
@@ -83,6 +85,20 @@ let leftSignedIn = false;
 const autoSignOut = new AutoSignOut({ idleMs: IDLE_SIGN_OUT_MS, signOut: (reason) => signOut(SIGNED_OUT[reason]), busy: () => publishing || working > 0 });
 
 const label = (): string => chosen?.label.toLowerCase() ?? 'yourname';
+
+let publishNote: PublishNote | undefined;
+
+/** Takes the last publish off the page, for when it no longer says what the chosen name holds. */
+function forgetResult(): void {
+  $('result').hidden = true;
+  if (!publishing) publishNote?.clear();
+}
+
+/** What the last publish put live, while the note says so. */
+let live: string | undefined;
+
+/** The content of the site being built, whatever name it goes to. An upload is the same under every name, and can be large. */
+const siteContent = (): string | undefined => (mode === 'upload' ? bundle?.contentUri : quietly(() => buildSite(keepOutside(pageFiles('yourname.dash'))).contentUri));
 
 let outsidePanel: ReturnType<typeof mountOutsidePanel> | undefined;
 
@@ -140,6 +156,7 @@ function refresh(): void {
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
     cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}`;
   }
+  if (live !== undefined && publishNote?.showsPublished()) publishNote.matches(live === siteContent());
   $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
   button.disabled = !bundle || !chosen || publishing || working > 0;
@@ -196,7 +213,7 @@ async function choose(domain: DomainRecord): Promise<void> {
   if (!names.some((known) => known.id === domain.id)) names.push(domain);
   chosen = domain;
   suggestReopen(label());
-  $('result').hidden = true;
+  forgetResult();
   $('site-status').textContent = '';
   renderNames();
   refresh();
@@ -243,6 +260,7 @@ async function enter(connected: EvoWriter, attempt: number, polls?: SocialWriter
   $('signed-out').textContent = '';
   $('publish-status').textContent = '';
   $('publish-error').textContent = '';
+  if (!publishing) publishNote?.clear();
   if (AUTO_SIGN_OUT) autoSignOut.signedIn();
   $('who').textContent = connected.identityId;
   $('signin-ways').hidden = true;
@@ -490,7 +508,7 @@ async function resumeWallet(): Promise<void> {
   const saved = OPEN ? loadSession(storage('sessionStorage'), NETWORK) : undefined;
   if (!saved) return;
   const attempt = ++session;
-  restoring = true;
+  restoring = attempt;
   const button = $<HTMLButtonElement>('wallet-button');
   button.disabled = true;
   $('wallet-progress').textContent = 'Signing you back in…';
@@ -516,7 +534,7 @@ async function resumeWallet(): Promise<void> {
       ? 'Your wallet sign-in has ended: its key expired or was removed. Sign in again.'
       : `Could not sign you back in: ${message(caught)} Reload the page to try again.`;
   } finally {
-    restoring = false;
+    restoring = undefined;
     saved.privateKey.fill(0);
     button.disabled = false;
   }
@@ -579,7 +597,7 @@ function setMode(next: 'write' | 'upload'): void {
   mode = next;
   $('panel-write').hidden = next !== 'write';
   $('panel-upload').hidden = next !== 'upload';
-  $('result').hidden = true;
+  forgetResult();
   refresh();
   $(next === 'upload' ? 'tab-write' : 'tab-upload').focus();
 }
@@ -863,12 +881,13 @@ async function readPublished(domain: DomainRecord, site: { id: string } | undefi
  * After a publish, what Platform holds becomes the editor's and its baseline together. When it held
  * changes made elsewhere that this publish kept, they are read back with names, as opening the site
  * does, so that the next publish does not undo them. A read that does not show what the publish
- * just proved is from a node behind, and is not used. Says what the owner should know.
+ * just proved is from a node behind, and is not used. Says what the owner should know, and which content
+ * of the editor counts as published: `content`, or what taking on the changes alone made of it.
  */
-async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec): Promise<string> {
+async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec, content: string | undefined): Promise<{ text: string; content: string | undefined }> {
   if (!foreign || !after.siteId) {
     setPublished(after);
-    return '';
+    return { text: '', content };
   }
   const spelled = new Map(listedNames().map((name) => [normalizeLabel(name), name]));
   const known = new Map([...after.names].map(([name, identityId]) => [identityId, spelled.get(name) ?? name]));
@@ -876,8 +895,10 @@ async function adoptPublished(after: Published, foreign: boolean, asked: Moderat
   const same = (read: typeof proved): boolean => read.mode === after.mode && read.members.length === after.members.size && read.members.every((member) => after.members.get(member.identityId) === member.role);
   const read = await moderationOpen(after.siteId, listedNames()).catch(() => proved);
   const edited = JSON.stringify(pageModeration()) !== JSON.stringify(asked);
+  const untouched = siteContent() === content;
   adoptModeration(after.label, after.siteId, after.polls, same(read) ? read : proved);
-  return ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
+  const text = ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
+  return { text, content: untouched ? siteContent() : content };
 }
 
 async function publish(): Promise<void> {
@@ -895,7 +916,8 @@ async function publish(): Promise<void> {
   const polls = mode === 'write' ? pagePolls() : [];
   const known = publishedFor(destination.label);
   const published = destination.label.toLowerCase();
-  const url = `https://${published}.${GATEWAY}/`;
+  const host = `${published}.${GATEWAY}`;
+  const url = `https://${host}/`;
   const status = $('publish-status');
   const error = $('publish-error');
   const progress = $<HTMLProgressElement>('progress');
@@ -904,7 +926,21 @@ async function publish(): Promise<void> {
   $('result').hidden = true;
   progress.hidden = false;
   progress.removeAttribute('value');
-  status.textContent = 'Checking what is already stored…';
+  live = undefined;
+  const content = siteContent();
+  const say = (text: string, step?: { done: number; total: number }): void => {
+    if (step) {
+      progress.max = step.total;
+      progress.value = step.done;
+    }
+    status.textContent = text;
+    publishNote?.working(published, text, step);
+  };
+  const stopped = (title: string, reason: string): void => {
+    error.textContent = `${title}: ${reason}`;
+    publishNote?.stopped(title, reason);
+  };
+  say('Checking what is already stored…');
   refresh();
   try {
     const resolved = spec ? await resolveMembers(signer, spec) : [];
@@ -919,18 +955,15 @@ async function publish(): Promise<void> {
       files,
       (step) => {
         if (step.step === 'upload') {
-          progress.max = step.total;
-          progress.value = step.done;
-          status.textContent = `Storing part ${step.done} of ${step.total}…`;
+          say(`Storing part ${step.done} of ${step.total}…`, step);
         } else if (step.step === 'record') {
-          status.textContent = `Pointing ${published}.dash at the new site…`;
+          say(`Pointing ${published}.dash at the new site…`);
         }
       },
       {
         fees: currentFees() ?? (await loadFees().then((model) => (setFees(model), model), () => undefined)),
         beforeLive: async (record) => {
           if (!spec) return;
-          const say = (text: string): void => void (status.textContent = text);
           // Without a baseline, one from who may comment alone: a poll that cannot be read must not stop the publish.
           const base = known?.siteId === record.id ? known : await liveModeration(record.id).then((live): Published => ({ label: normalizeLabel(destination.label), siteId: record.id, polls: new Set(), mode: live.mode, members: rolesOf(live.records), names: new Map(), unpaired: true }));
           polled = await openPolls(record.id, polls, key, say).catch((caught: unknown) => ({ text: ` Its polls were not opened: ${message(caught)} Publish again to try once more.`, open: [...base.polls] }));
@@ -938,12 +971,14 @@ async function publish(): Promise<void> {
         },
       },
     );
-    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec) : '';
-    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted}`;
+    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec, content) : { text: '', content };
+    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted.text}`;
     const link = $<HTMLAnchorElement>('result-link');
     link.href = url;
-    link.textContent = `${published}.${GATEWAY}`;
+    link.textContent = host;
     $('result').hidden = false;
+    publishNote?.published(published, url, `${polled.text}${adopted.text}`);
+    live = adopted.content;
     if (label() === published) $('site-status').textContent = `${published}.dash has a site (revision ${result.site.revision}). Publishing again replaces it.`;
     if (signer === writer) {
       autoSignOut.published();
@@ -952,20 +987,17 @@ async function publish(): Promise<void> {
         open.href = url;
         open.target = '_blank';
         open.rel = 'noopener';
-        open.textContent = `${published}.${GATEWAY}`;
+        open.textContent = host;
         $('signed-out').replaceChildren('Published. Open ', open, '. You were signed out; sign in again to publish more changes.');
       }
     }
   } catch (caught) {
     status.textContent = '';
-    const live = signer.keyLimits.bound ? await signer.keyLive().catch(() => true) : true;
-    if (signer !== writer) return;
-    error.textContent =
-      !live
-        ? 'Publishing stopped: your wallet sign-in has ended. Its key was removed in the wallet or replaced by a newer sign-in from this browser. Sign out, then sign in with DashPay again; what was stored is kept.'
-        : (caught as Error)?.name === 'ModerationConflict'
-          ? `Not published: ${message(caught)} What was stored is kept.`
-          : `Publishing stopped: ${message(caught)} What was stored is kept, so publishing again continues from here.`;
+    const keyWorks = signer.keyLimits.bound ? await signer.keyLive().catch(() => true) : true;
+    if (signer !== writer) publishNote?.stopped('Publishing stopped', 'you were signed out. What was stored is kept: sign in and publish again to continue from here.');
+    else if (!keyWorks) stopped('Publishing stopped', 'your wallet sign-in has ended. Its key was removed in the wallet or replaced by a newer sign-in from this browser. Sign out, then sign in with DashPay again; what was stored is kept.');
+    else if ((caught as Error)?.name === 'ModerationConflict') stopped('Not published', `${message(caught)} What was stored is kept.`);
+    else stopped('Publishing stopped', `${message(caught)} What was stored is kept, so publishing again continues from here.`);
   } finally {
     publishing = false;
     progress.hidden = true;
@@ -1017,19 +1049,25 @@ function start(): void {
   $('publish-network').textContent = NETWORK;
   $('net-note').textContent = OPEN ? '' : CLOSED;
   const publishingSheet = $<HTMLDialogElement>('publishing');
+  let visits = 0;
   for (const id of ['account', 'review']) $(id).addEventListener('click', () => publishingSheet.showModal());
   for (const sheet of document.querySelectorAll<HTMLDialogElement>('dialog.sheet')) {
     sheet.querySelector('.dismiss')!.addEventListener('click', () => sheet.close());
   }
   publishingSheet.addEventListener('close', () => {
     if (!writer && walletRequest) signOut();
-    else if (!writer && !restoring) session += 1;
+    else if (!writer && session !== restoring) session += 1;
+    visits += 1;
     $<HTMLInputElement>('key').value = '';
     $('signin-error').textContent = '';
     const keyButton = $<HTMLButtonElement>('signin-button');
     keyButton.disabled = !OPEN;
     keyButton.textContent = 'Sign in';
     $<HTMLDetailsElement>('key-signin').open = false;
+  });
+  publishNote = mountPublishNote($('publish-note'), $('review'), $('account'), () => {
+    publishingSheet.showModal();
+    ['progress', 'publish-error', 'result', 'publish-status'].map($).find((part) => part.getClientRects().length > 0)?.scrollIntoView({ block: 'center' });
   });
   $('phone').addEventListener('click', () => {
     const phone = $('phone');
@@ -1058,8 +1096,9 @@ function start(): void {
     input.value = '';
     if (!file) return;
     const attempt = session;
+    const visit = visits;
     void file.text().then((text) => {
-      if (!publishingSheet.open || attempt !== session) return;
+      if (visit !== visits || attempt !== session) return;
       try {
         const parsed = JSON.parse(text) as { identityId?: string; identityKeys?: Array<{ purpose?: string; securityLevel?: string; privateKeyWif?: string }> };
         const key = ['HIGH', 'CRITICAL'].map((level) => parsed.identityKeys?.find((k) => k.purpose === 'AUTHENTICATION' && k.securityLevel === level)).find(Boolean);
@@ -1148,6 +1187,7 @@ function start(): void {
     void manage(event.currentTarget as HTMLButtonElement, async (w, domain) => {
       const removed = await unpublishSite(w, domain.label);
       $('site-status').textContent = `${label()}.dash has no site.`;
+      forgetResult();
       return removed ? 'The site is down. Its files stay stored; "Delete files no site uses" removes them for good, at once.' : 'There was no site to take down.';
     });
   });

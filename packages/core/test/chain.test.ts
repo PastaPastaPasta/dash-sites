@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fromHex } from '../src/bytes.js';
 import { decodeCbor, decodeCborMapHead } from '../src/chain/cbor.js';
 import { fields, masternodeListDiff } from '../src/chain/dapi.js';
 import { bitsFromTarget, extend, parseHeader, setX11, stateFromHeaders, targetFromBits, x11FromWasm, type ChainNetwork } from '../src/chain/header.js';
 import { asDiff, formatIpv6, ipv6, parseCoinbase, PLATFORM_LLMQ, verifyDiff, verifyHead, type ListHead, type MnListDiff } from '../src/chain/mnlist.js';
 import { answerQuorumRequest, LOCAL_QUORUM_URL, withLocalQuorums } from '../src/chain/quorums.js';
-import { agreed, learnSeeds, LEARNED_SEEDS, nodeOrder, STORED_DEPTH, syncChain, type ChainSnapshot, type Checkpoint, type Dapi } from '../src/chain/sync.js';
+import { agreed, learnSeeds, LEARNED_SEEDS, nodeOrder, STORED_DEPTH, syncChain as syncChainNow, type ChainSnapshot, type Checkpoint, type Dapi, type SyncOptions } from '../src/chain/sync.js';
 import { toDisplay } from '../src/chain/wire.js';
 
 const fixture = (name: string): Buffer => readFileSync(new URL(`./fixtures/chain/${name}`, import.meta.url));
@@ -370,7 +370,31 @@ describe('choosing nodes and agreeing lists', () => {
   });
 });
 
+const realImmediate = setImmediate;
+/** Lets everything that waits on no timer finish. */
+const drained = (): Promise<void> => new Promise((resolve) => realImmediate(resolve));
+
+/**
+ * A sync on a simulated clock, which moves on only once everything due before is done: a slow machine
+ * changes neither which node answers first nor how long the sync says it took.
+ */
+async function syncChain(options: SyncOptions): Promise<ChainSnapshot> {
+  let settled = false;
+  const syncing = syncChainNow(options).finally(() => (settled = true));
+  syncing.catch(() => undefined);
+  const limit = Date.now() + 10 * 60_000;
+  await drained();
+  while (!settled) {
+    if (vi.getTimerCount() === 0 || Date.now() > limit) throw new Error('the sync never settles');
+    vi.advanceTimersToNextTimer();
+    await drained();
+  }
+  return syncing;
+}
+
 describe('syncing from several nodes', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
   const { height: tip, raws } = headers('testnet');
   const first = tip - raws.length + 1;
   const toHex = (bytes: Uint8Array): string => Buffer.from(bytes).toString('hex');
@@ -548,7 +572,7 @@ describe('syncing from several nodes', () => {
       };
       await syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5 });
       expect(reads).toEqual(['a:list', 'b:head', 'c:head']);
-    }, 20000);
+    });
 
     it('keeps reading others’ lists while the one read after a failure is slow', async () => {
       const tampered = (): MnListDiff => {
@@ -568,11 +592,10 @@ describe('syncing from several nodes', () => {
       };
       // Only c's list checks out, so the round waits on b until its request times out; it is cancelled here.
       const cancel = new AbortController();
-      const syncing = syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal });
-      await vi.waitFor(() => expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list', 'c:list']), { timeout: 15000, interval: 100 });
-      cancel.abort();
-      await expect(syncing).rejects.toThrow();
-    }, 20000);
+      setTimeout(() => cancel.abort(), 15000);
+      await expect(syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal })).rejects.toThrow(/cancelled/);
+      expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list', 'c:list']);
+    });
 
     it('reads another node’s list when the one being read is slow', async () => {
       const reads: string[] = [];
@@ -581,7 +604,7 @@ describe('syncing from several nodes', () => {
       expect(reads.filter((read) => read.endsWith(':list'))).toEqual(['a:list', 'b:list']);
       expect(snapshot.quorums.length).toBeGreaterThanOrEqual(20);
       expect(Date.now() - started).toBeLessThan(10000);
-    }, 20000);
+    });
   });
 
   describe('when the bundled seeds have gone away', () => {
@@ -627,7 +650,7 @@ describe('syncing from several nodes', () => {
       expect(previous.nodes).toEqual(seeds);
       expect(nodeOrder({ seeds, learnedSeeds }, previous)).toEqual(expect.arrayContaining(learnedSeeds));
       await syncChain({ network: 'testnet', checkpoint, seeds, learnedSeeds, previous, dapi: dapi(nodes), random: () => 0.5 });
-    }, 20000);
+    });
 
     it('keeps its learned seeds when a list proves no nodes', async () => {
       const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['a', 'b'], learnedSeeds, dapi: dapi({ a: { diff: withoutNodes }, b: { diff: withoutNodes }, l1: { diff: withoutNodes }, l2: { diff: withoutNodes }, l3: { diff: withoutNodes } }), random: () => 0.5 });
@@ -700,7 +723,7 @@ describe('syncing from several nodes', () => {
     expect(seedAnswered).toBeGreaterThan(0);
     expect(finished).toBeGreaterThanOrEqual(seedAnswered);
     expect(snapshot.listHeight).toBe(tip);
-  }, 30000);
+  });
 
   it('fails rather than leave out a seed whose list is not on the chain the others served', async () => {
     const elsewhere = (): MnListDiff => ({ ...diff(), blockHash: '11'.repeat(32) });
@@ -773,7 +796,7 @@ describe('syncing from several nodes', () => {
     expect(pendingBeforeDeadline).toBe(true);
     expect(Date.now() - lastList).toBeGreaterThanOrEqual(5000);
     expect(Date.now() - lastList).toBeLessThan(6500);
-  }, 30000);
+  });
 
   it('does not end the round while a seed\'s list is still being checked', async () => {
     // The seed's list is for a block past the tip, and the header it then sends, after the grace has
@@ -801,7 +824,7 @@ describe('syncing from several nodes', () => {
         random: () => 0.5,
       }),
     ).rejects.toThrow(/seed is on another branch/);
-  }, 30000);
+  });
 
   it('takes a list whose block arrived after the nodes reported their tips', async () => {
     const snapshot = await sync({ a: { reported: tip - 1 }, b: { reported: tip - 1 } });
@@ -921,10 +944,9 @@ describe('syncing from several nodes', () => {
   it('asks one more node for the headers while the ones asked have not answered', async () => {
     const base = dapi({});
     const stalled = (signal?: AbortSignal): Promise<never> => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
-    const nodes = ['s1', 's2', 's3', 'fast'];
     const hedged: Dapi = {
       ...base,
-      // The fast node reports its tip last, so the first nodes raced are the three that stall.
+      // The seed's tip is waited for and comes last, so the first nodes raced are the four that stall.
       bestBlockHeight: async (address, options) => {
         if (address === 'fast') await new Promise((resolve) => setTimeout(resolve, 20));
         return base.bestBlockHeight(address, options);
@@ -932,7 +954,7 @@ describe('syncing from several nodes', () => {
       blockHeaders: (address, from, count, options) => (address === 'fast' ? base.blockHeaders(address, from, count, options) : stalled(options?.signal)),
     };
     const started = Date.now();
-    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: nodes, dapi: hedged, random: () => 0.5, timeoutMs: 60_000 });
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['fast'], learnedSeeds: ['l1', 'l2', 'l3', 'l4'], dapi: hedged, random: () => 0.5, timeoutMs: 60_000 });
     expect(Date.now() - started).toBeLessThan(4000);
     expect(snapshot.listHeight).toBe(tip);
   });
@@ -1090,7 +1112,7 @@ describe('syncing from several nodes', () => {
     });
     expect(seedLists.length).toBeGreaterThan(0);
     expect(snapshot.listHeight).toBe(tip);
-  }, 30000);
+  });
 
   it('asks again the nodes whose tip request was cancelled when the first round\'s lists fail', async () => {
     const nodes = Object.fromEntries(['n1', 'n2', 'n3', 'n4', 'n5', 'n6'].map((node) => [node, {}]));
@@ -1202,5 +1224,5 @@ describe('syncing from several nodes', () => {
     expect(seedAnswered).toBeGreaterThan(0);
     expect(finished).toBeGreaterThanOrEqual(seedAnswered);
     expect(snapshot.listHeight).toBe(tip);
-  }, 30000);
+  });
 });

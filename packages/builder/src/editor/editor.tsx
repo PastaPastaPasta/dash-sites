@@ -781,7 +781,7 @@ export function openEditor(options: EditorOptions): void {
   element.setAttribute('aria-modal', 'true');
   element.setAttribute('aria-label', 'Site editor');
   document.body.append(element);
-  for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main')) area.inert = true;
+  for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main, body > aside')) area.inert = true;
   document.documentElement.classList.add('editing');
   host = element;
   root = createRoot(element);
@@ -789,7 +789,7 @@ export function openEditor(options: EditorOptions): void {
     root?.unmount();
     root = undefined;
     element.remove();
-    for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main')) area.inert = false;
+    for (const area of document.querySelectorAll<HTMLElement>('body > header, body > main, body > aside')) area.inert = false;
     host = undefined;
     document.documentElement.classList.remove('editing');
     options.onClose();
