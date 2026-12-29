@@ -49,6 +49,10 @@ export class EvoWriter {
       remainingBudget: async () => undefined,
       keyLive: async () => true,
       forget: () => void control.forgotten.push(by),
+      listSites: async () => {
+        await pass('check');
+        return memory.listSites();
+      },
       createChunk: async (...args) => {
         await pass('chunk');
         return memory.createChunk(...args);

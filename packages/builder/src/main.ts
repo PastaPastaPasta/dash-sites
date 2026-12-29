@@ -156,10 +156,7 @@ function refresh(): void {
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
     cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}`;
   }
-  if (live !== undefined && live !== siteContent()) {
-    live = undefined;
-    publishNote?.edited();
-  }
+  if (live !== undefined && publishNote?.showsPublished()) publishNote.matches(live === siteContent());
   $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
   button.disabled = !bundle || !chosen || publishing || working > 0;
@@ -884,12 +881,13 @@ async function readPublished(domain: DomainRecord, site: { id: string } | undefi
  * After a publish, what Platform holds becomes the editor's and its baseline together. When it held
  * changes made elsewhere that this publish kept, they are read back with names, as opening the site
  * does, so that the next publish does not undo them. A read that does not show what the publish
- * just proved is from a node behind, and is not used. Says what the owner should know.
+ * just proved is from a node behind, and is not used. Says what the owner should know, and which content
+ * of the editor counts as published: `content`, or what taking on the changes alone made of it.
  */
-async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec): Promise<string> {
+async function adoptPublished(after: Published, foreign: boolean, asked: ModerationSpec, content: string | undefined): Promise<{ text: string; content: string | undefined }> {
   if (!foreign || !after.siteId) {
     setPublished(after);
-    return '';
+    return { text: '', content };
   }
   const spelled = new Map(listedNames().map((name) => [normalizeLabel(name), name]));
   const known = new Map([...after.names].map(([name, identityId]) => [identityId, spelled.get(name) ?? name]));
@@ -897,8 +895,10 @@ async function adoptPublished(after: Published, foreign: boolean, asked: Moderat
   const same = (read: typeof proved): boolean => read.mode === after.mode && read.members.length === after.members.size && read.members.every((member) => after.members.get(member.identityId) === member.role);
   const read = await moderationOpen(after.siteId, listedNames()).catch(() => proved);
   const edited = JSON.stringify(pageModeration()) !== JSON.stringify(asked);
+  const untouched = siteContent() === content;
   adoptModeration(after.label, after.siteId, after.polls, same(read) ? read : proved);
-  return ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
+  const text = ` Who may comment had been changed from another tab or browser, and the editor now shows what Dash Platform holds.${edited ? ' What you changed about it while this was publishing was not kept: make those changes again.' : ''}`;
+  return { text, content: untouched ? siteContent() : content };
 }
 
 async function publish(): Promise<void> {
@@ -971,15 +971,14 @@ async function publish(): Promise<void> {
         },
       },
     );
-    const edited = siteContent() !== content;
-    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec) : '';
-    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted}`;
+    const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec, content) : { text: '', content };
+    status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted.text}`;
     const link = $<HTMLAnchorElement>('result-link');
     link.href = url;
     link.textContent = host;
     $('result').hidden = false;
-    publishNote?.published(published, url, `${polled.text}${adopted}`);
-    live = adopted && !edited ? siteContent() : content;
+    publishNote?.published(published, url, `${polled.text}${adopted.text}`);
+    live = adopted.content;
     if (label() === published) $('site-status').textContent = `${published}.dash has a site (revision ${result.site.revision}). Publishing again replaces it.`;
     if (signer === writer) {
       autoSignOut.published();

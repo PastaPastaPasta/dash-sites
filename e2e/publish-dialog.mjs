@@ -174,7 +174,6 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   check((await page.getAttribute('.note-link', 'href')) === `https://${host}/` && (await blue(page, '.note-link')) && !(await blue(page, '#review')), `the result shows on the page, with opening ${host} as the next step (${mode})`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `and fits ${width}px (${mode})`);
   await shoot('published');
-  check((await page.getAttribute('.note-progress', 'value')) === null, `the next publish starts with an empty bar (${mode})`);
   await page.click('.note-details');
   const signedOut = network === 'mainnet';
   check(signedOut ? await page.isVisible('#signed-out') : await page.isVisible('#result'), `Details shows the result in the dialog${signedOut ? ', signed out' : ''} (${mode})`);
@@ -189,10 +188,17 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   await page.click('#themes button[value=ink]');
   check((await page.isVisible('.note-link')) && !(await blue(page, '.note-link')) && (await blue(page, '#review')), `changing the site after a publish makes publishing the next step again (${mode})`);
   await shoot('edited');
+  await page.click('#themes button[value=paper]');
+  check((await blue(page, '.note-link')) && !(await blue(page, '#review')), `and changing it back makes opening it the next step (${mode})`);
+  await page.click('#themes button[value=ink]');
+  await platform(page, 'hold', 'check');
   await platform(page, 'hold', 'record');
   await submitAgain(page, async () => {
-    await waiting(page, 'record');
+    await waiting(page, 'check');
     await close(page);
+    check((await page.isVisible('.note-progress')) && (await page.getAttribute('.note-progress', 'value')) === null, `the next publish starts with an empty bar (${mode})`);
+    await platform(page, 'release', 'check');
+    await waiting(page, 'record');
     await page.click('#themes button[value=night]');
     check(!(await blue(page, '#review')), `a change while it runs waits for the publish (${mode})`);
     await platform(page, 'release', 'record');

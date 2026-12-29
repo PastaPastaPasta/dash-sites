@@ -593,7 +593,7 @@ describe('syncing from several nodes', () => {
       // Only c's list checks out, so the round waits on b until its request times out; it is cancelled here.
       const cancel = new AbortController();
       setTimeout(() => cancel.abort(), 15000);
-      await expect(syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal })).rejects.toThrow();
+      await expect(syncChain({ network: 'testnet', checkpoint, seeds: Object.keys(nodes), dapi: slowHeaders, random: () => 0.5, signal: cancel.signal })).rejects.toThrow(/cancelled/);
       expect(reads).toEqual(['a:list', 'b:head', 'c:head', 'b:list', 'c:list']);
     });
 
