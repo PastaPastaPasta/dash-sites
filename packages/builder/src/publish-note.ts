@@ -1,7 +1,7 @@
 export interface PublishNote {
   working(name: string, text: string, step?: { done: number; total: number }): void;
   published(name: string, url: string, more: string): void;
-  /** The site being built changed: publishing it is the next step again, not opening the last one. */
+  /** The site being built is no longer the one published: publishing it is the next step again. */
   edited(): void;
   stopped(title: string, reason: string): void;
   clear(): void;
@@ -30,6 +30,11 @@ export function mountPublishNote(note: HTMLElement, review: HTMLElement, account
     review.classList.toggle('second', state !== 'stopped');
     note.hidden = false;
   };
+  /** Opening the site is the next step until it changes; then publishing it again is. */
+  const openIsNext = (next: boolean): void => {
+    link.classList.toggle('hero-primary', next);
+    link.classList.toggle('second', !next);
+  };
   const clear = (): void => {
     note.hidden = true;
     progress.removeAttribute('value');
@@ -50,11 +55,13 @@ export function mountPublishNote(note: HTMLElement, review: HTMLElement, account
     },
     published(name, url, more) {
       link.href = url;
+      openIsNext(true);
       show('published', `${name}.dash is published`, `The site shows the change within about a minute.${more}`);
     },
     stopped: (title, reason) => show('stopped', title, reason.charAt(0).toUpperCase() + reason.slice(1)),
-    edited: () => {
-      if (!link.hidden) clear();
+    edited() {
+      openIsNext(false);
+      review.classList.remove('second');
     },
     clear,
   };

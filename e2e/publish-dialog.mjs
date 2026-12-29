@@ -119,14 +119,15 @@ async function publishing(page) {
   await waiting(page, 'chunk');
 }
 
-/** Publishes the same site once more and closes the dialog on its result. */
-async function submitAgain(page) {
+/** Publishes once more, with the dialog closed by `during` or on the result. */
+async function submitAgain(page, during) {
   await page.click('#review');
   if (await page.isVisible('#signin-ways')) await submitKey(page);
   await page.waitForSelector('#publish:enabled');
   await page.click('#publish');
-  await page.waitForFunction(() => !document.querySelector('.note-link').hidden && !document.getElementById('publish-note').hidden);
-  await close(page);
+  await during?.();
+  await page.waitForFunction(() => !document.querySelector('.note-link').hidden && document.getElementById('progress').hidden);
+  if (!during) await close(page);
 }
 
 const blue = (page, selector) =>
@@ -180,8 +181,22 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   await page.click('.note-dismiss');
   check((await page.isHidden('#publish-note')) && (await blue(page, '#review')), `and it can be dismissed (${mode})`);
   await submitAgain(page);
+  await page.click('#edit-page');
+  await page.locator('.ed .dsp').waitFor();
+  await closeEditor(page);
+  check((await blue(page, '.note-link')) && !(await blue(page, '#review')), `looking in the editor changes nothing (${mode})`);
   await page.click('#themes button[value=ink]');
-  check((await page.isHidden('#publish-note')) && (await blue(page, '#review')), `changing the site after a publish makes publishing the next step again (${mode})`);
+  check((await page.isVisible('.note-link')) && !(await blue(page, '.note-link')) && (await blue(page, '#review')), `changing the site after a publish makes publishing the next step again (${mode})`);
+  await shoot('edited');
+  await platform(page, 'hold', 'record');
+  await submitAgain(page, async () => {
+    await waiting(page, 'record');
+    await close(page);
+    await page.click('#themes button[value=night]');
+    check(!(await blue(page, '#review')), `a change while it runs waits for the publish (${mode})`);
+    await platform(page, 'release', 'record');
+  });
+  check((await page.isVisible('.note-link')) && !(await blue(page, '.note-link')) && (await blue(page, '#review')), `and is then the next thing to publish (${mode})`);
   check(problems.length === 0, `no page errors ${problems.join(' | ')} (${mode})`);
   await page.context().close();
 }

@@ -94,10 +94,11 @@ function forgetResult(): void {
   if (!publishing) publishNote?.clear();
 }
 
-function siteChanged(): void {
-  publishNote?.edited();
-  refresh();
-}
+/** What the last publish put live, while the note says so. */
+let live: string | undefined;
+
+/** The content of the site being built, whatever name it goes to. */
+const siteContent = (): string | undefined => quietly(() => buildSite(keepOutside(mode === 'upload' ? upload : pageFiles('yourname.dash'))).contentUri);
 
 let outsidePanel: ReturnType<typeof mountOutsidePanel> | undefined;
 
@@ -154,6 +155,10 @@ function refresh(): void {
     const { elsewhere } = bundle.stats;
     const outside = elsewhere.files === 0 ? '' : ` ${elsewhere.files === 1 ? 'One file' : `${elsewhere.files} files`} (${sizeText(elsewhere.bytes)}) ${elsewhere.files === 1 ? 'is' : 'are'} kept outside Platform.`;
     cost.textContent = `${bundle.stats.files} ${bundle.stats.files === 1 ? 'file' : 'files'}, ${kb} KB to store. ${estimate}${mode === 'write' ? socialCostText() : ''}${outside}${noIndex}`;
+  }
+  if (live !== undefined && live !== siteContent()) {
+    live = undefined;
+    publishNote?.edited();
   }
   $('wallet-polls').hidden = wantsPollKey() === undefined;
   const button = $<HTMLButtonElement>('publish');
@@ -603,7 +608,6 @@ function setMode(next: 'write' | 'upload'): void {
 function setUpload(raw: RawFile[]): void {
   const { files: accepted, skipped } = normalizeUpload(raw);
   upload = accepted;
-  publishNote?.edited();
   const total = accepted.reduce((sum, file) => sum + file.bytes.length, 0);
   $('upload-status').textContent = accepted.length === 0 ? 'No usable files were found.' : `${accepted.length} files, ${Math.max(1, Math.round(total / 1024))} KB${skipped.length ? `; ${skipped.length} hidden or junk files left out` : ''}.`;
   $('upload-files').replaceChildren(
@@ -922,7 +926,8 @@ async function publish(): Promise<void> {
   $('result').hidden = true;
   progress.hidden = false;
   progress.removeAttribute('value');
-  publishNote?.clear();
+  live = undefined;
+  const content = siteContent();
   const say = (text: string, step?: { done: number; total: number }): void => {
     if (step) {
       progress.max = step.total;
@@ -973,6 +978,7 @@ async function publish(): Promise<void> {
     link.textContent = host;
     $('result').hidden = false;
     publishNote?.published(published, url, `${polled.text}${adopted}`);
+    live = adopted ? siteContent() : content;
     if (label() === published) $('site-status').textContent = `${published}.dash has a site (revision ${result.site.revision}). Publishing again replaces it.`;
     if (signer === writer) {
       autoSignOut.published();
@@ -987,9 +993,9 @@ async function publish(): Promise<void> {
     }
   } catch (caught) {
     status.textContent = '';
-    const live = signer.keyLimits.bound ? await signer.keyLive().catch(() => true) : true;
+    const keyWorks = signer.keyLimits.bound ? await signer.keyLive().catch(() => true) : true;
     if (signer !== writer) publishNote?.stopped('Publishing stopped', 'you were signed out. What was stored is kept: sign in and publish again to continue from here.');
-    else if (!live) stopped('Publishing stopped', 'your wallet sign-in has ended. Its key was removed in the wallet or replaced by a newer sign-in from this browser. Sign out, then sign in with DashPay again; what was stored is kept.');
+    else if (!keyWorks) stopped('Publishing stopped', 'your wallet sign-in has ended. Its key was removed in the wallet or replaced by a newer sign-in from this browser. Sign out, then sign in with DashPay again; what was stored is kept.');
     else if ((caught as Error)?.name === 'ModerationConflict') stopped('Not published', `${message(caught)} What was stored is kept.`);
     else stopped('Publishing stopped', `${message(caught)} What was stored is kept, so publishing again continues from here.`);
   } finally {
@@ -1070,7 +1076,7 @@ function start(): void {
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
-  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: siteChanged });
+  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: refresh });
   onPublishedChange(refresh);
   const price = (file: SiteFile): string | undefined => {
     if (!currentFees()) return 'cost not known yet';
