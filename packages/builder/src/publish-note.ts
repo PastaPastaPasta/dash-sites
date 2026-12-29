@@ -25,6 +25,7 @@ export function mountPublishNote(note: HTMLElement, review: HTMLElement, account
     write('title', title);
     write('text', text);
     progress.hidden = state !== 'working';
+    if (progress.hidden) progress.removeAttribute('value');
     link.hidden = state !== 'published';
     dismiss.hidden = state === 'working';
     review.classList.toggle('second', state !== 'stopped');

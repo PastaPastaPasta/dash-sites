@@ -174,6 +174,7 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   check((await page.getAttribute('.note-link', 'href')) === `https://${host}/` && (await blue(page, '.note-link')) && !(await blue(page, '#review')), `the result shows on the page, with opening ${host} as the next step (${mode})`);
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `and fits ${width}px (${mode})`);
   await shoot('published');
+  check((await page.getAttribute('.note-progress', 'value')) === null, `the next publish starts with an empty bar (${mode})`);
   await page.click('.note-details');
   const signedOut = network === 'mainnet';
   check(signedOut ? await page.isVisible('#signed-out') : await page.isVisible('#result'), `Details shows the result in the dialog${signedOut ? ', signed out' : ''} (${mode})`);

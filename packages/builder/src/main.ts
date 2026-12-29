@@ -97,8 +97,8 @@ function forgetResult(): void {
 /** What the last publish put live, while the note says so. */
 let live: string | undefined;
 
-/** The content of the site being built, whatever name it goes to. */
-const siteContent = (): string | undefined => quietly(() => buildSite(keepOutside(mode === 'upload' ? upload : pageFiles('yourname.dash'))).contentUri);
+/** The content of the site being built, whatever name it goes to. An upload is the same under every name, and can be large. */
+const siteContent = (): string | undefined => (mode === 'upload' ? bundle?.contentUri : quietly(() => buildSite(keepOutside(pageFiles('yourname.dash'))).contentUri));
 
 let outsidePanel: ReturnType<typeof mountOutsidePanel> | undefined;
 
@@ -971,6 +971,7 @@ async function publish(): Promise<void> {
         },
       },
     );
+    const edited = siteContent() !== content;
     const adopted = moderation.after && spec ? await adoptPublished({ ...moderation.after, polls: new Set(polled.open) }, moderation.foreign === true, spec) : '';
     status.textContent = `Stored ${result.uploaded} new ${result.uploaded === 1 ? 'part' : 'parts'}, reused ${result.reused}. Cost ${formatDash(result.creditsSpent)}.${polled.text}${moderation.text}${adopted}`;
     const link = $<HTMLAnchorElement>('result-link');
@@ -978,7 +979,7 @@ async function publish(): Promise<void> {
     link.textContent = host;
     $('result').hidden = false;
     publishNote?.published(published, url, `${polled.text}${adopted}`);
-    live = adopted ? siteContent() : content;
+    live = adopted && !edited ? siteContent() : content;
     if (label() === published) $('site-status').textContent = `${published}.dash has a site (revision ${result.site.revision}). Publishing again replaces it.`;
     if (signer === writer) {
       autoSignOut.published();
