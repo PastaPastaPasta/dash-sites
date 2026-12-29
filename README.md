@@ -310,6 +310,7 @@ npm run e2e:shell                      # p2p.dash through id.dashhq.org
 npm run e2e:shell -- d4shhq dash.site  # a mainnet name through dash.site
 npm run e2e:extension                  # forg3.dash from Dash Platform, no gateway
 npm run chain:checkpoint               # refresh the extension's chain checkpoint and seeds (release step)
+npm run e2e:publish-dialog             # signing in and publishing with the dialog closed, on an in-memory Platform (after npm run build)
 npm run e2e:builder -- identity.json <label>  # a name the identity owns; publishes on testnet (spends testnet credits)
 npm run e2e:social -- owner.json moderator.json visitor.json <label> [shots]  # comments, moderation, a poll and signing in on testnet (spends testnet credits)
 ```

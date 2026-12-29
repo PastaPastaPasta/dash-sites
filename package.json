@@ -20,6 +20,7 @@
     "e2e:shell": "node e2e/shell.mjs",
     "e2e:extension": "node e2e/extension.mjs",
     "e2e:builder": "node e2e/builder.mjs",
+    "e2e:publish-dialog": "node e2e/publish-dialog.mjs",
     "e2e:elsewhere": "node e2e/elsewhere.mjs",
     "e2e:social": "node e2e/social-widgets.mjs",
     "e2e:page-editor": "node e2e/page-editor.mjs",

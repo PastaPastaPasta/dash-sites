@@ -228,6 +228,19 @@
   <p class="status" id="publish-status" aria-live="polite"></p>
 </dialog>
 
+<aside id="publish-note" class="note" aria-label="Publishing" hidden>
+  <div aria-live="polite">
+    <p class="note-title"></p>
+    <p class="note-text"></p>
+  </div>
+  <progress class="note-progress" max="1" aria-label="Files stored"></progress>
+  <div class="actions">
+    <a class="note-link hero-primary" target="_blank" rel="noopener">Open site</a>
+    <button type="button" class="note-details second" aria-haspopup="dialog">Details</button>
+    <button type="button" class="note-dismiss second">Dismiss</button>
+  </div>
+</aside>
+
 <script type="module" src="assets/app.js"></script>
 </body>
 </html>
