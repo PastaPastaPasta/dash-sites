@@ -1,6 +1,8 @@
 export interface PublishNote {
   working(name: string, text: string, step?: { done: number; total: number }): void;
-  published(name: string, url: string): void;
+  published(name: string, url: string, more: string): void;
+  /** The site being built changed: publishing it is the next step again, not opening the last one. */
+  edited(): void;
   stopped(title: string, reason: string): void;
   clear(): void;
 }
@@ -10,14 +12,18 @@ export interface PublishNote {
  * The stylesheet hides it while the sheet is open. `review` is the page's next step only when no
  * publish is running and none has just gone live.
  */
-export function mountPublishNote(note: HTMLElement, review: HTMLElement, openDetails: () => void): PublishNote {
+export function mountPublishNote(note: HTMLElement, review: HTMLElement, account: HTMLElement, openDetails: () => void): PublishNote {
   const part = <T extends HTMLElement>(name: string): T => note.querySelector<T>(`.note-${name}`) as T;
   const progress = part<HTMLProgressElement>('progress');
   const link = part<HTMLAnchorElement>('link');
   const dismiss = part('dismiss');
+  // A live region says again whatever is written to it, changed or not.
+  const write = (name: string, text: string): void => {
+    if (part(name).textContent !== text) part(name).textContent = text;
+  };
   const show = (state: 'working' | 'published' | 'stopped', title: string, text: string): void => {
-    part('title').textContent = title;
-    part('text').textContent = text;
+    write('title', title);
+    write('text', text);
     progress.hidden = state !== 'working';
     link.hidden = state !== 'published';
     dismiss.hidden = state === 'working';
@@ -32,7 +38,7 @@ export function mountPublishNote(note: HTMLElement, review: HTMLElement, openDet
   part('details').addEventListener('click', openDetails);
   dismiss.addEventListener('click', () => {
     clear();
-    review.focus({ preventScroll: true });
+    (review.getClientRects().length > 0 ? review : account).focus({ preventScroll: true });
   });
   return {
     working(name, text, step) {
@@ -42,11 +48,14 @@ export function mountPublishNote(note: HTMLElement, review: HTMLElement, openDet
       }
       show('working', `Publishing ${name}.dash`, text);
     },
-    published(name, url) {
+    published(name, url, more) {
       link.href = url;
-      show('published', `${name}.dash is published`, 'The site shows the change within about a minute.');
+      show('published', `${name}.dash is published`, `The site shows the change within about a minute.${more}`);
     },
     stopped: (title, reason) => show('stopped', title, reason.charAt(0).toUpperCase() + reason.slice(1)),
+    edited: () => {
+      if (!link.hidden) clear();
+    },
     clear,
   };
 }

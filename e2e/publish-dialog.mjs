@@ -119,6 +119,16 @@ async function publishing(page) {
   await waiting(page, 'chunk');
 }
 
+/** Publishes the same site once more and closes the dialog on its result. */
+async function submitAgain(page) {
+  await page.click('#review');
+  if (await page.isVisible('#signin-ways')) await submitKey(page);
+  await page.waitForSelector('#publish:enabled');
+  await page.click('#publish');
+  await page.waitForFunction(() => !document.querySelector('.note-link').hidden && !document.getElementById('publish-note').hidden);
+  await close(page);
+}
+
 const blue = (page, selector) =>
   page.locator(selector).evaluate((element) => {
     const probe = document.body.appendChild(Object.assign(document.createElement('i'), { style: 'color:var(--blue)' }));
@@ -150,6 +160,11 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   check(await blue(page, '#review'), `and publishing is the next step again (${mode})`);
   await shoot('stopped');
 
+  await page.click('#edit-page');
+  await page.locator('.ed .dsp').waitFor();
+  check(await page.locator('#publish-note').evaluate((note) => note.inert), `the open editor keeps the note behind it out of reach (${mode})`);
+  await closeEditor(page);
+  check(await page.isVisible('.note-dismiss'), `and the failure is still there after editing (${mode})`);
   await page.click('.note-details');
   check(await page.isVisible('#publish-error'), `Details shows the failure in the dialog (${mode})`);
   await page.click('#publish');
@@ -164,6 +179,9 @@ async function followPublish(browser, { network, url, host }, [width, height], d
   await close(page);
   await page.click('.note-dismiss');
   check((await page.isHidden('#publish-note')) && (await blue(page, '#review')), `and it can be dismissed (${mode})`);
+  await submitAgain(page);
+  await page.click('#themes button[value=ink]');
+  check((await page.isHidden('#publish-note')) && (await blue(page, '#review')), `changing the site after a publish makes publishing the next step again (${mode})`);
   check(problems.length === 0, `no page errors ${problems.join(' | ')} (${mode})`);
   await page.context().close();
 }
@@ -180,7 +198,7 @@ try {
     await close(page);
     await platform(page, 'release', 'key');
     await platform(page, 'release', 'restore');
-    await page.waitForFunction(() => window.__platform.forgotten.length === 2);
+    await page.waitForFunction(() => window.__platform.forgotten.length === 2 || document.getElementById('account-label').textContent === 'Account');
     check((await page.textContent('#account-label')) === 'Sign in', 'a key sign-in dismissed while the wallet was being restored does not complete');
     check(problems.length === 0, `no page errors ${problems.join(' | ')}`);
     await page.context().close();

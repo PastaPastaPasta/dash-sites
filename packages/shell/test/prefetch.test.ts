@@ -139,7 +139,7 @@ describe('PlatformPrefetch', () => {
     }) as typeof fetch;
 
     // A probe deadline past the test timeout: only the grace can end the wait.
-    const prefetch = new PlatformPrefetch({ nodes: nodes('1.1.1.1:443', '2.2.2.2:443'), fetch: mockFetch, deadlineMs: 60_000 });
+    const prefetch = new PlatformPrefetch({ nodes: nodes('1.1.1.1:443', '2.2.2.2:443'), fetch: mockFetch, deadlineMs: 120_000 });
     prefetch.start();
     // The prefetched epoch answer is served once the first node has answered, however slow the machine.
     const wrapped = prefetch.wrapFetch((async () => new Response('live')) as typeof fetch);

@@ -944,10 +944,9 @@ describe('syncing from several nodes', () => {
   it('asks one more node for the headers while the ones asked have not answered', async () => {
     const base = dapi({});
     const stalled = (signal?: AbortSignal): Promise<never> => new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new Error('cancelled')), { once: true }));
-    const nodes = ['s1', 's2', 's3', 'fast'];
     const hedged: Dapi = {
       ...base,
-      // The fast node reports its tip last, so the first nodes raced are the three that stall.
+      // The seed's tip is waited for and comes last, so the first nodes raced are the four that stall.
       bestBlockHeight: async (address, options) => {
         if (address === 'fast') await new Promise((resolve) => setTimeout(resolve, 20));
         return base.bestBlockHeight(address, options);
@@ -955,7 +954,7 @@ describe('syncing from several nodes', () => {
       blockHeaders: (address, from, count, options) => (address === 'fast' ? base.blockHeaders(address, from, count, options) : stalled(options?.signal)),
     };
     const started = Date.now();
-    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: nodes, dapi: hedged, random: () => 0.5, timeoutMs: 60_000 });
+    const snapshot = await syncChain({ network: 'testnet', checkpoint, seeds: ['fast'], learnedSeeds: ['l1', 'l2', 'l3', 'l4'], dapi: hedged, random: () => 0.5, timeoutMs: 60_000 });
     expect(Date.now() - started).toBeLessThan(4000);
     expect(snapshot.listHeight).toBe(tip);
   });

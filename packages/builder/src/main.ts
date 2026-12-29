@@ -94,6 +94,11 @@ function forgetResult(): void {
   if (!publishing) publishNote?.clear();
 }
 
+function siteChanged(): void {
+  publishNote?.edited();
+  refresh();
+}
+
 let outsidePanel: ReturnType<typeof mountOutsidePanel> | undefined;
 
 /** The site as made, before any of its files are marked as kept outside Platform. */
@@ -598,6 +603,7 @@ function setMode(next: 'write' | 'upload'): void {
 function setUpload(raw: RawFile[]): void {
   const { files: accepted, skipped } = normalizeUpload(raw);
   upload = accepted;
+  publishNote?.edited();
   const total = accepted.reduce((sum, file) => sum + file.bytes.length, 0);
   $('upload-status').textContent = accepted.length === 0 ? 'No usable files were found.' : `${accepted.length} files, ${Math.max(1, Math.round(total / 1024))} KB${skipped.length ? `; ${skipped.length} hidden or junk files left out` : ''}.`;
   $('upload-files').replaceChildren(
@@ -966,7 +972,7 @@ async function publish(): Promise<void> {
     link.href = url;
     link.textContent = host;
     $('result').hidden = false;
-    publishNote?.published(published, url);
+    publishNote?.published(published, url, `${polled.text}${adopted}`);
     if (label() === published) $('site-status').textContent = `${published}.dash has a site (revision ${result.site.revision}). Publishing again replaces it.`;
     if (signer === writer) {
       autoSignOut.published();
@@ -1053,7 +1059,7 @@ function start(): void {
     keyButton.textContent = 'Sign in';
     $<HTMLDetailsElement>('key-signin').open = false;
   });
-  publishNote = mountPublishNote($('publish-note'), $('review'), () => {
+  publishNote = mountPublishNote($('publish-note'), $('review'), $('account'), () => {
     publishingSheet.showModal();
     ['progress', 'publish-error', 'result', 'publish-status'].map($).find((part) => part.getClientRects().length > 0)?.scrollIntoView({ block: 'center' });
   });
@@ -1064,7 +1070,7 @@ function start(): void {
   for (const id of ['signin-button', 'wallet-button']) $<HTMLButtonElement>(id).disabled = !OPEN;
   const places = browserFetchers();
   loadOutside(storage('localStorage'));
-  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: refresh });
+  mountPageTab({ network: NETWORK, storage: storage('localStorage'), siteName: () => `${label()}.dash`, identity: () => writer?.identityId, places, pollsOpen, moderationOpen, publishing: () => publishing, onChange: siteChanged });
   onPublishedChange(refresh);
   const price = (file: SiteFile): string | undefined => {
     if (!currentFees()) return 'cost not known yet';
