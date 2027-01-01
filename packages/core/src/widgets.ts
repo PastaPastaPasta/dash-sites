@@ -32,11 +32,11 @@ export function walletLabel(hostname: string): string {
  */
 export const WIDGET_SDK = {
   npm: '@dashevo/evo-sdk',
-  version: '5.1.2',
+  version: '5.1.3',
   path: 'dist/evo-sdk.module.js',
-  integrity: 'sha384-qbmXDSXmV2zv24WySdWyxPaXz2RMwCw6dUtY/yzDm/ECc7u0psGXtoECSe2+Nl34',
-  size: 15_051_988,
-  sha256: '7b38ebcb1fc77718aaabc5de9324628c02e9c399a1c811d98168f02b10570e99',
+  integrity: 'sha384-onolt+TBmcqbQdH3RrRXQWGoEyi9wZ98Nw8un81Gos17HeBy/t8PFwy0BIFln+IH',
+  size: 15_054_208,
+  sha256: '57cd47ccdf5446fd6ed50168e50c68c90ca1101469f85db4b38951e5396e5c8b',
 } as const;
 
 /** Where a site keeps the SDK and the three parts of the widget script that are loaded when needed. */
